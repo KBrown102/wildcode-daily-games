@@ -311,9 +311,31 @@ node tools/shot.cjs --url "file://$(pwd)/index.html" --out _v.png --w 1440 --h 9
 
 ---
 
-## 7. 待办
+## 7. 发布流程（每次改动都照做 · 2026-12-15 定）
+
+不管谁接手，改动上线一律走下面 7 步；顺序不能跳，尤其第 3、4 步。
+
+1. **改数据**：新游戏或改数据只动 `manifest.json`（唯一真源）→ `python build_index.py` → 核对生成的 `games-data.js`
+   （新增条目数对得上、没被去重键吞掉，见 §6.3；i18n 改动再跑 `cd i18n && python build_i18n.py`）。
+2. **跑三套测试**：`node tests/home.test.cjs`、`node tests/browser.test.cjs`、`node tests/bgm-attach.test.cjs`，全绿。
+   browser.test 内置了 hash 路由回退、手机沉浸式、封面懒加载的真浏览器断言。
+3. **`git status` 看改动范围**：只出现这次打算改的文件。提交总数「2167」只是首发基线，新增游戏后会变，以 `git status` 为准。
+4. **隐私自检，结果必须为空**：
+   `git grep -n -I --cached -i -E "E:[\\/]WorkSpeace|C:[\\/]Users|Administrator|@gmail\.com|@qq\.com"`
+5. **commit → push**：一件事一个 commit，信息写清楚；`git push origin main`。
+6. **等 Pages 部署完**（仓库 Actions 页 `pages-build-deployment` 变绿），线上点一遍：首页、`#/game/` 分享链接、返回键、改动涉及的游戏、手机打开一次。
+7. **分工**：`covers/`、`thumbs/` 只有豆姐改；首页代码、`games-data.js`、manifest、i18n、docs 只有小油桃改。
+   两边同时有活时先 `git pull` 再改，避免冲突。豆姐换图只同名覆盖、不增删，所以提交数不变。
+
+**两条必须记住的坑**（补充 §6.3 / §6.5）：
+- **编号撞车会被 `build_index.py` 静默吞掉**：去重键是 `(kind_key, id)` 而非 file，同 kind 同 id 只留第一个，连 warning 都没有。新游戏编号先查重。
+- **封面文件名错一个字符不报错，只会静默回落渐变**：卡片按 `covers/<目录名>.webp` 找图，找不到不报错、只是那张卡变丑。批量换图务必逐字核对文件名。
+
+---
+
+## 8. 待办
 
 - [ ] 历史 368 款游戏名的 es/pt/ja 翻译（现在回退中文）
 - [ ] 游戏内文本（8791 条）接入语言切换 —— 需逐款改成读词表，或部署后 iframe 注入
-- [ ] 根目录约 250 个 `_probe*/_shot*` 历史调试产物清理
+- [x] 根目录历史 `_probe*/_shot*` 调试产物归档到 `_archive/`（2026-12-15，52MB，未删除，见 `_archive/README.md`）
 - [ ] wildcode.club 上线：把 `games-data.js` + `i18n-data.js` 当数据源，做详情页与站点化外壳
