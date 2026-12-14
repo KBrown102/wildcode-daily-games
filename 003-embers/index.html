@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>余烬 · 坐坐</title>
+<style>
+  html,body{margin:0;height:100%;background:#0c0907;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#d8c4a8;}
+  #c{display:block;touch-action:none;cursor:pointer;}
+  /* 顶部提示 */
+  .hint{position:fixed;left:0;right:0;top:26px;text-align:center;font-size:13px;
+    letter-spacing:3px;opacity:.5;pointer-events:none;transition:opacity 1.6s;z-index:4;}
+  /* 底部状态 */
+  .stat{position:fixed;left:0;right:0;bottom:20px;text-align:center;font-size:12px;
+    letter-spacing:1px;opacity:.34;pointer-events:none;z-index:4;color:#9c8a72;}
+  /* 右上声音 */
+  .mute{position:fixed;right:16px;top:18px;width:40px;height:40px;border-radius:12px;
+    background:rgba(28,22,16,.5);border:1px solid rgba(200,170,120,.18);
+    color:#c8a878;font-size:18px;cursor:pointer;backdrop-filter:blur(6px);z-index:5;
+    display:flex;align-items:center;justify-content:center;transition:.25s;}
+  .mute:hover{border-color:rgba(200,170,120,.4);}
+  /* 右下歇火 */
+  .reset{position:fixed;right:16px;top:64px;background:rgba(28,22,16,.5);
+    color:#a8967c;border:1px solid rgba(200,170,120,.18);border-radius:999px;
+    padding:7px 16px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(6px);z-index:5;}
+  .reset:hover{border-color:rgba(200,170,120,.4);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hint" id="hint">点一下，添一根柴</div>
+<div class="stat" id="stat"></div>
+<button class="mute" id="mute" title="声音">🔊</button>
+<button class="reset" id="reset">让火歇着</button>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hintEl=document.getElementById('hint');
+  const statEl=document.getElementById('stat');
+  const muteBtn=document.getElementById('mute');
+  const resetBtn=document.getElementById('reset');
+
+  let W,H,dpr;
+  let hearthCX,hearthCY,hearthR,flameBaseY,flameHeight;
+
+  // 状态
+  const logs=[];           // 柴堆
+  const particles=[];      // 火星 / 余烬
+  let sessionStart=performance.now();
+  let lastTap=performance.now();
+  let restLevel=0;         // 静止越久越深，驱动呼吸与暖意
+  let foxAppearStart=sessionStart+5000; // 5 秒后小狐狸开始靠近
+  let foxApproach=0;       // 0→1 抵达
+  let lastEmber=0;
+  let totalLogs=0;        // 累计添柴（无限计数，只增不清）
+  let muted=false;
+
+  // 暖色系（深底 + 柔光留白）
+  const C={ ink:'#0c0907', stone:'#2a221b', stoneHi:'#4a3a2a',
+    bark1:'#6b4a32', bark2:'#3c2a1c', fox:'#b9825a', foxHi:'#d8a878',
+    foxDark:'#7a5436' };
+
+  /* ---------- 工具 ---------- */
+  function rnd(a,b){ return a+Math.random()*(b-a); }
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function gstop(g,p,c){ g.addColorStop(p,c); }
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  /* ---------- 布局 ---------- */
+  function layout(){
+    dpr=Math.min(2,window.devicePixelRatio||1);
+    W=cv.width=Math.floor(innerWidth*dpr); H=cv.height=Math.floor(innerHeight*dpr);
+    cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    const m=Math.min(innerWidth,innerHeight);
+    hearthCX=innerWidth/2;
+    hearthCY=innerHeight*0.74;
+    hearthR=Math.max(54,m*0.15);
+    flameBaseY=hearthCY;
+    flameHeight=hearthR*1.7;
+  }
+
+  /* ---------- 声音（懒加载，首次交互后启用） ---------- */
+  let actx=null, masterGain=null;
+  function initAudio(){
+    if(actx) return;
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC) return;
+      actx=new AC();
+      masterGain=actx.createGain(); masterGain.gain.value=muted?0:0.9;
+      masterGain.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  // 添柴：木柴落入火中的柔和闷响 + 轻柔火花尾（不尖不嗡）
+  function playCrackle(){
+    if(!actx||muted) return;
+    try{
+      const now=actx.currentTime;
+      const o=actx.createOscillator(); o.type='sine';
+      o.frequency.setValueAtTime(175,now);
+      o.frequency.exponentialRampToValueAtTime(68,now+0.18);
+      const og=actx.createGain();
+      og.gain.setValueAtTime(0.0001,now);
+      og.gain.exponentialRampToValueAtTime(0.20,now+0.015);
+      og.gain.exponentialRampToValueAtTime(0.0001,now+0.30);
+      o.connect(og); og.connect(masterGain); o.start(now); o.stop(now+0.32);
+      const dur=0.22, sr=actx.sampleRate;
+      const buf=actx.createBuffer(1,Math.floor(sr*dur),sr);
+      const d=buf.getChannelData(0);
+      for(let i=0;i<d.length;i++){ d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.5); }
+      const src=actx.createBufferSource(); src.buffer=buf;
+      const lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1100;
+      const g=actx.createGain(); g.gain.value=0.09;
+      src.connect(lp); lp.connect(g); g.connect(masterGain);
+      src.start(now);
+    }catch(e){}
+  }
+  // 偶发的篝火细响：极轻、短、低通——像远处火星"啵"一声，不循环
+  function playEmberPop(){
+    if(!actx||muted) return;
+    try{
+      const now=actx.currentTime;
+      const dur=0.09, sr=actx.sampleRate;
+      const buf=actx.createBuffer(1,Math.floor(sr*dur),sr);
+      const d=buf.getChannelData(0);
+      for(let i=0;i<d.length;i++){ d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2); }
+      const src=actx.createBufferSource(); src.buffer=buf;
+      const lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=680;
+      const g=actx.createGain(); g.gain.value=0.035;
+      src.connect(lp); lp.connect(g); g.connect(masterGain);
+      src.start(now);
+    }catch(e){}
+  }
+
+  /* ---------- 添柴 ---------- */
+  function addLog(){
+    initAudio();
+    const targetX=hearthCX+rnd(-hearthR*0.5,hearthR*0.5);
+    const targetY=hearthCY-hearthR*0.18+rnd(-6,6);
+    logs.push({ x:targetX, y:-60, ty:targetY,
+      w:hearthR*0.95, h:hearthR*0.28,
+      ang:rnd(-0.5,0.5), alpha:1, dying:false, glow:rnd(0.7,1) });
+    // 火星迸溅
+    for(let i=0;i<16;i++){
+      const a=rnd(-Math.PI,0), sp=rnd(1,3.4);
+      particles.push({ x:targetX+rnd(-10,10), y:targetY,
+        vx:Math.cos(a)*sp, vy:Math.sin(a)*sp-1.2,
+        life:1, size:rnd(1,2.4), c:'rgba(255,170,90,' });
+    }
+    playCrackle(); totalLogs++;
+    if(logs.length>16){
+      // 最旧的一根温柔退场
+      const old=logs.find(l=>!l.dying);
+      if(old) old.dying=true;
+    }
+  }
+
+  /* ---------- 绘制：石圈 ---------- */
+  function drawStones(){
+    const n=7;
+    for(let i=0;i<n;i++){
+      const a=-Math.PI*0.08 + i/(n-1)*Math.PI*1.16;
+      const sx=hearthCX+Math.cos(a)*hearthR*1.02;
+      const sy=hearthCY+Math.sin(a)*hearthR*0.5;
+      const rw=hearthR*0.34, rh=hearthR*0.2;
+      ctx.save();
+      ctx.beginPath(); ctx.ellipse(sx,sy+rh*0.5,rw,rh*0.6,0,0,Math.PI*2);
+      ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fill();
+      ctx.restore();
+      const g=ctx.createRadialGradient(sx-rw*0.3,sy-rh*0.4,rw*0.2,sx,sy,rw);
+      gstop(g,0,C.stoneHi); gstop(g,1,C.stone);
+      ctx.beginPath(); ctx.ellipse(sx,sy,rw,rh,0,0,Math.PI*2);
+      ctx.fillStyle=g; ctx.fill();
+    }
+  }
+
+  /* ---------- 绘制：余烬床 + 火光池 ---------- */
+  function drawGlow(t){
+    // 火光照亮四周的暖池
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    const r1=hearthR*(2.6+restLevel*1.2);
+    const pool=ctx.createRadialGradient(hearthCX,hearthCY-hearthR*0.3,hearthR*0.2,
+      hearthCX,hearthCY-hearthR*0.3,r1);
+    const a=0.10+0.05*Math.sin(t*0.002)+restLevel*0.06;
+    gstop(pool,0,'rgba(255,150,70,'+a.toFixed(3)+')');
+    gstop(pool,0.5,'rgba(220,110,50,'+(a*0.4).toFixed(3)+')');
+    gstop(pool,1,'rgba(180,90,40,0)');
+    ctx.fillStyle=pool; ctx.fillRect(0,0,innerWidth,innerHeight);
+    // 余烬床
+    const eg=ctx.createRadialGradient(hearthCX,hearthCY,2,hearthCX,hearthCY,hearthR*0.9);
+    const ea=0.5+0.18*Math.sin(t*0.004);
+    gstop(eg,0,'rgba(255,180,90,'+ea.toFixed(3)+')');
+    gstop(eg,0.6,'rgba(240,120,50,'+(ea*0.5).toFixed(3)+')');
+    gstop(eg,1,'rgba(200,80,30,0)');
+    ctx.fillStyle=eg; ctx.beginPath();
+    ctx.ellipse(hearthCX,hearthCY,hearthR*0.9,hearthR*0.42,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  /* ---------- 绘制：火焰 ---------- */
+  function drawFlame(t){
+    const lit=Math.min(totalLogs,16);
+    const intensity=clamp(0.32+lit*0.058,0.32,1.25);
+    const n=6;
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    for(let i=0;i<n;i++){
+      const fx=hearthCX+(i-(n-1)/2)*(hearthR*0.30);
+      const flick=Math.sin(t*0.006+i*1.7)*hearthR*0.12+Math.sin(t*0.013+i*2.3)*hearthR*0.06;
+      const h=flameHeight*(0.6+0.4*Math.sin(t*0.005+i*2.1))*intensity;
+      const baseY=flameBaseY;
+      const tipY=baseY-h+flick;
+      const halfW=hearthR*0.17;
+      ctx.beginPath();
+      ctx.moveTo(fx-halfW,baseY);
+      ctx.quadraticCurveTo(fx-halfW*0.6,baseY-h*0.5,fx+flick*0.3,tipY);
+      ctx.quadraticCurveTo(fx+halfW*0.6,baseY-h*0.5,fx+halfW,baseY);
+      ctx.closePath();
+      const g=ctx.createLinearGradient(fx,baseY,fx,tipY);
+      gstop(g,0,'rgba(255,150,55,0.85)');
+      gstop(g,0.5,'rgba(255,110,40,0.45)');
+      gstop(g,1,'rgba(255,200,120,0)');
+      ctx.fillStyle=g; ctx.fill();
+    }
+    // 内焰（更亮更小）
+    const ih=flameHeight*0.55*intensity;
+    const ig=ctx.createLinearGradient(hearthCX,flameBaseY,hearthCX,flameBaseY-ih);
+    gstop(ig,0,'rgba(255,225,150,0.9)');
+    gstop(ig,1,'rgba(255,180,90,0)');
+    ctx.beginPath();
+    ctx.moveTo(hearthCX-hearthR*0.1,flameBaseY);
+    ctx.quadraticCurveTo(hearthCX-hearthR*0.06,flameBaseY-ih*0.5,hearthCX,flameBaseY-ih);
+    ctx.quadraticCurveTo(hearthCX+hearthR*0.06,flameBaseY-ih*0.5,hearthCX+hearthR*0.1,flameBaseY);
+    ctx.closePath();
+    ctx.fillStyle=ig; ctx.fill();
+    ctx.restore();
+  }
+
+  /* ---------- 绘制：柴 ---------- */
+  function drawLog(l){
+    ctx.save();
+    ctx.translate(l.x,l.y);
+    ctx.rotate(l.ang);
+    ctx.globalAlpha=l.alpha;
+    // 影
+    ctx.beginPath(); ctx.ellipse(0,l.h*0.7,l.w*0.5,l.h*0.3,0,0,Math.PI*2);
+    ctx.fillStyle='rgba(0,0,0,0.3)'; ctx.fill();
+    // 身
+    const g=ctx.createLinearGradient(0,-l.h/2,0,l.h/2);
+    gstop(g,0,C.bark1); gstop(g,1,C.bark2);
+    roundRect(-l.w/2,-l.h/2,l.w,l.h,l.h*0.42); ctx.fillStyle=g; ctx.fill();
+    // 木纹
+    ctx.strokeStyle='rgba(0,0,0,0.18)'; ctx.lineWidth=1;
+    for(let k=-1;k<=1;k++){
+      ctx.beginPath();
+      ctx.moveTo(-l.w/2+3,k*l.h*0.28);
+      ctx.lineTo(l.w/2-3,k*l.h*0.28+rnd(-1,1));
+      ctx.stroke();
+    }
+    // 燃烧端辉光
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    const gg=ctx.createRadialGradient(-l.w/2,0,1,-l.w/2,0,l.h*1.4);
+    const ga=0.6*l.glow;
+    gstop(gg,0,'rgba(255,160,70,'+ga.toFixed(3)+')');
+    gstop(gg,1,'rgba(255,120,40,0)');
+    ctx.fillStyle=gg; ctx.beginPath();
+    ctx.arc(-l.w/2,0,l.h*1.4,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /* ---------- 绘制：小狐狸（蜷睡） ---------- */
+  function drawFox(cx,cy,scale,breath){
+    ctx.save();
+    ctx.translate(cx,cy);
+    ctx.scale(scale,scale*(1+breath));
+    // 暖意光晕
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    const halo=ctx.createRadialGradient(0,0,2,0,0,hearthR*1.1);
+    const ha=0.10+restLevel*0.10;
+    gstop(halo,0,'rgba(255,170,90,'+ha.toFixed(3)+')');
+    gstop(halo,1,'rgba(255,150,70,0)');
+    ctx.fillStyle=halo; ctx.beginPath();
+    ctx.arc(0,0,hearthR*1.1,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    // 身体（蜷成一团）
+    const bg=ctx.createRadialGradient(-hearthR*0.1,-hearthR*0.15,hearthR*0.1,0,0,hearthR*0.6);
+    gstop(bg,0,C.foxHi); gstop(bg,1,C.fox);
+    ctx.beginPath(); ctx.ellipse(0,0,hearthR*0.5,hearthR*0.36,0,0,Math.PI*2);
+    ctx.fillStyle=bg; ctx.fill();
+    // 尾巴环抱
+    ctx.strokeStyle=C.foxDark; ctx.lineWidth=hearthR*0.16; ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.arc(hearthR*0.28,hearthR*0.02,hearthR*0.34,Math.PI*0.2,Math.PI*1.35);
+    ctx.stroke();
+    ctx.strokeStyle=C.foxHi; ctx.lineWidth=hearthR*0.07;
+    ctx.beginPath();
+    ctx.arc(hearthR*0.28,hearthR*0.02,hearthR*0.34,Math.PI*0.2,Math.PI*1.35);
+    ctx.stroke();
+    // 头
+    const hx=-hearthR*0.34, hy=-hearthR*0.16;
+    ctx.beginPath(); ctx.ellipse(hx,hy,hearthR*0.24,hearthR*0.21,0,0,Math.PI*2);
+    ctx.fillStyle=C.fox; ctx.fill();
+    // 耳朵
+    ctx.fillStyle=C.foxDark;
+    ctx.beginPath();
+    ctx.moveTo(hx-hearthR*0.18,hy-hearthR*0.12);
+    ctx.lineTo(hx-hearthR*0.05,hy-hearthR*0.34);
+    ctx.lineTo(hx+hearthR*0.04,hy-hearthR*0.12);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(hx+hearthR*0.02,hy-hearthR*0.14);
+    ctx.lineTo(hx+hearthR*0.16,hy-hearthR*0.34);
+    ctx.lineTo(hx+hearthR*0.22,hy-hearthR*0.1);
+    ctx.closePath(); ctx.fill();
+    // 闭眼（小弧）
+    ctx.strokeStyle=C.foxDark; ctx.lineWidth=1.6;
+    ctx.beginPath(); ctx.arc(hx-hearthR*0.06,hy+hearthR*0.02,hearthR*0.05,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+    // 鼻
+    ctx.fillStyle=C.foxDark;
+    ctx.beginPath(); ctx.arc(hx-hearthR*0.2,hy+hearthR*0.04,hearthR*0.035,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  /* ---------- 粒子 ---------- */
+  function spawnEmber(){
+    const a=rnd(-Math.PI*0.85,-Math.PI*0.15);
+    const sp=rnd(0.3,1.1);
+    particles.push({ x:hearthCX+rnd(-hearthR*0.5,hearthR*0.5), y:hearthCY+rnd(-4,4),
+      vx:Math.cos(a)*sp, vy:Math.sin(a)*sp-0.4,
+      life:rnd(0.6,1), size:rnd(0.6,1.6), c:'rgba(255,150,80,' });
+  }
+  function updateParticles(){
+    for(let i=particles.length-1;i>=0;i--){
+      const p=particles[i];
+      p.x+=p.vx; p.y+=p.vy; p.vy-=0.006; p.vx*=0.99;
+      p.life-=0.006;
+      if(p.life<=0){ particles.splice(i,1); continue; }
+    }
+  }
+  function drawParticles(){
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    for(const p of particles){
+      ctx.fillStyle=p.c+p.life.toFixed(2)+')';
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /* ---------- 主循环 ---------- */
+  function frame(t){
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+    // 背景暖暗渐变
+    const bg=ctx.createLinearGradient(0,0,0,innerHeight);
+    gstop(bg,0,'#0a0705'); gstop(bg,1,'#140d08');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,innerWidth,innerHeight);
+
+    drawGlow(t);
+    drawStones();
+    // 柴（下落 / 退场）
+    for(let i=logs.length-1;i>=0;i--){
+      const l=logs[i];
+      if(l.y<l.ty){ l.y+=(l.ty-l.y)*0.10; if(Math.abs(l.y-l.ty)<1) l.y=l.ty; }
+      if(l.dying){ l.alpha-=0.02; if(l.alpha<=0){ logs.splice(i,1); continue; } }
+      drawLog(l);
+    }
+    drawFlame(t);
+
+    // 余烬环境生成
+    if(t-lastEmber>120){ lastEmber=t; spawnEmber(); if(Math.random()<0.5) spawnEmber(); if(Math.random()<0.012) playEmberPop(); }
+    updateParticles();
+    drawParticles();
+
+    // 小狐狸：靠近 → 蜷睡
+    foxApproach=clamp((t-foxAppearStart)/6000,0,1);
+    if(foxApproach>0){
+      const fx0=hearthCX-hearthR*3.2, fy0=hearthCY+hearthR*0.6;
+      const fx1=hearthCX-hearthR*1.5, fy1=hearthCY+hearthR*0.30;
+      const fx=fx0+(fx1-fx0)*easeOut(foxApproach);
+      const fy=fy0+(fy1-fy0)*easeOut(foxApproach);
+      const breath=Math.sin(t*0.0016*(1-restLevel*0.4))*0.04*(0.4+restLevel);
+      drawFox(fx,fy,1,breath);
+    }
+
+    // 静止弧线
+    const idle=t-lastTap;
+    const target=idle>4000?clamp((idle-4000)/16000,0,1):0;
+    restLevel+=(target-restLevel)*0.02;
+
+    // 状态文字
+    const el=Math.floor((t-sessionStart)/1000);
+    const mm=Math.floor(el/60), ss=el%60;
+    const added=totalLogs;
+    statEl.textContent='陪火坐了 '+mm+' 分 '+ss+' 秒'+(added>0?' · 添了 '+added+' 根柴':'');
+
+    requestAnimationFrame(frame);
+  }
+  function easeOut(x){ return 1-Math.pow(1-x,3); }
+
+  /* ---------- 交互 ---------- */
+  function pos(e){ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+  cv.addEventListener('pointerdown',function(e){
+    e.preventDefault();
+    lastTap=performance.now();
+    addLog();
+    setHint('添了一根柴，火苗窜了窜。');
+  });
+
+  muteBtn.addEventListener('click',function(){
+    muted=!muted;
+    muteBtn.textContent=muted?'🔇':'🔊';
+    if(masterGain) masterGain.gain.value=muted?0:0.9;
+  });
+  resetBtn.addEventListener('click',function(){
+    for(const l of logs) l.dying=true;
+    setHint('让火歇着，余烬也暖。');
+  });
+
+  /* ---------- 提示 ---------- */
+  function setHint(t){
+    hintEl.textContent=t; hintEl.style.opacity=.5;
+    clearTimeout(setHint._t);
+    setHint._t=setTimeout(function(){ hintEl.style.opacity=0; },4600);
+  }
+
+  /* ---------- 启动 ---------- */
+  addEventListener('resize',layout);
+  layout();
+  setHint('点一下，添一根柴');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body></html>

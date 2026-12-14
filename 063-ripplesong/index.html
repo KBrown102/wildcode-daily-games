@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>涟 · 水上的歌</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#060912;overflow:hidden;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#dfe8f5}
+  #c{display:block;position:fixed;inset:0;touch-action:none}
+  /* 铁律#13：所有交互开关统一右上角 */
+  #mute{position:fixed;right:16px;top:16px;z-index:6;width:42px;height:42px;border-radius:50%;
+        border:1px solid rgba(140,180,230,.35);background:rgba(10,16,28,.55);color:#cfe0f5;
+        font-size:18px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);transition:.2s}
+  #mute:hover{background:rgba(30,44,70,.7)}
+  #overlay{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        text-align:center;padding:24px;background:radial-gradient(ellipse at center,rgba(8,12,22,.2),rgba(6,9,18,.78));
+        transition:opacity .6s;backdrop-filter:blur(2px)}
+  #overlay.hide{opacity:0;pointer-events:none}
+  #overlay h1{font-weight:300;font-size:clamp(28px,7vw,52px);letter-spacing:.18em;margin-bottom:14px;color:#eaf2ff}
+  #overlay .sub{font-size:clamp(13px,3.4vw,16px);line-height:2;color:#9fb2cc;max-width:520px;font-weight:300}
+  #overlay .start{margin-top:30px;padding:12px 34px;border:1px solid rgba(150,190,235,.5);border-radius:40px;
+        background:rgba(20,30,50,.4);color:#e6f0ff;font-size:15px;letter-spacing:.12em;cursor:pointer;transition:.25s}
+  #overlay .start:hover{background:rgba(40,60,95,.6);box-shadow:0 0 24px rgba(90,140,210,.4)}
+  #hud{position:fixed;left:0;right:0;top:14px;z-index:4;text-align:center;font-size:13px;letter-spacing:.14em;color:rgba(200,220,245,.65);pointer-events:none;font-weight:300}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="mute" title="声音">♪</button>
+<div id="hud"></div>
+<div id="overlay">
+  <h1>涟 · 水上的歌</h1>
+  <div class="sub">夜深了，水面还没睡。<br>你按下的每一朵涟漪，它都会收进歌里。<br>轻轻点水，唤醒浮标，听它们一句句亮起来。</div>
+  <div class="start" id="startBtn">点水开始</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const muteBtn = document.getElementById('mute');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const hud = document.getElementById('hud');
+
+  let W=0,H=0,DPR=1;
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize); resize();
+
+  // ---- 音频（WebAudio 合成，五声音阶柔和）----
+  let actx=null, master=null;
+  function audioInit(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value=0.45; master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  // 五声音阶（宫商角徵羽）跨两个八度，频率表
+  const SCALE = (function(){
+    const base=261.63; // C4
+    const semis=[0,2,4,7,9]; // 大调五声
+    const arr=[];
+    for(let oct=0;oct<2;oct++) for(const s of semis) arr.push(base*Math.pow(2,(s+oct*12)/12));
+    return arr; // 10 个音
+  })();
+  function playNote(idx, when, dur, vol){
+    if(!actx || state.muted) return;
+    const freq = SCALE[((idx%SCALE.length)+SCALE.length)%SCALE.length];
+    const t = actx.currentTime + (when||0);
+    const o = actx.createOscillator(); o.type='sine'; o.frequency.value=freq;
+    const o2 = actx.createOscillator(); o2.type='triangle'; o2.frequency.value=freq*2.001;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.28, t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||1.4));
+    const g2 = actx.createGain(); g2.gain.value=0.18;
+    o.connect(g); o2.connect(g2); g.connect(master); g2.connect(master);
+    o.start(t); o2.start(t); o.stop(t+(dur||1.4)+0.05); o2.stop(t+(dur||1.4)+0.05);
+  }
+  function playDrop(){ // 点击水面的轻水滴
+    if(!actx || state.muted) return;
+    const t=actx.currentTime;
+    const o=actx.createOscillator(); o.type='sine';
+    o.frequency.setValueAtTime(880,t); o.frequency.exponentialRampToValueAtTime(440,t+0.12);
+    const g=actx.createGain(); g.gain.setValueAtTime(0.12,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+0.2);
+  }
+
+  // ---- 确定性随机（LCG），保证每关布局可复现 ----
+  function makeRng(seed){ let s=seed>>>0; return function(){ s=(s*1664525+1013904223)>>>0; return s/4294967296; }; }
+
+  // ---- 关卡设计：4 关，浮标数递增 ----
+  const LEVELS = [3,5,7,10];
+  function buildLevel(lvl){
+    const n = LEVELS[lvl] || 5;
+    const rng = makeRng(1000 + lvl*97);
+    const cx=W/2, cy=H/2;
+    const rx=Math.min(W*0.38, 420), ry=Math.min(H*0.34, 320);
+    const fs=[];
+    let guard=0;
+    while(fs.length<n && guard<400){
+      guard++;
+      const a = rng()*Math.PI*2;
+      const rr = 0.35 + rng()*0.65;
+      const x = cx + Math.cos(a)*rx*rr;
+      const y = cy + Math.sin(a)*ry*rr;
+      let ok=true;
+      for(const f of fs){ if(Math.hypot(f.x-x,f.y-y) < Math.min(W,H)*0.12){ ok=false; break; } }
+      if(!ok) continue;
+      fs.push({ x, y, lit:false, note: fs.length, pulse:0, phase: rng()*Math.PI*2 });
+    }
+    return fs;
+  }
+
+  // ---- 状态 ----
+  const state = {
+    scene:'menu', // menu | play | win
+    level:0,
+    floaters:[],
+    ripples:[],
+    t:0,
+    muted:false,
+    litCount:0,
+    levelDone:0,
+    glow:0,       // 全局水面亮度 0..1
+    win:false,
+    egg:false,
+    eggT:0
+  };
+
+  function startGame(){
+    state.scene='play';
+    state.level=0;
+    state.win=false;
+    state.egg=false; state.eggT=0;
+    loadLevel(0);
+    overlay.classList.add('hide');
+  }
+  function loadLevel(lvl){
+    state.level=lvl;
+    state.floaters = buildLevel(lvl);
+    state.ripples.length=0;
+    state.litCount=0;
+    state.levelDone=0;
+  }
+  function nextLevel(){
+    if(state.level+1 < LEVELS.length){
+      state.glow = Math.min(1, state.glow + 0.18);
+      loadLevel(state.level+1);
+    }else{
+      // 全部完成 -> 结局
+      state.win=true;
+      state.scene='win';
+      state.glow=1;
+      showWin();
+    }
+  }
+
+  // ---- 涟漪 ----
+  function spawnRipple(x,y,strong){
+    state.ripples.push({ x, y, r:0, max: Math.hypot(W,H)*0.55, speed: 230+ (strong?60:0), age:0, life: 2.6, hit:new Set() });
+    if(state.ripples.length>40) state.ripples.shift();
+  }
+
+  function wakeFloaters(rip){
+    for(let i=0;i<state.floaters.length;i++){
+      const f=state.floaters[i];
+      if(f.lit || rip.hit.has(i)) continue;
+      const d=Math.hypot(f.x-rip.x, f.y-rip.y);
+      if(Math.abs(d - rip.r) < 14){
+        f.lit=true; f.pulse=1; rip.hit.add(i);
+        state.litCount++;
+        playNote(f.note, 0, 1.5, 0.3);
+        if(state.litCount >= state.floaters.length){
+          state.levelDone=state.t;
+          // 关卡完成：彩蛋判定（本关全部点亮瞬间触发小和声）
+          playNote(f.note, 0.12, 1.6, 0.22);
+          playNote(f.note+2, 0.24, 1.8, 0.2);
+        }
+      }
+    }
+  }
+
+  // ---- 输入 ----
+  let pointerDown=false, lastPx=0, lastPy=0;
+  function ptr(e){
+    const r=cv.getBoundingClientRect();
+    const t=e.touches&&e.touches[0]?e.touches[0]:e;
+    return { x:t.clientX-r.left, y:t.clientY-r.top };
+  }
+  function onDown(e){
+    audioInit();
+    if(actx&&actx.state==='suspended') actx.resume();
+    const p=ptr(e);
+    if(state.scene==='menu'){ startGame(); return; }
+    if(state.scene==='win'){ overlay.classList.remove('hide'); state.scene='menu'; return; }
+    pointerDown=true; lastPx=p.x; lastPy=p.y;
+    spawnRipple(p.x,p.y,true);
+    playDrop();
+  }
+  function onMove(e){
+    if(!pointerDown || state.scene!=='play') return;
+    const p=ptr(e);
+    if(Math.hypot(p.x-lastPx,p.y-lastPy) > 26){
+      spawnRipple(p.x,p.y,false);
+      lastPx=p.x; lastPy=p.y;
+    }
+  }
+  function onUp(){ pointerDown=false; }
+  cv.addEventListener('pointerdown', onDown);
+  cv.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  // 兼容无 pointer 事件环境
+  cv.addEventListener('touchstart', function(e){ e.preventDefault(); onDown(e); }, {passive:false});
+  cv.addEventListener('touchmove', function(e){ e.preventDefault(); onMove(e); }, {passive:false});
+
+  muteBtn.addEventListener('click', function(){
+    state.muted=!state.muted;
+    muteBtn.textContent = state.muted ? '🔇' : '♪';
+    muteBtn.style.opacity = state.muted ? 0.5 : 1;
+  });
+  startBtn.addEventListener('click', function(e){ e.stopPropagation(); audioInit(); if(actx&&actx.state==='suspended') actx.resume(); startGame(); });
+  window.addEventListener('keydown', function(e){
+    if(e.key==='m'||e.key==='M'){ state.muted=!state.muted; muteBtn.textContent=state.muted?'🔇':'♪'; }
+  });
+
+  // ---- 结局文案 ----
+  function showWin(){
+    overlay.innerHTML = '<h1>歌成了</h1>'+
+      '<div class="sub">水面亮着，像谁轻轻应了一声。<br>你按过的每一朵涟漪，都没白按。</div>'+
+      '<div class="start" id="againBtn">再点一次水</div>';
+    overlay.classList.remove('hide');
+    const ab=document.getElementById('againBtn');
+    if(ab) ab.addEventListener('click', function(e){ e.stopPropagation(); overlay.classList.add('hide'); startGame(); });
+    // 隐藏彩蛋：胜利时奏一段上行五声琶音
+    for(let i=0;i<SCALE.length;i++) playNote(i, i*0.14, 1.8, 0.22);
+  }
+
+  // ---- 更新 ----
+  function update(dt){
+    state.t += dt;
+    // 涟漪推进
+    for(let i=state.ripples.length-1;i>=0;i--){
+      const rp=state.ripples[i];
+      rp.age+=dt; rp.r += rp.speed*dt;
+      wakeFloaters(rp);
+      if(rp.age>rp.life || rp.r>rp.max) state.ripples.splice(i,1);
+    }
+    // 浮标呼吸
+    for(const f of state.floaters){ if(f.lit){ f.pulse*=Math.pow(0.12,dt); f.phase+=dt; } }
+    // 关卡完成延迟进入下一关
+    if(state.scene==='play' && state.litCount>=state.floaters.length && state.floaters.length>0){
+      if(state.t - state.levelDone > 1.1){
+        nextLevel();
+      }
+    }
+    // 水面亮度随点亮比例
+    const target = state.win?1 : (state.floaters.length? state.litCount/state.floaters.length : 0);
+    state.glow += (target - state.glow)*Math.min(1, dt*1.5);
+    if(state.egg){ state.eggT+=dt; if(state.eggT>3) state.egg=false; }
+  }
+
+  // ---- 绘制 ----
+  function draw(){
+    // 铁律#1：首行硬清屏
+    ctx.fillStyle='#060912'; ctx.fillRect(0,0,W,H);
+    // 水面渐变 + 随点亮渐明
+    const g = ctx.createRadialGradient(W/2,H/2,0, W/2,H/2, Math.max(W,H)*0.7);
+    const a = 0.04 + state.glow*0.10;
+    g.addColorStop(0, 'rgba(40,90,140,'+a+')');
+    g.addColorStop(1, 'rgba(6,9,18,0)');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 缓慢流动微光（水·光）
+    const tt=state.t;
+    ctx.save();
+    for(let i=0;i<5;i++){
+      const yy = (H*0.2) + ((i/5)*H*0.6) + Math.sin(tt*0.3+i)*14;
+      const grad=ctx.createLinearGradient(0,yy-18,0,yy+18);
+      grad.addColorStop(0,'rgba(120,170,220,0)');
+      grad.addColorStop(0.5,'rgba(120,180,230,'+(0.02+state.glow*0.03)+')');
+      grad.addColorStop(1,'rgba(120,170,220,0)');
+      ctx.fillStyle=grad; ctx.fillRect(0,yy-18,W,36);
+    }
+    ctx.restore();
+
+    // 涟漪（多层半透明环）
+    for(const rp of state.ripples){
+      const fade = 1 - rp.age/rp.life;
+      for(let k=0;k<3;k++){
+        const rr = rp.r - k*10;
+        if(rr<=0) continue;
+        ctx.beginPath();
+        ctx.arc(rp.x,rp.y,rr,0,Math.PI*2);
+        ctx.strokeStyle='rgba(170,210,255,'+(0.10*fade/(k+1))+')';
+        ctx.lineWidth=1.6;
+        ctx.stroke();
+      }
+    }
+
+    // 浮标
+    for(const f of state.floaters){
+      if(!f.lit){
+        // 沉睡：极暗小点
+        ctx.beginPath(); ctx.arc(f.x,f.y,2.2,0,Math.PI*2);
+        ctx.fillStyle='rgba(150,170,200,0.28)'; ctx.fill();
+      }else{
+        const pr = 6 + f.pulse*10 + Math.sin(f.phase*2)*1.2;
+        // 光晕
+        const hg=ctx.createRadialGradient(f.x,f.y,0,f.x,f.y,pr*3.4);
+        hg.addColorStop(0,'rgba(180,225,255,0.55)');
+        hg.addColorStop(1,'rgba(120,180,255,0)');
+        ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(f.x,f.y,pr*3.4,0,Math.PI*2); ctx.fill();
+        // 核心
+        ctx.beginPath(); ctx.arc(f.x,f.y,pr,0,Math.PI*2);
+        ctx.fillStyle='rgba(235,248,255,0.95)'; ctx.fill();
+      }
+    }
+
+    // HUD
+    if(state.scene==='play'){
+      hud.textContent = '第 '+(state.level+1)+' 段水面 · 已点亮 '+state.litCount+' / '+state.floaters.length;
+    }else{
+      hud.textContent='';
+    }
+  }
+
+  // ---- 主循环 ----
+  let last=performance.now();
+  function tick(now){
+    let dt=(now-last)/1000; last=now;
+    if(dt>0.05) dt=0.05;
+    if(state.scene!=='menu') update(dt);
+    draw();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // ---- 测试钩子（无头烟雾测试用）----
+  globalThis.__G = {
+    state, SCALE, LEVELS,
+    startGame, loadLevel, nextLevel, spawnRipple, update, draw,
+    get floaters(){ return state.floaters; },
+    get ripples(){ return state.ripples; },
+    wakeAll(){ state.floaters.forEach(f=>{ if(!f.lit){ f.lit=true; state.litCount++; } }); },
+    allLit(){ return state.floaters.length>0 && state.floaters.every(f=>f.lit); }
+  };
+})();
+</script>
+</body>
+</html>

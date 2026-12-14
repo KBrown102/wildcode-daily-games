@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>光阵 · 接住那串闪</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0e1024;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}
+  #c{display:block;width:100vw;height:100vh;touch-action:none;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+  "use strict";
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+
+  // ---- 配置 ----
+  var BASE_FREQ = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25]; // 五声音阶
+  var BASE_COLORS = ['#ff6b6b', '#4ecdc4', '#ffd166', '#c77dff', '#5bc0eb', '#a8e063'];
+  var MAX_TUBE = 4; // 每种颜色一段长度（仅逻辑占位，本作不用管子）
+
+  // ---- 状态 ----
+  var G = {
+    mode: 4,            // 阵数 4 / 6
+    pads: 4,
+    freqs: [],
+    colors: [],
+    seq: [],             // 当前要接住的序列
+    inputIndex: 0,      // 玩家接到了第几个
+    phase: 'idle',      // idle | showing | input | roundclear | over
+    best: 0,
+    achieved: 0,        // 本局完成的最长长度
+    muted: false,
+    showElapsed: 0,
+    lastToneIdx: -1,
+    activePad: -1,      // 正在亮的阵
+    roundClearT: 0,
+    padFlash: [],       // 每阵点击闪光计时
+    overFlash: 0,
+    shake: 0
+  };
+
+  // ---- 持久化 ----
+  function loadBest(){
+    try{ var v = parseInt(localStorage.getItem('mp_best_'+G.mode)||'0',10); if(!isNaN(v)) G.best=v; }catch(e){}
+  }
+  function saveBest(){
+    try{ localStorage.setItem('mp_best_'+G.mode, String(G.best)); }catch(e){}
+  }
+  function loadMute(){
+    try{ G.muted = localStorage.getItem('mp_mute')==='1'; }catch(e){}
+  }
+  function saveMute(){
+    try{ localStorage.setItem('mp_mute', G.muted?'1':'0'); }catch(e){}
+  }
+
+  // ---- 音效 ----
+  var actx = null;
+  function tone(freq, dur, type, gain){
+    if(G.muted) return;
+    if(typeof (window.AudioContext||window.webkitAudioContext) !== 'function') return;
+    try{
+      if(!actx) actx = new (window.AudioContext||window.webkitAudioContext)();
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type||'sine'; o.frequency.value = freq;
+      var t = actx.currentTime;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain||0.16, t+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.32));
+      o.connect(g); g.connect(actx.destination);
+      o.start(t); o.stop(t+(dur||0.32)+0.03);
+    }catch(e){}
+  }
+  function errTone(){
+    if(G.muted) return;
+    tone(155, 0.18, 'square', 0.12);
+    setTimeout(function(){ tone(110, 0.26, 'square', 0.12); }, 120);
+  }
+
+  // ---- 布局 ----
+  var W=0, H=0, DPR=1;
+  var padRects = [];      // {x,y,w,h}
+  var HUD_H = 0;
+  var muteBtn = {x:0,y:0,r:0};
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2.5);
+    var cw = canvas.clientWidth || canvas.width || 360;
+    var ch = canvas.clientHeight || canvas.height || 640;
+    canvas.width = Math.round(cw*DPR);
+    canvas.height = Math.round(ch*DPR);
+    W = cw; H = ch;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layout();
+  }
+  function layout(){
+    HUD_H = Math.max(64, Math.min(120, H*0.15));
+    muteBtn = {x: W-30, y: 34, r: 17};
+    var n = G.pads;
+    var cols = (n<=4)?2:3;
+    var rows = Math.ceil(n/cols);
+    var pad = Math.max(0, G.pads - cols*rows); // 占位避免未用告警
+    var areaTop = HUD_H + 14;
+    var areaBottom = H - 18;
+    var areaH = areaBottom - areaTop;
+    var gap = Math.max(10, Math.min(20, W*0.03));
+    var availW = W - gap*(cols+1);
+    var cellW = availW/cols;
+    var cellH = (areaH - gap*(rows-1))/rows;
+    var sz = Math.min(cellW, cellH);
+    var gridW = sz*cols + gap*(cols-1);
+    var gridH = sz*rows + gap*(rows-1);
+    var ox = (W - gridW)/2;
+    var oy = areaTop + (areaH - gridH)/2;
+    padRects = [];
+    for(var i=0;i<n;i++){
+      var c = i%cols, r = Math.floor(i/cols);
+      padRects.push({
+        x: ox + c*(sz+gap),
+        y: oy + r*(sz+gap),
+        w: sz, h: sz
+      });
+    }
+  }
+
+  function padAt(x,y){
+    for(var i=0;i<padRects.length;i++){
+      var p = padRects[i];
+      if(x>=p.x && x<=p.x+p.w && y>=p.y && y<=p.y+p.h) return i;
+    }
+    return -1;
+  }
+
+  // ---- 游戏流程 ----
+  function setMode(m){
+    G.mode = m; G.pads = m;
+    G.freqs = BASE_FREQ.slice(0, m);
+    G.colors = BASE_COLORS.slice(0, m);
+    G.padFlash = new Array(m).fill(0);
+    loadBest();
+  }
+  function randPad(){ return Math.floor(Math.random()*G.pads); }
+
+  function startGame(m){
+    if(m) setMode(m);
+    G.seq = [randPad()];
+    G.inputIndex = 0;
+    G.achieved = 0;
+    G.phase = 'showing';
+    G.showElapsed = 0;
+    G.lastToneIdx = -1;
+    G.activePad = -1;
+    G.overFlash = 0;
+    G.shake = 0;
+  }
+
+  function nextRound(){
+    G.seq.push(randPad());
+    G.phase = 'showing';
+    G.showElapsed = 0;
+    G.lastToneIdx = -1;
+    G.activePad = -1;
+  }
+
+  function enterInput(){
+    G.phase = 'input';
+    G.inputIndex = 0;
+    G.activePad = -1;
+  }
+
+  function roundComplete(){
+    G.achieved = G.seq.length;
+    if(G.achieved > G.best){ G.best = G.achieved; saveBest(); }
+    G.phase = 'roundclear';
+    G.roundClearT = 0;
+    G.activePad = -1;
+    tone(G.freqs[0]*2, 0.22, 'sine', 0.14);
+  }
+
+  function mistake(){
+    G.achieved = G.seq.length - 1;
+    if(G.achieved > G.best){ G.best = G.achieved; saveBest(); }
+    G.phase = 'over';
+    G.overFlash = 0;
+    G.shake = 1;
+    errTone();
+  }
+
+  // 玩家点击某阵（仅在 input 阶段生效）
+  function playerTap(i){
+    if(G.phase !== 'input') return false;
+    if(i<0 || i>=G.pads) return false;
+    G.padFlash[i] = 1;
+    if(G.seq[G.inputIndex] === i){
+      tone(G.freqs[i], 0.30, 'sine', 0.17);
+      G.inputIndex++;
+      if(G.inputIndex >= G.seq.length){ roundComplete(); }
+      return true;
+    } else {
+      mistake();
+      return false;
+    }
+  }
+
+  // 用于测试：跳过展示直接进 input（roundclear 时先推进下一轮）
+  function skipShow(){
+    if(G.phase === 'roundclear'){ nextRound(); }
+    if(G.phase === 'showing'){ enterInput(); }
+  }
+
+  // ---- 更新 ----
+  function update(dt){
+    if(G.shake > 0){ G.shake = Math.max(0, G.shake - dt*3); }
+    if(G.overFlash < 1){ G.overFlash = Math.min(1, G.overFlash + dt*4); }
+    for(var i=0;i<G.padFlash.length;i++){
+      if(G.padFlash[i] > 0) G.padFlash[i] = Math.max(0, G.padFlash[i] - dt*3.2);
+    }
+    if(G.phase === 'showing'){
+      var len = G.seq.length;
+      var on = Math.max(200, 460 - len*14);
+      var gap = Math.max(80, 220 - len*9);
+      var step = on + gap;
+      G.showElapsed += dt*1000;
+      var idx = Math.floor(G.showElapsed/step);
+      if(idx >= len){ enterInput(); return; }
+      var within = (G.showElapsed - idx*step) < on;
+      G.activePad = within ? G.seq[idx] : -1;
+      if(within && idx !== G.lastToneIdx){
+        G.lastToneIdx = idx;
+        tone(G.freqs[G.seq[idx]], 0.30, 'sine', 0.17);
+      }
+    } else if(G.phase === 'roundclear'){
+      G.roundClearT += dt;
+      if(G.roundClearT > 0.45){ nextRound(); }
+    }
+  }
+
+  // ---- 绘制 ----
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+  function hexToRgb(h){
+    var s = h.replace('#','');
+    return [parseInt(s.substr(0,2),16), parseInt(s.substr(2,2),16), parseInt(s.substr(4,2),16)];
+  }
+  function mix(c, t){ // 向暗底混合
+    var rgb = hexToRgb(c);
+    return 'rgb('+Math.round(rgb[0]*t)+','+Math.round(rgb[1]*t)+','+Math.round(rgb[2]*t)+')';
+  }
+
+  // 背景柔光点
+  var dots = [];
+  function initDots(){
+    dots = [];
+    for(var i=0;i<26;i++){
+      dots.push({x:Math.random(), y:Math.random(), s:Math.random()*2+0.6, sp:Math.random()*0.02+0.004, p:Math.random()*6.28});
+    }
+  }
+
+  function drawBackground(t){
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#0e1024');
+    g.addColorStop(1,'#161a3a');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    ctx.save();
+    for(var i=0;i<dots.length;i++){
+      var d = dots[i];
+      var yy = (d.y + t*d.sp) % 1;
+      var a = 0.10 + 0.10*Math.sin(t*1.3 + d.p);
+      ctx.fillStyle = 'rgba(150,170,255,'+Math.max(0,a).toFixed(3)+')';
+      ctx.beginPath();
+      ctx.arc(d.x*W, yy*H, d.s*2.2, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawPads(){
+    for(var i=0;i<padRects.length;i++){
+      var p = padRects[i];
+      var lit = (G.activePad===i) || G.padFlash[i]>0;
+      var inset = 4;
+      var x=p.x+inset, y=p.y+inset, w=p.w-inset*2, h=p.h-inset*2;
+      var r = Math.min(w,h)*0.18;
+      if(lit){
+        ctx.save();
+        ctx.shadowColor = G.colors[i];
+        ctx.shadowBlur = 28 + 18*G.padFlash[i];
+        ctx.fillStyle = G.colors[i];
+        roundRect(x,y,w,h,r); ctx.fill();
+        ctx.restore();
+        // 内高光
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        roundRect(x+w*0.16,y+h*0.14,w*0.68,h*0.18,r*0.6); ctx.fill();
+      } else {
+        ctx.fillStyle = mix(G.colors[i], 0.34);
+        roundRect(x,y,w,h,r); ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = mix(G.colors[i], 0.6);
+        roundRect(x,y,w,h,r); ctx.stroke();
+      }
+    }
+  }
+
+  function drawHUD(){
+    // 标题/状态
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(235,238,255,0.92)';
+    ctx.font = '600 '+Math.round(HUD_H*0.26)+'px -apple-system,sans-serif';
+    if(G.phase === 'idle'){
+      ctx.fillText('光阵', W/2, HUD_H*0.46);
+      ctx.font = Math.round(HUD_H*0.18)+'px -apple-system,sans-serif';
+      ctx.fillStyle = 'rgba(200,206,240,0.7)';
+      ctx.fillText('看住闪光的顺序，再原样接回来', W/2, HUD_H*0.78);
+    } else if(G.phase === 'showing'){
+      ctx.fillText('看 · 记住这串', W/2, HUD_H*0.46);
+      ctx.font = Math.round(HUD_H*0.2)+'px -apple-system,sans-serif';
+      ctx.fillStyle = 'rgba(200,206,240,0.75)';
+      ctx.fillText('第 '+G.seq.length+' 长', W/2, HUD_H*0.8);
+    } else if(G.phase === 'input'){
+      ctx.fillText('该你了 · 接住第 '+G.seq.length+' 长', W/2, HUD_H*0.46);
+      ctx.font = Math.round(HUD_H*0.18)+'px -apple-system,sans-serif';
+      ctx.fillStyle = 'rgba(200,206,240,0.7)';
+      ctx.fillText('已接 '+G.inputIndex+' / '+G.seq.length, W/2, HUD_H*0.8);
+    } else if(G.phase === 'roundclear'){
+      ctx.fillText('接住啦 ✦', W/2, HUD_H*0.55);
+    } else if(G.phase === 'over'){
+      ctx.fillText('这串太长啦', W/2, HUD_H*0.46);
+      ctx.font = Math.round(HUD_H*0.18)+'px -apple-system,sans-serif';
+      ctx.fillStyle = 'rgba(200,206,240,0.75)';
+      ctx.fillText('你接住了 '+G.achieved+' 长 · 最佳 '+G.best, W/2, HUD_H*0.8);
+    }
+    // 静音键
+    ctx.beginPath();
+    ctx.arc(muteBtn.x, muteBtn.y, muteBtn.r, 0, 6.2832);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = 'rgba(235,238,255,0.9)';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = Math.round(muteBtn.r*1.1)+'px sans-serif';
+    ctx.fillText(G.muted ? '🔇' : '🔊', muteBtn.x, muteBtn.y+1);
+    ctx.textBaseline = 'alphabetic';
+    // 模式提示（游戏中）
+    if(G.phase !== 'idle'){
+      ctx.textAlign = 'left';
+      ctx.font = '12px -apple-system,sans-serif';
+      ctx.fillStyle = 'rgba(200,206,240,0.5)';
+      ctx.fillText(G.pads+' 阵', 16, HUD_H*0.5+4);
+    }
+  }
+
+  function drawIdle(){
+    // 模式芯片
+    var chipW = 92, chipH = 40, gap = 18;
+    var totalW = chipW*2 + gap;
+    var cx = W/2 - totalW/2;
+    var cy = H - 70;
+    G._chips = [
+      {x:cx, y:cy, w:chipW, h:chipH, mode:4, label:'4 阵'},
+      {x:cx+chipW+gap, y:cy, w:chipW, h:chipH, mode:6, label:'6 阵'}
+    ];
+    for(var i=0;i<G._chips.length;i++){
+      var c = G._chips[i];
+      var on = (G.mode === c.mode);
+      ctx.fillStyle = on ? 'rgba(120,200,255,0.22)' : 'rgba(255,255,255,0.06)';
+      roundRect(c.x, c.y, c.w, c.h, 12); ctx.fill();
+      ctx.strokeStyle = on ? 'rgba(120,200,255,0.7)' : 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = 1.5; roundRect(c.x, c.y, c.w, c.h, 12); ctx.stroke();
+      ctx.fillStyle = 'rgba(235,238,255,0.9)';
+      ctx.textAlign = 'center';
+      ctx.font = '600 16px -apple-system,sans-serif';
+      ctx.fillText(c.label, c.x+c.w/2, c.y+c.h/2+6);
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(200,206,240,0.6)';
+    ctx.font = '13px -apple-system,sans-serif';
+    ctx.fillText('选阵数 · 点任意处开始', W/2, cy - 16);
+  }
+
+  function drawOver(){
+    ctx.fillStyle = 'rgba(14,16,36,0.55)';
+    ctx.fillRect(0,0,W,H);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(235,238,255,0.95)';
+    ctx.font = '600 26px -apple-system,sans-serif';
+    ctx.fillText('这串太长啦', W/2, H*0.40);
+    ctx.font = '16px -apple-system,sans-serif';
+    ctx.fillStyle = 'rgba(210,216,250,0.85)';
+    ctx.fillText('你接住了 '+G.achieved+' 长', W/2, H*0.40+32);
+    ctx.fillStyle = 'rgba(255,209,102,0.95)';
+    ctx.fillText('最佳 '+G.best+' 长', W/2, H*0.40+58);
+    ctx.fillStyle = 'rgba(200,206,240,0.7)';
+    ctx.font = '14px -apple-system,sans-serif';
+    ctx.fillText('点一下，再来一局', W/2, H*0.40+96);
+  }
+
+  // ---- 主循环 ----
+  var lastT = 0;
+  function frame(now){
+    if(!lastT) lastT = now;
+    var dt = Math.min(0.05, (now - lastT)/1000);
+    lastT = now;
+    update(dt);
+    render(now/1000);
+    requestAnimationFrame(frame);
+  }
+  function render(t){
+    ctx.save();
+    if(G.shake > 0){
+      var s = G.shake*6;
+      ctx.translate((Math.random()-0.5)*s, (Math.random()-0.5)*s);
+    }
+    drawBackground(t);
+    drawPads();
+    drawHUD();
+    if(G.phase === 'idle') drawIdle();
+    if(G.phase === 'over') drawOver();
+    ctx.restore();
+  }
+
+  // ---- 输入 ----
+  function getPos(e){
+    var rect = canvas.getBoundingClientRect();
+    var cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+    var cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+    return {x:cx, y:cy};
+  }
+  function onDown(e){
+    e.preventDefault();
+    var p = getPos(e);
+    // 解锁音频
+    try{ if(!actx && (window.AudioContext||window.webkitAudioContext)){ actx = new (window.AudioContext||window.webkitAudioContext)(); } }catch(err){}
+    // 静音键
+    var dx = p.x - muteBtn.x, dy = p.y - muteBtn.y;
+    if(dx*dx + dy*dy <= muteBtn.r*muteBtn.r+9){
+      G.muted = !G.muted; saveMute(); return;
+    }
+    if(G.phase === 'idle'){
+      // 模式芯片
+      if(G._chips){
+        for(var i=0;i<G._chips.length;i++){
+          var c = G._chips[i];
+          if(p.x>=c.x && p.x<=c.x+c.w && p.y>=c.y && p.y<=c.y+c.h){
+            setMode(c.mode); return;
+          }
+        }
+      }
+      startGame(G.mode);
+      return;
+    }
+    if(G.phase === 'over'){
+      startGame(G.mode);
+      return;
+    }
+    if(G.phase === 'input'){
+      var idx = padAt(p.x, p.y);
+      if(idx >= 0) playerTap(idx);
+    }
+  }
+  // 仅用 pointerdown（覆盖鼠标/触摸/笔）；不再叠加 touchstart，避免移动端双击误判
+  canvas.addEventListener('pointerdown', onDown);
+  window.addEventListener('resize', resize);
+
+  // ---- 暴露测试钩子 ----
+  window.__GAME = {
+    startGame: startGame,
+    playerTap: playerTap,
+    skipShow: skipShow,
+    setMute: function(m){ G.muted = !!m; saveMute(); },
+    setMode: setMode,
+    state: function(){
+      return {
+        phase: G.phase, seq: G.seq.slice(), inputIndex: G.inputIndex,
+        score: G.achieved, best: G.best, mode: G.mode, pads: G.pads
+      };
+    },
+    _G: G
+  };
+
+  // ---- 启动 ----
+  loadMute();
+  setMode(4);
+  loadBest();
+  initDots();
+  resize();
+  G.phase = 'idle';
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

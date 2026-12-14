@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>诗光 · Verse Glow</title>
+<style>
+  :root{
+    --paper:#f4ecdd; --paper2:#ece0c9; --ink:#2b2620; --ink-soft:#6b6151;
+    --vermilion:#b5462f; --vermilion-glow:rgba(181,70,47,.55);
+    --line:rgba(43,38,32,.14);
+    --glass:rgba(255,252,244,.62);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--paper);color:var(--ink);
+    font-family:"Noto Serif SC","Songti SC","STSong",serif; overflow:hidden;}
+  #bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;display:block;}
+  #app{position:fixed;inset:0;z-index:1;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));}
+  .screen{width:100%;max-width:680px;display:none;flex-direction:column;align-items:center;gap:18px;}
+  .screen.on{display:flex;animation:fade .45s ease;}
+  @keyframes fade{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}
+  h1{font-size:clamp(40px,11vw,76px);margin:0;letter-spacing:.18em;font-weight:600;
+    text-shadow:0 2px 0 rgba(255,255,255,.4);}
+  .seal{display:inline-block;color:#fff;background:var(--vermilion);border-radius:8px;
+    padding:2px 8px;font-size:.32em;letter-spacing:.1em;vertical-align:middle;margin-left:.25em;
+    box-shadow:0 0 18px var(--vermilion-glow);transform:rotate(-3deg);}
+  .sub{color:var(--ink-soft);font-size:clamp(13px,3.4vw,16px);letter-spacing:.12em;text-align:center;line-height:1.9;margin:0;}
+  .btns{display:flex;flex-direction:column;gap:12px;width:100%;max-width:340px;margin-top:6px;}
+  button.btn{font-family:inherit;font-size:17px;letter-spacing:.14em;color:var(--ink);
+    background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:14px 18px;
+    cursor:pointer;transition:transform .12s ease,box-shadow .2s ease,background .2s ease;backdrop-filter:blur(3px);}
+  button.btn:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(43,38,32,.12);}
+  button.btn:active{transform:translateY(0);}
+  button.btn.primary{background:var(--vermilion);color:#fff;border-color:transparent;
+    box-shadow:0 6px 22px var(--vermilion-glow);}
+  button.btn.ghost{background:transparent;}
+  .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;}
+  /* HUD */
+  #hud{width:100%;max-width:680px;display:flex;justify-content:space-between;align-items:center;
+    font-size:14px;color:var(--ink-soft);letter-spacing:.08em;}
+  .stat b{color:var(--ink);font-size:20px;font-weight:600;}
+  .flame{display:inline-flex;align-items:center;gap:6px;}
+  .flame .dot{width:12px;height:12px;border-radius:50%;background:var(--vermilion);
+    box-shadow:0 0 6px var(--vermilion);transition:box-shadow .25s ease,transform .25s ease;}
+  /* poem card */
+  #poemCard{width:100%;max-width:600px;background:var(--glass);border:1px solid var(--line);
+    border-radius:20px;padding:30px 22px;backdrop-filter:blur(4px);box-shadow:0 10px 40px rgba(43,38,32,.08);
+    display:flex;flex-direction:column;align-items:center;gap:10px;}
+  .poem-title{font-size:14px;color:var(--ink-soft);letter-spacing:.18em;}
+  .poem-line{font-size:clamp(26px,8vw,44px);letter-spacing:.14em;line-height:1.5;display:flex;gap:.04em;flex-wrap:wrap;justify-content:center;}
+  .poem-line span{transition:color .4s ease,text-shadow .4s ease,opacity .4s ease;}
+  .blank{display:inline-flex;align-items:center;justify-content:center;min-width:1.1em;
+    border-bottom:3px solid var(--vermilion);color:transparent;position:relative;}
+  .blank::after{content:"○";color:var(--vermilion);opacity:.5;font-size:.7em;position:absolute;}
+  .blank.correct{color:var(--vermilion);text-shadow:0 0 22px var(--vermilion-glow);border-bottom-color:transparent;}
+  .blank.correct::after{display:none;}
+  .blank.wrong{color:var(--ink-soft);border-bottom-color:var(--ink-soft);}
+  .blank.wrong::after{display:none;}
+  .opts{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;width:100%;max-width:380px;margin-top:6px;}
+  .opt{font-family:inherit;font-size:clamp(22px,6vw,30px);padding:14px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(255,255,255,.5);cursor:pointer;color:var(--ink);
+    transition:transform .1s ease,background .2s ease,box-shadow .2s ease;}
+  .opt:hover{transform:translateY(-2px);box-shadow:0 5px 16px rgba(43,38,32,.12);}
+  .opt:disabled{cursor:default;}
+  .opt.right{background:var(--vermilion);color:#fff;box-shadow:0 0 20px var(--vermilion-glow);}
+  .opt.picked{background:var(--ink);color:#fff;}
+  .opt.dim{opacity:.4;}
+  .feedback{height:24px;font-size:15px;letter-spacing:.1em;color:var(--vermilion);}
+  .feedback.ok{color:var(--vermilion);} .feedback.no{color:var(--ink-soft);}
+  /* overlays */
+  .panel{width:100%;max-width:600px;background:var(--glass);border:1px solid var(--line);
+    border-radius:20px;padding:26px 22px;backdrop-filter:blur(5px);box-shadow:0 12px 44px rgba(43,38,32,.1);
+    display:flex;flex-direction:column;gap:14px;max-height:78vh;overflow:auto;}
+  .panel h2{margin:0;font-size:24px;letter-spacing:.14em;text-align:center;}
+  .stat-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;}
+  .stat-box{background:rgba(255,255,255,.5);border:1px solid var(--line);border-radius:14px;padding:14px;text-align:center;}
+  .stat-box .v{font-size:28px;font-weight:600;color:var(--vermilion);}
+  .stat-box .k{font-size:12px;color:var(--ink-soft);letter-spacing:.1em;margin-top:4px;}
+  .codex-item{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;
+    border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.4);}
+  .codex-item.lit{background:rgba(181,70,47,.1);border-color:var(--vermilion-glow);}
+  .codex-item .t{font-size:16px;letter-spacing:.1em;}
+  .codex-item .a{font-size:12px;color:var(--ink-soft);}
+  .codex-item .st{font-size:13px;color:var(--vermilion);}
+  .topbar{position:fixed;top:max(14px,env(safe-area-inset-top));right:16px;z-index:3;display:flex;gap:8px;}
+  .icon-btn{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--glass);
+    color:var(--ink);cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(3px);}
+  .hint{font-size:12px;color:var(--ink-soft);letter-spacing:.08em;text-align:center;}
+  .mute-state{font-size:13px;color:var(--ink-soft);}
+  @media (max-width:420px){.opts{gap:9px;}.opt{padding:12px;}}
+  html.autoshot .screen:not(.on){display:none!important;}
+  html.autoshot .topbar{display:none!important;}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div class="topbar" id="topbar">
+  <button class="icon-btn" id="btnMute" title="静音">♪</button>
+  <button class="icon-btn" id="btnCodex" title="诗光卷轴">卷</button>
+  <button class="icon-btn" id="btnHome" title="返回">⌂</button>
+</div>
+<div id="app">
+  <!-- MENU -->
+  <section class="screen on" id="menu">
+    <h1>诗光<span class="seal">拾光</span></h1>
+    <p class="sub">一句诗，缺一个字。<br/>你拾起的那一缕光，是此刻与千年前的某个人，在同一轮月下对上了暗号。</p>
+    <div class="btns">
+      <button class="btn primary" data-act="daily">每日诗光</button>
+      <button class="btn" data-act="free">自由拾光</button>
+      <button class="btn" data-act="review">温习 · 待拾之光</button>
+      <button class="btn ghost" data-act="codex">诗光卷轴</button>
+    </div>
+    <p class="hint" id="menuHint"></p>
+  </section>
+
+  <!-- GAME -->
+  <section class="screen" id="game">
+    <div id="hud">
+      <div class="stat">分数 <b id="hScore">0</b></div>
+      <div class="stat flame">连 <b id="hCombo">0</b> <span class="dot" id="hFlame"></span></div>
+      <div class="stat" id="hProg">第 1 / 12</div>
+    </div>
+    <div id="poemCard">
+      <div class="poem-title" id="pTitle">—</div>
+      <div class="poem-line" id="pLine"></div>
+      <div class="opts" id="pOpts"></div>
+      <div class="feedback" id="pFeed"></div>
+    </div>
+    <div class="row">
+      <button class="btn ghost" id="btnSkip">换一句</button>
+      <button class="btn primary" id="btnNext" style="display:none">下一句 →</button>
+    </div>
+  </section>
+
+  <!-- RESULT -->
+  <section class="screen" id="result">
+    <div class="panel">
+      <h2 id="rTitle">今日诗光</h2>
+      <div class="stat-grid">
+        <div class="stat-box"><div class="v" id="rScore">0</div><div class="k">本场得分</div></div>
+        <div class="stat-box"><div class="v" id="rBest">0</div><div class="k">最佳得分</div></div>
+        <div class="stat-box"><div class="v" id="rRight">0</div><div class="k">拾光句数</div></div>
+        <div class="stat-box"><div class="v" id="rCombo">0</div><div class="k">最长连击</div></div>
+      </div>
+      <p class="hint" id="rNote"></p>
+      <div class="btns">
+        <button class="btn primary" id="rAgain">再来一场</button>
+        <button class="btn" id="rHome">回到诗前</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- CODEX overlay -->
+<div class="screen" id="codexScreen" style="justify-content:flex-start;padding-top:64px;">
+  <div class="panel">
+    <h2>诗光卷轴</h2>
+    <p class="hint" id="codexHint">完成一首诗的全部诗句，它便在你的卷轴上亮起。</p>
+    <div id="codexList" style="display:flex;flex-direction:column;gap:10px;"></div>
+    <div class="btns"><button class="btn" id="codexClose">合上卷轴</button></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ---------- 数据：经典诗句（缺一字补全） ----------
+  var POEMS = [
+    {t:"静夜思",a:"李白",lines:[
+      {full:"床前明月光",blank:4,opts:["光","霜","月","影"]},
+      {full:"举头望明月",blank:4,opts:["月","光","星","云"]}
+    ]},
+    {t:"春晓",a:"孟浩然",lines:[
+      {full:"春眠不觉晓",blank:4,opts:["晓","眠","知","明"]},
+      {full:"处处闻啼鸟",blank:4,opts:["鸟","花","声","风"]},
+      {full:"夜来风雨声",blank:4,opts:["声","雪","月","光"]}
+    ]},
+    {t:"相思",a:"王维",lines:[
+      {full:"红豆生南国",blank:4,opts:["国","山","方","海"]},
+      {full:"愿君多采撷",blank:4,opts:["撷","摘","取","折"]}
+    ]},
+    {t:"登鹳雀楼",a:"王之涣",lines:[
+      {full:"白日依山尽",blank:4,opts:["尽","远","暮","落"]},
+      {full:"欲穷千里目",blank:4,opts:["目","路","景","远"]}
+    ]},
+    {t:"望岳",a:"杜甫",lines:[
+      {full:"会当凌绝顶",blank:4,opts:["顶","峰","上","高"]}
+    ]},
+    {t:"绝句",a:"杜甫",lines:[
+      {full:"两个黄鹂鸣翠柳",blank:6,opts:["柳","花","树","枝"]},
+      {full:"窗含西岭千秋雪",blank:6,opts:["雪","月","风","霜"]}
+    ]},
+    {t:"赠汪伦",a:"李白",lines:[
+      {full:"桃花潭水深千尺",blank:6,opts:["尺","丈","里","寻"]}
+    ]},
+    {t:"送杜少府之任蜀州",a:"王勃",lines:[
+      {full:"海内存知己",blank:4,opts:["己","友","心","邻"]}
+    ]},
+    {t:"山居秋暝",a:"王维",lines:[
+      {full:"明月松间照",blank:4,opts:["照","映","落","生"]},
+      {full:"清泉石上流",blank:4,opts:["流","落","鸣","响"]}
+    ]},
+    {t:"鹿柴",a:"王维",lines:[
+      {full:"空山不见人",blank:4,opts:["人","鸟","云","客"]},
+      {full:"返景入深林",blank:4,opts:["林","山","谷","树"]}
+    ]},
+    {t:"江雪",a:"柳宗元",lines:[
+      {full:"千山鸟飞绝",blank:4,opts:["绝","尽","灭","远"]},
+      {full:"孤舟蓑笠翁",blank:4,opts:["翁","客","人","渔"]}
+    ]},
+    {t:"凉州词",a:"王翰",lines:[
+      {full:"葡萄美酒夜光杯",blank:6,opts:["杯","盏","酒","月"]},
+      {full:"醉卧沙场君莫笑",blank:6,opts:["笑","愁","归","怨"]}
+    ]},
+    {t:"游子吟",a:"孟郊",lines:[
+      {full:"慈母手中线",blank:4,opts:["线","针","衣","情"]},
+      {full:"谁言寸草心",blank:4,opts:["心","情","意","恩"]}
+    ]},
+    {t:"芙蓉楼送辛渐",a:"王昌龄",lines:[
+      {full:"洛阳亲友如相问",blank:6,opts:["问","忆","见","访"]}
+    ]}
+  ];
+  function allLines(){var out=[];POEMS.forEach(function(p){p.lines.forEach(function(l){out.push({full:l.full,blank:l.blank,opts:l.opts,poem:p});});});return out;}
+
+  // ---------- 工具 ----------
+  function hashStr(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function todayStr(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+  function shuffle(arr,rnd){var a=arr.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(rnd()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
+
+  // ---------- 持久化 ----------
+  var KEY="verseglow_v1";
+  var save={bestScore:0,bestCombo:0,collected:{},reviews:{},daily:{},muted:false};
+  function load(){try{var s=JSON.parse(localStorage.getItem(KEY));if(s){for(var k in s)save[k]=s[k];}}catch(e){}}
+  function persist(){try{localStorage.setItem(KEY,JSON.stringify(save));}catch(e){}}
+  load();
+
+  // ---------- 音频（五声音阶） ----------
+  var PENTA=[392.0,440.0,523.25,587.33,659.25];
+  var actx=null;
+  function audio(){if(save.muted)return null;try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==="suspended")actx.resume();return actx;}catch(e){return null;}}
+  function beep(freq,dur,type,vol){var a=audio();if(!a)return;var o=a.createOscillator(),g=a.createGain();o.type=type||"sine";o.frequency.value=freq;g.gain.value=0;o.connect(g);g.connect(a.destination);var t=a.currentTime;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol||0.18,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.25));o.start(t);o.stop(t+(dur||0.25)+0.02);}
+  function sndCorrect(combo){beep(PENTA[Math.min(combo,4)],0.28,"sine",0.2);}
+  function sndWrong(){beep(174.6,0.32,"sine",0.16);}
+  function sndWin(){[0,1,2,3,4].forEach(function(i){setTimeout(function(){beep(PENTA[i],0.3,"sine",0.18);},i*90);});}
+
+  // ---------- 状态 ----------
+  var S={mode:"daily",queue:[],idx:0,score:0,combo:0,bestCombo:0,correct:0,total:0,cur:null,answered:false,picked:null,qStart:0,poemHits:{}};
+
+  // ---------- DOM ----------
+  var $=function(id){return document.getElementById(id);};
+  var screens={menu:$("menu"),game:$("game"),result:$("result"),codexScreen:$("codexScreen")};
+  function show(name){for(var k in screens){if(screens[k]!==undefined)screens[k].classList.remove("on");}if(screens[name])screens[name].classList.add("on");}
+
+  function updateMute(){var b=$("btnMute");if(b)b.textContent=save.muted?"♪̶":"♪";}
+
+  // ---------- 出题 ----------
+  function buildQueue(mode){
+    var lines=allLines();
+    if(mode==="daily"){
+      var rnd=mulberry32(hashStr("vg"+todayStr()));
+      var poems=shuffle(POEMS,rnd);
+      var q=[];poems.forEach(function(p){p.lines.forEach(function(l){q.push({full:l.full,blank:l.blank,opts:l.opts,poem:p});});});
+      q=shuffle(q,rnd).slice(0,12);
+      // 稳定化每题选项顺序
+      q.forEach(function(it){it.opts=shuffle(it.opts,mulberry32(hashStr(it.full+todayStr())));});
+      return q;
+    }
+    if(mode==="review"){
+      var keys=Object.keys(save.reviews).filter(function(k){return save.reviews[k];});
+      var rq=lines.filter(function(l){return keys.indexOf(l.full)>=0;});
+      if(rq.length===0)return null;
+      return shuffle(rq,mulberry32(hashStr("rv"+Date.now())));
+    }
+    // free：全量洗牌，耗尽再洗
+    return shuffle(lines,mulberry32(hashStr("fr"+Date.now())));
+  }
+
+  function startGame(mode){
+    S.mode=mode;S.idx=0;S.score=0;S.combo=0;S.bestCombo=0;S.correct=0;S.total=0;S.poemHits={};
+    var q=buildQueue(mode);
+    if(mode==="review"&&!q){alert("还没有待温习的诗句，先去拾几缕光吧。");return;}
+    S.queue=q;S.total=q.length;
+    show("game");updateHUD();nextQuestion();
+  }
+
+  function nextQuestion(){
+    if(S.idx>=S.queue.length){return endGame();}
+    var it=S.queue[S.idx];
+    S.cur=it;S.answered=false;S.picked=null;S.qStart=performance.now();
+    $("pTitle").textContent=it.poem.t+" · "+it.poem.a;
+    // 诗句
+    var line=$("pLine");line.innerHTML="";
+    var chars=it.full.split("");
+    var bi=Math.max(0,Math.min(it.blank,chars.length-1));
+    chars.forEach(function(c,i){
+      var sp=document.createElement("span");
+      if(i===bi){sp.className="blank";sp.textContent="";}
+      else{sp.textContent=c;}
+      line.appendChild(sp);
+    });
+    // 选项
+    var opts=$("pOpts");opts.innerHTML="";
+    it.opts.forEach(function(o,i){
+      var b=document.createElement("button");
+      b.className="opt";b.textContent=o;b.dataset.ch=o;
+      b.addEventListener("click",function(){onPick(o,b);});
+      opts.appendChild(b);
+    });
+    // 键盘 1-4
+    S._keyHandler=function(e){
+      if(S.answered)return;
+      var n=parseInt(e.key,10);
+      if(n>=1&&n<=it.opts.length){var bs=opts.children;if(bs[n-1])bs[n-1].click();}
+    };
+    document.addEventListener("keydown",S._keyHandler);
+    $("pFeed").textContent="";$("pFeed").className="feedback";
+    $("btnNext").style.display="none";
+    updateHUD();
+  }
+
+  function onPick(ch,btn){
+    if(S.answered)return;
+    S.answered=true;S.picked=ch;
+    document.removeEventListener("keydown",S._keyHandler);
+    var it=S.cur;var bi=Math.max(0,Math.min(it.blank,it.full.length-1));var correct=it.full.charAt(bi); // 正确字永远来自原句，与选项顺序无关
+    var blanks=$("pLine").querySelectorAll(".blank");
+    var bspan=blanks[0];
+    var optsBtns=$("pOpts").children;
+    // 标记选项
+    for(var i=0;i<optsBtns.length;i++){
+      var ob=optsBtns[i];
+      if(ob.dataset.ch===correct)ob.classList.add("right");
+      else if(ob===btn){ob.classList.add("picked");}
+      else ob.classList.add("dim");
+      ob.disabled=true;
+    }
+    if(ch===correct){
+      S.combo++;if(S.combo>S.bestCombo)S.bestCombo=S.combo;
+      var speed=Math.max(0,1-(performance.now()-S.qStart)/4000); // 4秒内作答有速度奖励
+      var mult=Math.min(3,1+S.combo*0.1);
+      var gain=Math.round((100+speed*60)*mult);
+      S.score+=gain;S.correct++;
+      if(bspan){bspan.textContent=correct;bspan.classList.add("correct");}
+      $("pFeed").textContent="拾光 +"+gain+(S.combo>1?"　连击 ×"+S.combo:"");
+      $("pFeed").className="feedback ok";
+      sndCorrect(S.combo);spawnGlow();
+      // 图鉴命中
+      var pk=it.poem.t;if(!S.poemHits[pk])S.poemHits[pk]={total:it.poem.lines.length,right:0};
+      S.poemHits[pk].right++;
+      delete save.reviews[it.full];
+    }else{
+      S.combo=0;
+      if(bspan){bspan.textContent=correct;bspan.classList.add("wrong");}
+      $("pFeed").textContent="原是「"+correct+"」　已收入待温习";
+      $("pFeed").className="feedback no";
+      sndWrong();
+      save.reviews[it.full]=true;
+    }
+    persist();updateHUD();
+    $("btnNext").style.display="inline-block";
+  }
+
+  function updateHUD(){
+    $("hScore").textContent=S.score;
+    $("hCombo").textContent=S.combo;
+    var flame=$("hFlame");
+    if(flame){var s=Math.min(2.4,1+S.combo*0.12);flame.style.boxShadow="0 0 "+(6+s*10)+"px var(--vermilion)";flame.style.transform="scale("+Math.min(1.8,1+S.combo*0.06)+")";}
+    $("hProg").textContent="第 "+(Math.min(S.idx+1,S.total))+" / "+S.total;
+  }
+
+  function endGame(){
+    // 结算图鉴
+    POEMS.forEach(function(p){
+      var hit=S.poemHits[p.t];
+      if(hit&&hit.right>=hit.total){save.collected[p.t]=true;}
+    });
+    if(S.score>save.bestScore)save.bestScore=S.score;
+    if(S.bestCombo>save.bestCombo)save.bestCombo=S.bestCombo;
+    if(S.mode==="daily"){save.daily[todayStr()]={score:S.score,right:S.correct,total:S.total};}
+    persist();
+    // 显示
+    $("rTitle").textContent=S.mode==="daily"?"今日诗光":(S.mode==="review"?"温习小结":"拾光小结");
+    $("rScore").textContent=S.score;
+    $("rBest").textContent=save.bestScore;
+    $("rRight").textContent=S.correct+" / "+S.total;
+    $("rCombo").textContent=S.bestCombo;
+    var note="";
+    if(S.mode==="daily")note="今日诗光已点亮。明天又会换一轮月色。";
+    else if(S.correct===S.total&&S.total>0)note="一句未漏，满卷生光。";
+    else note="诗不必背得一字不差——你拾起的每一缕光，都是此刻与千年前那个人，在同一轮月下对上了暗号。";
+    $("rNote").textContent=note;
+    show("result");
+  }
+
+  // ---------- 诗光卷轴 ----------
+  function renderCodex(){
+    var list=$("codexList");list.innerHTML="";
+    POEMS.forEach(function(p){
+      var lit=!!save.collected[p.t];
+      var div=document.createElement("div");
+      div.className="codex-item"+(lit?" lit":"");
+      div.innerHTML="<div><div class='t'>"+p.t+"</div><div class='a'>"+p.a+"</div></div><div class='st'>"+(lit?"✦ 已点亮":"○ 待拾")+"</div>";
+      list.appendChild(div);
+    });
+    var n=Object.keys(save.collected).length;
+    $("codexHint").textContent="已点亮 "+n+" / "+POEMS.length+" 首 · 完成一首诗的全部诗句，它便在你的卷轴上亮起。";
+  }
+
+  // ---------- 菜单 ----------
+  function refreshMenu(){
+    var d=save.daily[todayStr()];
+    $("menuHint").textContent = d? ("今日诗光已拾："+d.right+"/"+d.total+"　最佳 "+save.bestScore) : ("最佳得分 "+save.bestScore+"　最长连击 "+save.bestCombo);
+  }
+
+  // ---------- 按钮绑定 ----------
+  document.querySelectorAll("#menu .btn").forEach(function(b){
+    b.addEventListener("click",function(){
+      var act=b.dataset.act;
+      if(act==="codex"){renderCodex();show("codexScreen");}
+      else startGame(act);
+    });
+  });
+  $("btnSkip").addEventListener("click",function(){if(S.answered)return;nextQ();});
+  $("btnNext").addEventListener("click",function(){nextQ();});
+  function nextQ(){S.idx++;nextQuestion();}
+  $("rAgain").addEventListener("click",function(){startGame(S.mode);});
+  $("rHome").addEventListener("click",function(){refreshMenu();show("menu");});
+  $("codexClose").addEventListener("click",function(){show("menu");});
+  $("btnHome").addEventListener("click",function(){refreshMenu();show("menu");});
+  $("btnCodex").addEventListener("click",function(){renderCodex();show("codexScreen");});
+  $("btnMute").addEventListener("click",function(){save.muted=!save.muted;persist();updateMute();if(!save.muted)beep(PENTA[2],0.2);});
+
+  // ---------- 背景 Canvas（宣纸 + 漂浮光点） ----------
+  var cv=$("bg"),cx=cv.getContext("2d"),W=0,H=0,DPR=1,parts=[],paper=null;
+  function resize(){
+    DPR=Math.min(2.6,window.devicePixelRatio||1);
+    W=window.innerWidth;H=window.innerHeight;
+    cv.width=Math.floor(W*DPR);cv.height=Math.floor(H*DPR);
+    cv.style.width=W+"px";cv.style.height=H+"px";
+    cx.setTransform(DPR,0,0,DPR,0,0);
+    buildPaper();buildParts();
+  }
+  function buildPaper(){
+    paper=document.createElement("canvas");paper.width=W;paper.height=H;
+    var p=paper.getContext("2d");
+    var g=p.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#f6efe1");g.addColorStop(0.5,"#f1e7d4");g.addColorStop(1,"#e9dcc2");
+    p.fillStyle=g;p.fillRect(0,0,W,H);
+    // 纤维斑点（一次性）
+    var rnd=mulberry32(20261110);
+    for(var i=0;i<W*H/900;i++){
+      var x=rnd()*W,y=rnd()*H,a=rnd()*0.05;
+      p.fillStyle="rgba(120,100,70,"+a+")";
+      p.fillRect(x,y,1,1);
+    }
+    // 暗角
+    var vg=p.createRadialGradient(W/2,H/2,Math.min(W,H)*0.3,W/2,H/2,Math.max(W,H)*0.75);
+    vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(60,45,25,0.16)");
+    p.fillStyle=vg;p.fillRect(0,0,W,H);
+  }
+  function buildParts(){
+    parts=[];var n=Math.round(Math.min(46,W*H/26000));
+    var rnd=mulberry32(777);
+    for(var i=0;i<n;i++){
+      parts.push({x:rnd()*W,y:rnd()*H,r:0.6+rnd()*1.8,vy:-(4+rnd()*10),a:0.05+rnd()*0.18,ph:rnd()*6.28});
+    }
+  }
+  function spawnGlow(){
+    var rnd=mulberry32((Date.now()&0xffffff));
+    for(var i=0;i<14;i++){
+      parts.push({x:W/2+(rnd()-0.5)*W*0.5,y:H*0.55+(rnd()-0.5)*80,r:1+rnd()*2.4,vy:-(20+rnd()*40),a:0.3+rnd()*0.4,ph:rnd()*6.28,burst:true,life:1});
+    }
+  }
+  var last=0;
+  function frame(t){
+    var dt=Math.min(0.05,(t-last)/1000)||0;last=t;
+    if(paper)cx.drawImage(paper,0,0,W,H);
+    cx.globalCompositeOperation="lighter";
+    for(var i=parts.length-1;i>=0;i--){
+      var p=parts[i];
+      p.y+=p.vy*dt;p.ph+=dt*1.2;
+      var fl=0.4+0.6*Math.abs(Math.sin(p.ph));
+      if(p.burst){p.life-=dt*0.8;if(p.life<=0){parts.splice(i,1);continue;}fl*=p.life;}
+      var rr=p.r*(0.7+0.5*fl);
+      cx.beginPath();cx.arc(p.x,p.y,rr,0,6.2832);
+      cx.fillStyle="rgba(181,70,47,"+(p.a*fl)+")";
+      cx.fill();
+      if(!p.burst&&p.y<-6){p.y=H+6;p.x=Math.random()*W;}
+    }
+    cx.globalCompositeOperation="source-over";
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- 启动 ----------
+  window.addEventListener("resize",resize);
+  resize();
+  requestAnimationFrame(frame);
+  updateMute();refreshMenu();show("menu");
+
+  // ?auto=1：截图模式——直接进每日诗光并预览一题
+  if(location.search.indexOf("auto=1")>=0){
+    document.documentElement.classList.add("autoshot");
+    startGame("daily");
+    // 自动补出第一题的正确字，让截图为“已点亮”状态
+    var it=S.cur;
+    if(it){var bs=$("pLine").querySelectorAll(".blank");if(bs[0]){bs[0].textContent=it.opts[0];bs[0].classList.add("correct");}}
+  }
+
+  // ---------- 测试钩子 ----------
+  window.__VG={
+    state:S,
+    start:function(m){startGame(m||"free");return !!S.queue.length;},
+    pick:function(ch){var bs=$("pOpts").children;for(var i=0;i<bs.length;i++){if(bs[i].dataset.ch===ch){bs[i].click();return true;}}return false;},
+    correctChar:function(){return S.cur?S.cur.full.charAt(Math.max(0,Math.min(S.cur.blank,S.cur.full.length-1))):null;},
+    next:function(){if(S.answered)nextQ();},
+    answerCorrect:function(){return this.pick(this.correctChar());},
+    answerWrong:function(){var c=this.correctChar();var o=S.cur.opts.filter(function(x){return x!==c;})[0];return this.pick(o);},
+    score:function(){return S.score;},
+    combo:function(){return S.combo;},
+    finish:function(){var guard=0;while(S.idx<S.queue.length&&guard++<500){if(!S.answered)__VG.answerCorrect();__VG.next();}},
+    save:save,
+    poems:POEMS.length,
+    validate:function(){var bad=[];POEMS.forEach(function(p){p.lines.forEach(function(l){var bi=Math.max(0,Math.min(l.blank,l.full.length-1));var cc=l.full.charAt(bi);if(l.opts.indexOf(cc)<0)bad.push(l.full);});});return bad;}
+  };
+})();
+</script>
+</body>
+</html>

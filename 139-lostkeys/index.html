@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#07090e">
+<title>寻 · 它没丢</title>
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#07090e;
+  -webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;
+  font-family:"Songti SC","STSong","SimSun",serif;}
+#bg,#mk,#cv{position:fixed;left:0;top:0;width:100%;height:100%;display:block;}
+#bg{z-index:0}
+#mk{z-index:1}
+#cv{z-index:2}
+.lay{position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:3}
+#warm{mix-blend-mode:soft-light;opacity:0;transition:opacity .9s ease;
+  background:radial-gradient(ellipse 78% 62% at 50% 46%, rgba(255,204,140,.80) 0%, rgba(255,182,112,.26) 48%, rgba(0,0,0,0) 80%);}
+#lamp{mix-blend-mode:screen;opacity:0;transition:opacity 1.5s ease;
+  background:radial-gradient(circle 42% at 96% 52%, rgba(255,206,148,.40) 0%, rgba(255,186,120,.12) 46%, rgba(0,0,0,0) 78%);}
+#vig{background:radial-gradient(ellipse 76% 72% at 50% 48%, rgba(0,0,0,0) 40%, rgba(0,0,0,.28) 70%, rgba(0,0,0,.60) 100%);}
+#line{position:fixed;left:6%;right:6%;bottom:8.5%;z-index:4;text-align:center;pointer-events:none;
+  color:#e9dcc6;font-size:clamp(14px,2.5vw,20px);letter-spacing:.14em;line-height:1.9;
+  opacity:0;transition:opacity .8s ease;text-shadow:0 0 16px rgba(0,0,0,.85);}
+#fin{position:fixed;left:0;top:0;right:0;bottom:0;z-index:5;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:.85em;pointer-events:none;
+  color:#f3e7d1;font-size:clamp(15px,2.7vw,23px);letter-spacing:.2em;line-height:2.1;
+  opacity:0;transition:opacity 2.4s ease;text-shadow:0 0 22px rgba(0,0,0,.8);}
+#fin b{font-weight:400;display:block;}
+#fin .s{opacity:.6;font-size:.8em;letter-spacing:.16em;}
+#again{position:fixed;right:14px;top:14px;z-index:6;pointer-events:auto;cursor:pointer;
+  color:#c9bda8;background:rgba(16,20,28,.55);border:1px solid rgba(201,189,168,.28);
+  border-radius:999px;padding:7px 16px;font-size:13px;letter-spacing:.16em;
+  opacity:0;transition:opacity .8s ease;}
+#again.on{opacity:.85}
+#mask{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:1.1em;background:#07090e;
+  color:#ddd0ba;transition:opacity 1s ease;padding:6vw;box-sizing:border-box;text-align:center;}
+#mask h1{margin:0;font-weight:400;font-size:clamp(20px,4.6vw,34px);letter-spacing:.3em;color:#f0e3cc;}
+#mask p{margin:0;font-size:clamp(13px,2.4vw,17px);letter-spacing:.12em;line-height:2.05;opacity:.78;max-width:31em;}
+#mask .k{opacity:.95;color:#efd7a8;}
+#bStart{margin-top:.6em;cursor:pointer;color:#f0e3cc;background:transparent;
+  border:1px solid rgba(240,227,204,.42);border-radius:999px;padding:11px 34px;
+  font-size:15px;letter-spacing:.34em;font-family:inherit;}
+#bStart:active{background:rgba(240,227,204,.10)}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<canvas id="mk"></canvas>
+<canvas id="cv"></canvas>
+<div class="lay" id="warm"></div>
+<div class="lay" id="lamp"></div>
+<div class="lay" id="vig"></div>
+<div id="line"></div>
+<div id="fin">
+  <b>别人说，你怎么老丢东西。</b>
+  <b>东西没丢，它一直在这屋里。</b>
+  <b>你看，钥匙就插在门上。</b>
+  <b class="s">——— 找的时候翻出来的那些，也不算白找 ———</b>
+</div>
+<div id="again">重来</div>
+<div id="mask">
+  <h1>寻 · 它没丢</h1>
+  <p>
+    屋里黑着，你在找钥匙。<br>
+    <span class="k">拖动</span>：挪一挪手电的光<br>
+    <span class="k">点一下</span>：伸手翻一翻那个地方<br>
+    <span class="k">按住不动</span>：停下来，慢慢想<br>
+    六个地方都翻过，屋里的灯就亮了。
+  </p>
+  <button id="bStart">开 始</button>
+</div>
+<script>
+(function(){
+'use strict';
+
+/* ---------- 元素与全局（跨 handler 共享必须顶层声明） ---------- */
+var bgc=document.getElementById('bg'), bx=bgc.getContext('2d');
+var mkc=document.getElementById('mk'), mk=mkc.getContext('2d');
+var cv =document.getElementById('cv'), ctx=cv.getContext('2d');
+var elWarm=document.getElementById('warm'), elLamp=document.getElementById('lamp');
+var elLine=document.getElementById('line'), elFin=document.getElementById('fin');
+var elAgain=document.getElementById('again'), elMask=document.getElementById('mask');
+var bStart=document.getElementById('bStart');
+var W=0,H=0,DPR=1,MDPR=1,POR=false;
+var mx=0,my=0,downX=0,downY=0,lastDownT=-9999,pressT=0;
+var pressing=false,dragging=false,holding=false;
+var S=null,started=false,lastT=0,bgKey='',lineTimer=0;
+var AC=null,MASTER=null,NOISE=null,drone=[];
+var holeS=null,glowS=null,softS=null,dotS=null;
+
+function rgba(r,g,b,a){ if(!(a>1e-4)) a=0; if(a>1) a=1; a=+a.toFixed(4);
+  return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a+')'; }
+function cl(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function ease(t){ return t<0?0:(t>1?1:t*t*(3-2*t)); }
+function now(){ return (typeof performance!=='undefined'&&performance.now)?performance.now():Date.now(); }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+
+/* ---------- 五声齐套：宫 商 角 徵 羽 + 清宫 ---------- */
+var NAMES=['宫','商','角','徵','羽','清宫'];
+var FREQ=[261.63,293.66,329.63,392.00,440.00,523.25];
+
+/* 六处 · 六件旧物（齐套：屋里六个「总能翻出东西」的地方） */
+var SPOTS=[
+ {n:'沙发缝',   it:'coin',   w:'一枚硬币。上次也是在这儿翻到的。'},
+ {n:'摊开的书', it:'note',   w:'一张便利贴。字是你写的，写的什么忘了。'},
+ {n:'外套口袋', it:'ticket', w:'一张票根。那天看完，你还挺高兴。'},
+ {n:'抽屉',     it:'pen',    w:'一支笔。早就不出水了，你还留着。'},
+ {n:'门口的鞋', it:'button', w:'一颗纽扣。哪件衣服掉的，想不起来了。'},
+ {n:'冰箱门',   it:'band',   w:'一根发圈。随手一放，就放了半年。'}
+];
+var HOLDW=['先别急。','想想你进门的时候。','它跑不远，就在这屋里。','再照一遍刚才看过的地方。'];
+
+/* ---------- 布局：每帧现算，全部按 W/H 归一化 ---------- */
+/* 顺序与 SPOTS 一致：沙发/书/外套/抽屉/鞋/冰箱 */
+var LAND=[[0.150,0.700],[0.455,0.690],[0.205,0.330],[0.520,0.345],[0.760,0.705],[0.830,0.335]];
+var PORT=[[0.270,0.665],[0.730,0.455],[0.270,0.240],[0.270,0.455],[0.730,0.665],[0.730,0.240]];
+
+function geo(){
+  var por=POR, m=Math.min(W,H), A=(por?PORT:LAND);
+  var sp=[],i;
+  var rx=m*(por?0.104:0.082), ry=m*(por?0.086:0.070);
+  for(i=0;i<6;i++){ sp.push({x:W*A[i][0], y:H*A[i][1], rx:rx, ry:ry, s:m*(por?0.115:0.098)}); }
+  var door;
+  if(por) door={x:W*0.50, y:H*0.945, hw:W*0.19, hh:H*0.115, por:true};
+  else    door={x:W*0.972, y:H*0.520, hw:W*0.058, hh:H*0.300, por:false};
+  return {por:por, sp:sp, door:door, m:m,
+          R:m*(por?0.255:0.235), floor:H*(por?0.86:0.80)};
+}
+
+/* ---------- 预渲染精灵 ---------- */
+function mkSprite(size,fn){
+  var c=document.createElement('canvas'); c.width=size; c.height=size;
+  var g=c.getContext('2d'); fn(g,size); return c;
+}
+function buildSprites(){
+  holeS=mkSprite(256,function(g,s){
+    var r=s/2, gr=g.createRadialGradient(r,r,0,r,r,r);
+    gr.addColorStop(0,'rgba(255,255,255,1)');
+    gr.addColorStop(0.42,'rgba(255,255,255,0.94)');
+    gr.addColorStop(0.66,'rgba(255,255,255,0.62)');
+    gr.addColorStop(0.84,'rgba(255,255,255,0.24)');
+    gr.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=gr; g.fillRect(0,0,s,s);
+  });
+  glowS=mkSprite(128,function(g,s){
+    var r=s/2, gr=g.createRadialGradient(r,r,0,r,r,r);
+    gr.addColorStop(0,'rgba(255,222,168,0.95)');
+    gr.addColorStop(0.30,'rgba(255,198,132,0.42)');
+    gr.addColorStop(0.66,'rgba(226,158,96,0.12)');
+    gr.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=gr; g.fillRect(0,0,s,s);
+  });
+  softS=mkSprite(96,function(g,s){
+    var r=s/2, gr=g.createRadialGradient(r,r,0,r,r,r);
+    gr.addColorStop(0,'rgba(246,232,206,0.70)');
+    gr.addColorStop(0.45,'rgba(228,200,160,0.20)');
+    gr.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=gr; g.fillRect(0,0,s,s);
+  });
+  dotS=mkSprite(32,function(g,s){
+    var r=s/2, gr=g.createRadialGradient(r,r,0,r,r,r);
+    gr.addColorStop(0,'rgba(255,238,206,0.92)');
+    gr.addColorStop(0.5,'rgba(255,216,164,0.30)');
+    gr.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=gr; g.fillRect(0,0,s,s);
+  });
+}
+
+/* ---------- 音（WebAudio 合成，零外部资源） ---------- */
+function initAudio(){
+  if(AC) return;
+  try{
+    var C=window.AudioContext||window.webkitAudioContext; if(!C) return;
+    AC=new C();
+    MASTER=AC.createGain(); MASTER.gain.value=0.5; MASTER.connect(AC.destination);
+    var n=AC.sampleRate*2, buf=AC.createBuffer(1,n,AC.sampleRate), d=buf.getChannelData(0);
+    for(var i=0;i<n;i++) d[i]=Math.random()*2-1;
+    NOISE=buf;
+    /* 夜里的屋子：两层极低频 + 一丝冰箱嗡 */
+    droneAdd(52,0.030,0.07); droneAdd(78,0.020,0.11); droneAdd(119,0.010,0.31);
+  }catch(e){ AC=null; }
+}
+function droneAdd(f,v,lf){
+  if(!AC) return;
+  try{
+    var o=AC.createOscillator(), g=AC.createGain(), l=AC.createOscillator(), lg=AC.createGain();
+    o.type='sine'; o.frequency.value=f; g.gain.value=v;
+    l.type='sine'; l.frequency.value=lf; lg.gain.value=v*0.5;
+    l.connect(lg); lg.connect(g.gain); o.connect(g); g.connect(MASTER);
+    o.start(); l.start(); drone.push(o); drone.push(l);
+  }catch(e){}
+}
+function tone(i,vol,dur){
+  if(!AC||i<0||i>5) return;
+  try{
+    var t=AC.currentTime, f=FREQ[i];
+    vol=(vol===undefined?0.24:vol); dur=(dur===undefined?2.1:dur);
+    var o=AC.createOscillator(), g=AC.createGain();
+    o.type='sine'; o.frequency.value=f;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol,t+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g); g.connect(MASTER); o.start(t); o.stop(t+dur+0.05);
+    /* 泛音一点点，让音色暖 */
+    var o2=AC.createOscillator(), g2=AC.createGain();
+    o2.type='sine'; o2.frequency.value=f*2;
+    g2.gain.setValueAtTime(0,t);
+    g2.gain.linearRampToValueAtTime(vol*0.16,t+0.02);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+dur*0.55);
+    o2.connect(g2); g2.connect(MASTER); o2.start(t); o2.stop(t+dur+0.05);
+  }catch(e){}
+}
+function rustle(vol,f0,dur){
+  if(!AC||!NOISE) return;
+  try{
+    var t=AC.currentTime;
+    var s=AC.createBufferSource(); s.buffer=NOISE; s.loop=true;
+    var bp=AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=f0||900; bp.Q.value=0.9;
+    var g=AC.createGain();
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol||0.06,t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    s.connect(bp); bp.connect(g); g.connect(MASTER);
+    s.start(t); s.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+
+/* ---------- 状态 ---------- */
+function newState(){
+  return {
+    t:0, phase:'play', warm:0, idle:0,
+    lx:W*0.5, ly:H*0.5, tx:W*0.5, ty:H*0.5, lr:1,
+    found:[false,false,false,false,false,false], nfound:0,
+    items:[], warms:[], rips:[], breaths:[], motes:[], dust:[],
+    chordT:0, chordI:0, endT:0,
+    holdT:0, holdN:0, holdSay:0,
+    moth:null, hint:-1, hintT:0, near:-1
+  };
+}
+
+/* ---------- 尺寸 ---------- */
+function resize(){
+  W=Math.max(1, window.innerWidth||320);
+  H=Math.max(1, window.innerHeight||480);
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  MDPR=Math.max(0.5, DPR*0.5);
+  POR = H > W*1.04;
+  bgc.width=Math.round(W*DPR); bgc.height=Math.round(H*DPR);
+  bgc.style.width=W+'px'; bgc.style.height=H+'px';
+  bx.setTransform(DPR,0,0,DPR,0,0);
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  mkc.width=Math.round(W*MDPR); mkc.height=Math.round(H*MDPR);
+  mkc.style.width=W+'px'; mkc.style.height=H+'px';
+  mk.setTransform(MDPR,0,0,MDPR,0,0);
+  elLamp.style.background = POR
+    ? 'radial-gradient(circle 46% at 50% 96%, rgba(255,206,148,.40) 0%, rgba(255,186,120,.12) 46%, rgba(0,0,0,0) 78%)'
+    : 'radial-gradient(circle 42% at 96% 52%, rgba(255,206,148,.40) 0%, rgba(255,186,120,.12) 46%, rgba(0,0,0,0) 78%)';
+  if(S){
+    /* 归一化重映射：光圈与已翻出的物件都跟着新尺寸走 */
+    var g=geo(), i;
+    S.tx=cl(S.tx,0,W); S.ty=cl(S.ty,0,H);
+    S.lx=cl(S.lx,0,W); S.ly=cl(S.ly,0,H);
+    for(i=0;i<S.items.length;i++){ var o=S.items[i], s=g.sp[o.k];
+      o.x=s.x+o.ox*g.m; o.y=s.y-o.oy*g.m; }
+    S.warms.length=0; S.rips.length=0; S.breaths.length=0; S.motes.length=0; S.dust.length=0;
+    if(S.moth){ S.moth=null; S.idle=0; }
+  }
+  bgKey='';
+}
+
+/* ---------- 静态背景：明亮版屋子（暗幕在其上，光照到才显出来） ---------- */
+function rr(c,x,y,w,h,r){
+  r=Math.min(r,Math.abs(w)/2,Math.abs(h)/2);
+  c.beginPath();
+  c.moveTo(x+r,y); c.lineTo(x+w-r,y); c.quadraticCurveTo(x+w,y,x+w,y+r);
+  c.lineTo(x+w,y+h-r); c.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  c.lineTo(x+r,y+h); c.quadraticCurveTo(x,y+h,x,y+h-r);
+  c.lineTo(x,y+r); c.quadraticCurveTo(x,y,x+r,y); c.closePath();
+}
+function shade(c,x,y,w,a){
+  c.fillStyle=rgba(10,8,10,a); c.beginPath();
+  c.ellipse(x,y,w,w*0.16,0,0,Math.PI*2); c.fill();
+}
+function drawBG(){
+  var g=geo(), w=S?S.warm:0, i;
+  bx.setTransform(DPR,0,0,DPR,0,0);
+  /* 墙 */
+  var gr=bx.createLinearGradient(0,0,0,H);
+  gr.addColorStop(0,   rgba(lerp(44,96,w), lerp(41,78,w), lerp(43,62,w),1));
+  gr.addColorStop(0.55,rgba(lerp(56,120,w),lerp(51,96,w), lerp(50,72,w),1));
+  gr.addColorStop(1,   rgba(lerp(34,74,w), lerp(30,58,w), lerp(31,46,w),1));
+  bx.fillStyle=gr; bx.fillRect(0,0,W,H);
+  /* 地板 */
+  var fy=g.floor;
+  var fg=bx.createLinearGradient(0,fy,0,H);
+  fg.addColorStop(0, rgba(lerp(48,104,w), lerp(38,76,w), lerp(30,52,w),1));
+  fg.addColorStop(1, rgba(lerp(30,66,w),  lerp(23,46,w), lerp(19,30,w),1));
+  bx.fillStyle=fg; bx.fillRect(0,fy,W,H-fy);
+  bx.strokeStyle=rgba(lerp(70,140,w),lerp(56,108,w),lerp(44,74,w),0.5);
+  bx.lineWidth=Math.max(1,g.m*0.004);
+  bx.beginPath(); bx.moveTo(0,fy); bx.lineTo(W,fy); bx.stroke();
+  bx.strokeStyle=rgba(20,15,12,0.22); bx.lineWidth=Math.max(1,g.m*0.003);
+  for(i=1;i<7;i++){ var yy=fy+(H-fy)*i/7;
+    bx.beginPath(); bx.moveTo(0,yy); bx.lineTo(W,yy); bx.stroke(); }
+  /* 家具 */
+  for(i=0;i<6;i++) drawFurn(bx,i,g.sp[i],w,g);
+  drawDoor(bx,g.door,w,g);
+}
+function drawFurn(c,k,s,w,g){
+  var u=s.s, x=s.x, y=s.y;
+  var wood=[lerp(96,150,w), lerp(70,112,w), lerp(48,76,w)];
+  var cloth=[lerp(84,132,w), lerp(80,116,w), lerp(84,110,w)];
+  var metal=[lerp(120,176,w),lerp(120,172,w),lerp(124,168,w)];
+  c.save();
+  if(k===0){ /* 沙发（侧前视）：靠背 + 坐垫 + 中间那道缝 */
+    shade(c,x,y+u*0.78,u*1.15,0.30);
+    c.fillStyle=rgba(cloth[0]*0.82,cloth[1]*0.82,cloth[2]*0.86,1);
+    rr(c,x-u*1.05,y-u*0.92,u*2.10,u*1.05,u*0.26); c.fill();     /* 靠背 */
+    c.fillStyle=rgba(cloth[0],cloth[1],cloth[2],1);
+    rr(c,x-u*1.18,y-u*0.14,u*2.36,u*0.82,u*0.22); c.fill();     /* 坐垫 */
+    c.fillStyle=rgba(cloth[0]*0.9,cloth[1]*0.9,cloth[2]*0.94,1);
+    rr(c,x-u*1.34,y-u*0.55,u*0.34,u*1.18,u*0.16); c.fill();     /* 左扶手 */
+    rr(c,x+u*1.00,y-u*0.55,u*0.34,u*1.18,u*0.16); c.fill();     /* 右扶手 */
+    c.strokeStyle=rgba(24,20,24,0.55); c.lineWidth=Math.max(1.5,u*0.055);
+    c.beginPath(); c.moveTo(x-u*0.06,y-u*0.10); c.lineTo(x-u*0.02,y+u*0.60); c.stroke(); /* 缝 */
+  } else if(k===1){ /* 茶几 + 摊开的书 */
+    shade(c,x,y+u*0.92,u*1.05,0.28);
+    c.fillStyle=rgba(wood[0],wood[1],wood[2],1);
+    rr(c,x-u*1.05,y+u*0.10,u*2.10,u*0.16,u*0.06); c.fill();     /* 桌面 */
+    c.fillStyle=rgba(wood[0]*0.7,wood[1]*0.7,wood[2]*0.7,1);
+    c.fillRect(x-u*0.86,y+u*0.26,u*0.13,u*0.68);
+    c.fillRect(x+u*0.73,y+u*0.26,u*0.13,u*0.68);
+    /* 摊开的书 */
+    c.fillStyle=rgba(lerp(176,232,w),lerp(168,220,w),lerp(150,192,w),1);
+    c.beginPath();
+    c.moveTo(x-u*0.72,y+u*0.09); c.lineTo(x-u*0.04,y-u*0.14);
+    c.lineTo(x+u*0.68,y+u*0.09); c.lineTo(x-u*0.02,y+u*0.20); c.closePath(); c.fill();
+    c.strokeStyle=rgba(60,52,40,0.42); c.lineWidth=Math.max(1,u*0.022);
+    c.beginPath(); c.moveTo(x-u*0.03,y-u*0.13); c.lineTo(x-u*0.02,y+u*0.19); c.stroke();
+    c.strokeStyle=rgba(70,60,48,0.26);
+    for(var q=0;q<3;q++){ var ty=y-u*0.02+q*u*0.055;
+      c.beginPath(); c.moveTo(x-u*0.56,ty+u*0.06); c.lineTo(x-u*0.12,ty); c.stroke();
+      c.beginPath(); c.moveTo(x+u*0.10,ty); c.lineTo(x+u*0.54,ty+u*0.06); c.stroke(); }
+  } else if(k===2){ /* 墙上挂钩 + 外套 */
+    c.fillStyle=rgba(metal[0],metal[1],metal[2],1);
+    rr(c,x-u*0.55,y-u*1.12,u*1.10,u*0.10,u*0.04); c.fill();     /* 挂杆 */
+    c.beginPath(); c.arc(x,y-u*0.96,u*0.09,0,Math.PI*2); c.fill();
+    c.fillStyle=rgba(lerp(74,116,w),lerp(66,96,w),lerp(72,92,w),1);
+    c.beginPath();                                              /* 衣身 */
+    c.moveTo(x,y-u*0.94);
+    c.lineTo(x-u*0.52,y-u*0.52); c.lineTo(x-u*0.62,y+u*0.62);
+    c.lineTo(x+u*0.62,y+u*0.62); c.lineTo(x+u*0.52,y-u*0.52); c.closePath(); c.fill();
+    c.fillStyle=rgba(lerp(64,100,w),lerp(57,84,w),lerp(62,80,w),1);
+    c.beginPath(); c.moveTo(x-u*0.52,y-u*0.50); c.lineTo(x-u*0.76,y+u*0.30);
+    c.lineTo(x-u*0.58,y+u*0.36); c.lineTo(x-u*0.44,y-u*0.34); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(x+u*0.52,y-u*0.50); c.lineTo(x+u*0.76,y+u*0.30);
+    c.lineTo(x+u*0.58,y+u*0.36); c.lineTo(x+u*0.44,y-u*0.34); c.closePath(); c.fill();
+    c.strokeStyle=rgba(30,26,28,0.45); c.lineWidth=Math.max(1,u*0.03);
+    rr(c,x+u*0.06,y+u*0.10,u*0.34,u*0.30,u*0.04); c.stroke();   /* 口袋 */
+  } else if(k===3){ /* 抽屉柜（中间那格微微拉开） */
+    shade(c,x,y+u*0.98,u*1.0,0.26);
+    c.fillStyle=rgba(wood[0]*0.86,wood[1]*0.86,wood[2]*0.86,1);
+    rr(c,x-u*0.94,y-u*0.86,u*1.88,u*1.84,u*0.07); c.fill();
+    c.fillStyle=rgba(wood[0],wood[1],wood[2],1);
+    rr(c,x-u*0.80,y-u*0.72,u*1.60,u*0.48,u*0.05); c.fill();
+    rr(c,x-u*0.86,y-u*0.14,u*1.72,u*0.52,u*0.05); c.fill();     /* 拉开的一格 */
+    rr(c,x-u*0.80,y+u*0.48,u*1.60,u*0.48,u*0.05); c.fill();
+    c.fillStyle=rgba(18,14,12,0.55);
+    rr(c,x-u*0.84,y-u*0.16,u*1.68,u*0.12,u*0.04); c.fill();     /* 拉开露出的暗缝 */
+    c.fillStyle=rgba(metal[0],metal[1],metal[2],1);
+    rr(c,x-u*0.16,y-u*0.56,u*0.32,u*0.07,u*0.03); c.fill();
+    rr(c,x-u*0.16,y+u*0.22,u*0.32,u*0.07,u*0.03); c.fill();
+    rr(c,x-u*0.16,y+u*0.64,u*0.32,u*0.07,u*0.03); c.fill();
+  } else if(k===4){ /* 门口的两只鞋 */
+    shade(c,x,y+u*0.34,u*0.95,0.28);
+    var sh=function(ox,sc){
+      c.fillStyle=rgba(lerp(70,108,w),lerp(60,88,w),lerp(56,76,w),1);
+      c.beginPath();
+      c.moveTo(x+ox-u*0.52*sc, y+u*0.26);
+      c.quadraticCurveTo(x+ox-u*0.56*sc, y-u*0.02, x+ox-u*0.16*sc, y-u*0.16);
+      c.quadraticCurveTo(x+ox+u*0.24*sc, y-u*0.26, x+ox+u*0.52*sc, y+u*0.06);
+      c.quadraticCurveTo(x+ox+u*0.58*sc, y+u*0.26, x+ox+u*0.30*sc, y+u*0.28);
+      c.closePath(); c.fill();
+      c.fillStyle=rgba(28,24,22,0.7);
+      rr(c,x+ox-u*0.54*sc,y+u*0.22,u*1.10*sc,u*0.10,u*0.04); c.fill();
+    };
+    sh(-u*0.42,0.9); sh(u*0.46,0.9);
+  } else { /* 冰箱门（半边） */
+    c.fillStyle=rgba(lerp(126,196,w),lerp(126,192,w),lerp(128,186,w),1);
+    rr(c,x-u*0.86,y-u*1.30,u*1.72,u*2.90,u*0.10); c.fill();
+    c.fillStyle=rgba(lerp(104,164,w),lerp(104,160,w),lerp(108,158,w),1);
+    c.fillRect(x-u*0.86,y-u*0.06,u*1.72,u*0.07);                /* 门缝 */
+    c.fillStyle=rgba(metal[0],metal[1],metal[2],1);
+    rr(c,x+u*0.58,y-u*1.02,u*0.10,u*0.80,u*0.05); c.fill();     /* 把手 */
+    rr(c,x+u*0.58,y+u*0.24,u*0.10,u*0.80,u*0.05); c.fill();
+    c.fillStyle=rgba(lerp(190,236,w),lerp(150,196,w),lerp(96,132,w),0.9);
+    rr(c,x-u*0.52,y-u*0.98,u*0.42,u*0.34,u*0.03); c.fill();     /* 便签磁贴 */
+    c.fillStyle=rgba(lerp(160,206,w),lerp(176,214,w),lerp(186,220,w),0.85);
+    rr(c,x-u*0.04,y-u*0.72,u*0.30,u*0.24,u*0.03); c.fill();
+  }
+  c.restore();
+}
+function drawDoor(c,d,w,g){
+  var u=g.m*0.10;
+  c.save();
+  c.fillStyle=rgba(lerp(58,96,w),lerp(46,74,w),lerp(38,58,w),1);
+  rr(c,d.x-d.hw,d.y-d.hh,d.hw*2,d.hh*2,u*0.10); c.fill();
+  c.fillStyle=rgba(lerp(84,132,w),lerp(64,98,w),lerp(48,72,w),1);
+  rr(c,d.x-d.hw*0.86,d.y-d.hh*0.90,d.hw*1.72,d.hh*1.80,u*0.08); c.fill();
+  c.strokeStyle=rgba(30,22,18,0.40); c.lineWidth=Math.max(1,u*0.06);
+  rr(c,d.x-d.hw*0.60,d.y-d.hh*0.66,d.hw*1.20,d.hh*1.30,u*0.05); c.stroke();
+  /* 锁孔（钥匙在终章画到 cv 上） */
+  var lk=lockPos(d);
+  c.fillStyle=rgba(lerp(150,206,w),lerp(146,198,w),lerp(140,182,w),1);
+  c.beginPath(); c.arc(lk.x,lk.y,u*0.16,0,Math.PI*2); c.fill();
+  c.fillStyle=rgba(20,16,14,0.85);
+  c.beginPath(); c.arc(lk.x,lk.y,u*0.07,0,Math.PI*2); c.fill();
+  /* 钥匙插着的红色暖痕（微弱，提示玩家那是门的所在） */
+  c.fillStyle=rgba(lerp(120,166,w),lerp(60,90,w),lerp(40,60,w),0.78);
+  c.beginPath(); c.arc(lk.x,lk.y,u*0.11,0,Math.PI*2); c.fill();
+  c.restore();
+}
+function lockPos(d){
+  return d.por ? {x:d.x-d.hw*0.52, y:d.y-d.hh*0.58}
+               : {x:d.x-d.hw*0.62, y:d.y+d.hh*0.02};
+}
+
+/* ---------- 动词一：伸手翻一翻 ---------- */
+function hitSpot(g,x,y){
+  /* 只用核心椭圆，不吞周围空白 */
+  for(var i=0;i<6;i++){ var s=g.sp[i];
+    var dx=(x-s.x)/s.rx, dy=(y-s.y)/s.ry;
+    if(dx*dx+dy*dy<=1) return i; }
+  return -1;
+}
+function say(txt,hold){
+  if(!elLine) return;
+  elLine.textContent=txt; elLine.style.opacity='1';
+  if(lineTimer) clearTimeout(lineTimer);
+  lineTimer=setTimeout(function(){ if(elLine) elLine.style.opacity='0'; }, hold||3600);
+}
+function dig(i){
+  if(!S||i<0||i>5) return false;
+  var g=geo(), s=g.sp[i];
+  if(S.found[i]){                       /* 已翻过：也给一点回应，不惩罚 */
+    rustle(0.035,700,0.34);
+    pushRip(s.x,s.y,g.m*0.06,0.9);
+    for(var q=0;q<5;q++) pushWarm(s.x,s.y,g.m);
+    return false;
+  }
+  S.found[i]=true; S.nfound++;
+  tone(i,0.26,2.3); rustle(0.075,860,0.62);
+  pushRip(s.x,s.y,g.m*0.05,1.0);
+  for(var p=0;p<16;p++) pushWarm(s.x,s.y,g.m);
+  /* 翻出来的那件旧物：浮起来一点，然后一直留着 */
+  S.items.push({k:i, it:SPOTS[i].it, x:s.x, y:s.y,
+                ox:0, oy:0, tgt:g.m*(g.por?0.115:0.100), rise:0, ph:Math.random()*6.28});
+  say(SPOTS[i].w, 4200);
+  S.hint=-1; S.hintT=0;
+  if(S.nfound>=6 && S.phase==='play'){ S.phase='chord'; S.chordT=0.5; S.chordI=0; }
+  return true;
+}
+/* ---------- 动词三：停下来想想 ---------- */
+function onHold(g){
+  pushBreath(S.lx,S.ly,g.m);
+  rustle(0.020,320,0.9);
+  S.warm=cl(S.warm+0.006,0,1);
+  S.holdN++;
+  if(S.phase==='play'){
+    var rest=[],i;
+    for(i=0;i<6;i++) if(!S.found[i]) rest.push(i);
+    if(rest.length){
+      S.hint=rest[(S.holdN+rest.length)%rest.length];
+      S.hintT=2.8;
+    }
+    if(S.holdN%2===1){ S.holdSay=(S.holdSay+1)%HOLDW.length; say(HOLDW[S.holdSay],2600); }
+  }
+}
+/* ---------- 粒子（全部封顶） ---------- */
+function pushWarm(x,y,m){
+  if(S.warms.length>64) return;
+  var a=rnd(0,6.283), sp=rnd(0.15,0.95)*m;
+  S.warms.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-m*0.20,
+                life:rnd(0.7,1.7),age:0,r:rnd(0.006,0.017)*m});
+}
+function pushRip(x,y,r0,l){
+  if(S.rips.length>14) return;
+  S.rips.push({x:x,y:y,r:r0,life:l||1.0,age:0});
+}
+function pushBreath(x,y,m){
+  if(S.breaths.length>8) return;
+  S.breaths.push({x:x,y:y,r:m*0.03,life:2.4,age:0});
+}
+function pushMote(g){
+  if(S.motes.length>44) return;
+  var a=rnd(0,6.283), r=rnd(0.15,1.0)*g.R;
+  S.motes.push({x:S.lx+Math.cos(a)*r, y:S.ly+Math.sin(a)*r,
+                vx:rnd(-0.02,0.02)*g.m, vy:rnd(-0.05,-0.01)*g.m,
+                life:rnd(2.4,5.2),age:0,r:rnd(0.0016,0.0042)*g.m,ph:rnd(0,6.28)});
+}
+/* ---------- 闲置彩蛋：一只飞蛾绕着光转了一圈 ---------- */
+function spawnMoth(g){
+  var side=Math.random()<0.5?-1:1;
+  S.moth={x:S.lx+side*g.m*1.6, y:S.ly-g.m*0.5, t:0, ph:rnd(0,6.28), side:side, out:false};
+}
+function updMoth(dt,g){
+  var m=S.moth; if(!m) return;
+  m.t+=dt;
+  var tx,ty;
+  if(m.t<7.4){
+    var a=m.ph+m.t*1.15*(-m.side), rr2=g.m*(0.30+0.06*Math.sin(m.t*0.9));
+    tx=S.lx+Math.cos(a)*rr2; ty=S.ly+Math.sin(a)*rr2*0.62;
+  } else {
+    m.out=true;
+    tx=S.lx+m.side*g.m*2.2; ty=S.ly-g.m*1.1;
+  }
+  m.x+=(tx-m.x)*Math.min(1,dt*2.0)+Math.sin(m.t*13+m.ph)*g.m*0.004;
+  m.y+=(ty-m.y)*Math.min(1,dt*2.0)+Math.cos(m.t*11+m.ph)*g.m*0.004;
+  if(m.out && (Math.abs(m.x-S.lx)>g.m*1.9 || m.t>11)){ S.moth=null; S.idle=0; }
+}
+
+/* ---------- 每帧推进 ---------- */
+function update(dt){
+  if(!S) return;
+  if(!(dt>0)) dt=1/60; if(dt>0.05) dt=0.05;
+  var g=geo(), i,p;
+  S.t+=dt; S.idle+=dt;
+  /* 手电跟手（缓动） */
+  var k=Math.min(1,dt*8.0);
+  S.lx+=(S.tx-S.lx)*k; S.ly+=(S.ty-S.ly)*k;
+  /* 暖度弧线：翻到一处，屋里就亮一点 */
+  var wt=S.nfound/6; if(S.phase!=='play') wt=1;
+  S.warm+=(wt-S.warm)*Math.min(1,dt*0.85);
+  /* 按住不动 */
+  if(holding && S.phase==='play'){ S.holdT+=dt; if(S.holdT>0.95){ S.holdT=0; onHold(g); } }
+  else if(!holding) S.holdT=0;
+  if(S.hintT>0) S.hintT-=dt;
+  /* 光圈附近的热点会有一点点反光（可发现性） */
+  S.near=-1;
+  for(i=0;i<6;i++){ if(S.found[i]) continue;
+    var d=Math.hypot(g.sp[i].x-S.lx, g.sp[i].y-S.ly);
+    if(d<g.R*0.66){ S.near=i; break; } }
+  /* 粒子 */
+  for(i=S.warms.length-1;i>=0;i--){ p=S.warms[i]; p.age+=dt;
+    if(p.age>=p.life){ S.warms.splice(i,1); continue; }
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=g.m*0.10*dt; p.vx*=0.985; }
+  for(i=S.rips.length-1;i>=0;i--){ p=S.rips[i]; p.age+=dt;
+    if(p.age>=p.life){ S.rips.splice(i,1); continue; }
+    p.r+=g.m*0.30*dt; }
+  for(i=S.breaths.length-1;i>=0;i--){ p=S.breaths[i]; p.age+=dt;
+    if(p.age>=p.life){ S.breaths.splice(i,1); continue; }
+    p.r+=g.m*0.075*dt; }
+  for(i=S.motes.length-1;i>=0;i--){ p=S.motes[i]; p.age+=dt;
+    if(p.age>=p.life){ S.motes.splice(i,1); continue; }
+    p.x+=p.vx*dt+Math.sin(S.t*0.8+p.ph)*g.m*0.0016;
+    p.y+=p.vy*dt; }
+  if(S.warm>0.18 && Math.random()<dt*13) pushMote(g);
+  /* 翻出来的旧物慢慢浮起 */
+  for(i=0;i<S.items.length;i++){ var o=S.items[i];
+    o.rise=Math.min(1,o.rise+dt*1.5);
+    var s=g.sp[o.k];
+    o.oy=(o.tgt/g.m)*ease(o.rise);
+    o.ox=0;
+    o.x=s.x; o.y=s.y-o.oy*g.m+Math.sin(S.t*0.9+o.ph)*g.m*0.006; }
+  /* 彩蛋 */
+  if(S.phase==='play' && !S.moth && S.idle>16) spawnMoth(g);
+  if(S.moth) updMoth(dt,g);
+  /* 六处翻完 → 六音依次和鸣 → 终章 */
+  if(S.phase==='chord'){
+    S.chordT-=dt;
+    if(S.chordT<=0){
+      if(S.chordI<6){ tone(S.chordI,0.22,2.6);
+        var sc=g.sp[S.chordI]; pushRip(sc.x,sc.y,g.m*0.05,1.2);
+        S.chordI++; S.chordT=0.44; }
+      else { S.phase='end'; S.endT=0; showEnd(); }
+    }
+  }
+  if(S.phase==='end') S.endT+=dt;
+}
+function showEnd(){
+  if(elFin) elFin.style.opacity='1';
+  if(elAgain) elAgain.classList.add('on');
+  if(elLine) elLine.style.opacity='0';
+  rustle(0.05,520,1.4);
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  var g=geo(), i,p;
+  /* 背景：只在暖度档位/尺寸变化时重绘 */
+  var key=W+'x'+H+'|'+Math.round(S.warm*8);
+  if(key!==bgKey){ bgKey=key; drawBG(); }
+
+  /* 暗幕层（半分辨率）：整屏压暗，再用手电挖洞 */
+  mk.setTransform(MDPR,0,0,MDPR,0,0);
+  mk.globalCompositeOperation='source-over';
+  mk.globalAlpha=1;
+  var darkA=lerp(0.62,0.12,ease(S.warm));
+  mk.fillStyle=rgba(5,7,12,darkA);
+  mk.fillRect(0,0,W,H);
+  mk.globalCompositeOperation='destination-out';
+  var R=g.R*(1+S.warm*0.16)*(1+0.014*Math.sin(S.t*1.3));
+  mk.globalAlpha=1;
+  mk.drawImage(holeS, S.lx-R, S.ly-R, R*2, R*2);
+  /* 翻过的地方会留一点光 */
+  for(i=0;i<6;i++){ if(!S.found[i]) continue;
+    var s=g.sp[i], rr2=s.rx*2.5;
+    mk.globalAlpha=0.78;
+    mk.drawImage(holeS, s.x-rr2, s.y-rr2, rr2*2, rr2*2); }
+  /* 六个地方的微光（让玩家在黑暗中也能感知到「这里可以翻」） */
+  for(i=0;i<6;i++){ if(S.found[i]) continue;
+    var sh0=g.sp[i], rh0=sh0.rx*1.4*(1+0.18*Math.sin(S.t*0.7+i));
+    mk.globalAlpha=0.22+0.10*Math.sin(S.t*0.8+i);
+    mk.drawImage(holeS, sh0.x-rh0, sh0.y-rh0, rh0*2, rh0*2); }
+  /* 想起某处时，那儿会微微透出来 */
+  if(S.hintT>0 && S.hint>=0 && !S.found[S.hint]){
+    var sh=g.sp[S.hint], rh=sh.rx*2.2;
+    mk.globalAlpha=0.55*ease(Math.min(1,S.hintT))*(0.65+0.35*Math.sin(S.t*3.1));
+    mk.drawImage(holeS, sh.x-rh, sh.y-rh, rh*2, rh*2);
+  }
+  /* 门口：终章时门那边整片亮起来 */
+  if(S.phase!=='play'){
+    var d=g.door, rd=g.m*(1.0+0.5*ease(Math.min(1,S.endT*0.5)));
+    mk.globalAlpha=0.85;
+    mk.drawImage(holeS, d.x-rd, d.y-rd, rd*2, rd*2);
+  }
+  mk.globalAlpha=1;
+  mk.globalCompositeOperation='source-over';
+
+  /* 动态层 */
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,W,H);
+  ctx.globalCompositeOperation='lighter';
+  /* 手电本身的暖芯 */
+  var cr=g.R*0.42;
+  ctx.globalAlpha=0.22+0.08*Math.sin(S.t*1.1);
+  ctx.drawImage(softS, S.lx-cr, S.ly-cr, cr*2, cr*2);
+  /* 六个未翻过地方的微光（在暗幕之外也能看见一点点） */
+  for(i=0;i<6;i++){ if(S.found[i]) continue;
+    var sn=g.sp[i], rn=sn.rx*1.6*(1+0.06*Math.sin(S.t*0.9+i));
+    ctx.globalAlpha=0.10+0.06*Math.sin(S.t*0.7+i);
+    ctx.drawImage(dotS, sn.x-rn, sn.y-rn, rn*2, rn*2); }
+  /* 光扫到、还没翻过的地方 —— 一点反光 */
+  if(S.near>=0 && S.phase==='play'){
+    var sn2=g.sp[S.near], rn2=sn2.rx*2.0;
+    ctx.globalAlpha=0.28+0.14*Math.sin(S.t*2.4);
+    ctx.drawImage(dotS, sn2.x-rn2, sn2.y-rn2, rn2*2, rn2*2);
+  }
+  /* 已翻过的地方留下的暖 */
+  for(i=0;i<6;i++){ if(!S.found[i]) continue;
+    var sf=g.sp[i], rf=sf.rx*1.6;
+    ctx.globalAlpha=0.22+0.06*Math.sin(S.t*0.8+i);
+    ctx.drawImage(glowS, sf.x-rf, sf.y-rf, rf*2, rf*2); }
+  /* 粒子 */
+  for(i=0;i<S.warms.length;i++){ p=S.warms[i];
+    var wa=(1-p.age/p.life);
+    ctx.globalAlpha=0.55*wa*wa;
+    ctx.drawImage(dotS, p.x-p.r*3, p.y-p.r*3, p.r*6, p.r*6); }
+  for(i=0;i<S.motes.length;i++){ p=S.motes[i];
+    var ma=Math.sin(Math.PI*(p.age/p.life));
+    ctx.globalAlpha=0.30*ma*(0.4+0.6*S.warm);
+    ctx.drawImage(dotS, p.x-p.r*3, p.y-p.r*3, p.r*6, p.r*6); }
+  /* 飞蛾 */
+  if(S.moth){ var mo=S.moth, ms=g.m*0.030;
+    ctx.globalAlpha=0.42;
+    ctx.drawImage(dotS, mo.x-ms*2.2, mo.y-ms*2.2, ms*4.4, ms*4.4); }
+  ctx.globalCompositeOperation='source-over';
+
+  /* 涟漪 / 呼吸圈 */
+  ctx.lineWidth=Math.max(1,g.m*0.004);
+  for(i=0;i<S.rips.length;i++){ p=S.rips[i];
+    var ra=1-p.age/p.life;
+    ctx.strokeStyle=rgba(248,224,182,0.40*ra*ra);
+    ctx.beginPath(); ctx.ellipse(p.x,p.y,p.r,p.r*0.62,0,0,Math.PI*2); ctx.stroke(); }
+  for(i=0;i<S.breaths.length;i++){ p=S.breaths[i];
+    var ba=1-p.age/p.life;
+    ctx.strokeStyle=rgba(226,214,190,0.20*ba*ba);
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.stroke(); }
+  /* 飞蛾的身子 */
+  if(S.moth){ var m2=S.moth, u2=g.m*0.013, fl=Math.sin(m2.t*22)*0.5+0.5;
+    ctx.fillStyle=rgba(232,216,186,0.72);
+    ctx.beginPath(); ctx.ellipse(m2.x,m2.y,u2*0.55,u2*1.05,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=rgba(238,226,200,0.42);
+    ctx.beginPath(); ctx.ellipse(m2.x-u2*(0.7+fl*0.7),m2.y,u2*(0.9-fl*0.35),u2*0.62,-0.5,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(m2.x+u2*(0.7+fl*0.7),m2.y,u2*(0.9-fl*0.35),u2*0.62,0.5,0,Math.PI*2); ctx.fill(); }
+  /* 翻出来的旧物 */
+  for(i=0;i<S.items.length;i++) drawItem(ctx,S.items[i],g);
+  /* 终章：钥匙一直插在门上 */
+  if(S.phase!=='play') drawKeys(ctx,g);
+}
+
+/* ---------- 六件旧物 ---------- */
+function drawItem(c,o,g){
+  var u=g.m*0.030, a=ease(o.rise), x=o.x, y=o.y;
+  if(a<=0.01) return;
+  c.save(); c.globalAlpha=cl(a,0,1);
+  /* 托着它的一点光 */
+  c.globalCompositeOperation='lighter';
+  c.globalAlpha=0.34*a;
+  c.drawImage(glowS, x-u*3.4, y-u*3.4, u*6.8, u*6.8);
+  c.globalCompositeOperation='source-over';
+  c.globalAlpha=cl(a,0,1);
+  if(o.it==='coin'){
+    c.fillStyle=rgba(228,196,128,1); c.beginPath(); c.arc(x,y,u*0.92,0,Math.PI*2); c.fill();
+    c.strokeStyle=rgba(148,116,62,0.9); c.lineWidth=Math.max(1,u*0.14);
+    c.beginPath(); c.arc(x,y,u*0.58,0,Math.PI*2); c.stroke();
+  } else if(o.it==='note'){
+    c.fillStyle=rgba(240,226,150,1);
+    c.beginPath(); c.moveTo(x-u*0.9,y-u*0.9); c.lineTo(x+u*0.9,y-u*0.9);
+    c.lineTo(x+u*0.9,y+u*0.5); c.lineTo(x+u*0.5,y+u*0.9); c.lineTo(x-u*0.9,y+u*0.9);
+    c.closePath(); c.fill();
+    c.fillStyle=rgba(206,192,120,1);
+    c.beginPath(); c.moveTo(x+u*0.9,y+u*0.5); c.lineTo(x+u*0.5,y+u*0.9); c.lineTo(x+u*0.5,y+u*0.5); c.closePath(); c.fill();
+    c.strokeStyle=rgba(126,112,70,0.66); c.lineWidth=Math.max(1,u*0.10);
+    for(var q=0;q<2;q++){ c.beginPath(); c.moveTo(x-u*0.55,y-u*0.30+q*u*0.42);
+      c.lineTo(x+u*0.45,y-u*0.30+q*u*0.42); c.stroke(); }
+  } else if(o.it==='ticket'){
+    c.fillStyle=rgba(226,206,182,1);
+    rr(c,x-u*1.20,y-u*0.62,u*2.40,u*1.24,u*0.14); c.fill();
+    c.strokeStyle=rgba(140,120,98,0.75); c.lineWidth=Math.max(1,u*0.10);
+    c.setLineDash([u*0.22,u*0.20]);
+    c.beginPath(); c.moveTo(x+u*0.42,y-u*0.58); c.lineTo(x+u*0.42,y+u*0.58); c.stroke();
+    c.setLineDash([]);
+    c.fillStyle=rgba(150,128,104,0.85);
+    c.fillRect(x-u*0.92,y-u*0.20,u*1.00,u*0.13);
+    c.fillRect(x-u*0.92,y+u*0.08,u*0.72,u*0.13);
+  } else if(o.it==='pen'){
+    c.save(); c.translate(x,y); c.rotate(-0.62);
+    c.fillStyle=rgba(96,124,140,1); rr(c,-u*0.26,-u*1.30,u*0.52,u*2.20,u*0.18); c.fill();
+    c.fillStyle=rgba(198,204,208,1);
+    c.beginPath(); c.moveTo(-u*0.26,u*0.90); c.lineTo(u*0.26,u*0.90); c.lineTo(0,u*1.44); c.closePath(); c.fill();
+    c.fillStyle=rgba(150,166,178,1); rr(c,u*0.10,-u*1.20,u*0.14,u*0.86,u*0.06); c.fill();
+    c.restore();
+  } else if(o.it==='button'){
+    c.fillStyle=rgba(206,206,214,1); c.beginPath(); c.arc(x,y,u*0.86,0,Math.PI*2); c.fill();
+    c.fillStyle=rgba(120,120,132,1);
+    var hh=[[-0.30,-0.30],[0.30,-0.30],[-0.30,0.30],[0.30,0.30]];
+    for(var h=0;h<4;h++){ c.beginPath(); c.arc(x+hh[h][0]*u,y+hh[h][1]*u,u*0.14,0,Math.PI*2); c.fill(); }
+  } else { /* band 发圈 */
+    c.strokeStyle=rgba(196,150,168,1); c.lineWidth=Math.max(1.5,u*0.36);
+    c.beginPath(); c.ellipse(x,y,u*0.92,u*0.74,0.32,0,Math.PI*2); c.stroke();
+    c.strokeStyle=rgba(226,186,200,0.6); c.lineWidth=Math.max(1,u*0.12);
+    c.beginPath(); c.ellipse(x,y,u*0.92,u*0.74,0.32,-0.4,1.5); c.stroke();
+  }
+  c.restore();
+}
+/* ---------- 钥匙串（终章，一直插在门上） ---------- */
+function drawKeys(c,g){
+  var d=g.door, lk=lockPos(d), u=g.m*0.034;
+  var t=ease(Math.min(1,S.endT*0.55));
+  var sw=Math.sin(S.t*1.6)*0.10*(0.3+0.7*t);
+  c.save(); c.globalAlpha=t;
+  c.globalCompositeOperation='lighter';
+  c.drawImage(glowS, lk.x-u*5, lk.y-u*5, u*10, u*10);
+  c.globalCompositeOperation='source-over';
+  c.translate(lk.x,lk.y); c.rotate(sw);
+  /* 插进锁孔的那把 */
+  c.fillStyle=rgba(222,196,138,1);
+  rr(c,-u*0.16,0,u*0.32,u*1.5,u*0.10); c.fill();
+  c.beginPath(); c.arc(0,u*1.86,u*0.42,0,Math.PI*2); c.fill();
+  c.fillStyle=rgba(14,12,10,0.9);
+  c.beginPath(); c.arc(0,u*1.86,u*0.17,0,Math.PI*2); c.fill();
+  /* 环上还挂着两把 */
+  c.strokeStyle=rgba(198,188,168,1); c.lineWidth=Math.max(1,u*0.14);
+  c.beginPath(); c.arc(0,u*2.42,u*0.34,0,Math.PI*2); c.stroke();
+  var kk=function(ang,len){
+    c.save(); c.translate(0,u*2.66); c.rotate(ang);
+    c.fillStyle=rgba(206,186,146,1);
+    rr(c,-u*0.11,0,u*0.22,u*len,u*0.07); c.fill();
+    c.fillRect(-u*0.11,u*(len-0.42),u*0.30,u*0.13);
+    c.fillRect(-u*0.11,u*(len-0.16),u*0.24,u*0.13);
+    c.restore(); };
+  kk(-0.30,1.30); kk(0.34,1.05);
+  c.restore();
+}
+
+/* ---------- CSS 合成层跟随暖度 ---------- */
+function skin(){
+  if(!S) return;
+  var w=ease(S.warm);
+  elWarm.style.opacity=(0.06+w*0.50).toFixed(3);
+  elLamp.style.opacity=(S.phase==='play'? (w*0.16) : (0.20+ease(Math.min(1,S.endT*0.4))*0.62)).toFixed(3);
+}
+
+/* ---------- 输入：只绑 pointerdown / move / up，防单击变双击 ---------- */
+function pos(e){
+  var r=cv.getBoundingClientRect();
+  var cx=(e.clientX!==undefined?e.clientX:(e.touches&&e.touches[0]?e.touches[0].clientX:0));
+  var cy=(e.clientY!==undefined?e.clientY:(e.touches&&e.touches[0]?e.touches[0].clientY:0));
+  return {x:cx-r.left, y:cy-r.top};
+}
+function onDown(e){
+  if(!started||!S) return;
+  var p=pos(e); mx=p.x; my=p.y; downX=p.x; downY=p.y;
+  var t=now();
+  pressing=true; dragging=false; holding=false; pressT=t;
+  /* 手电永远跟着手走：点哪儿光就过去，不会「点了没反应」 */
+  S.tx=p.x; S.ty=p.y;
+  if(t-lastDownT<70) return;      /* 防抖：单击别变双击 */
+  lastDownT=t;
+  S.idle=0;                        /* 只有玩家动手才清闲置 */
+  if(S.phase==='play'){
+    var g=geo(), i=hitSpot(g,p.x,p.y);
+    if(i>=0) dig(i);
+  }
+}
+function onMove(e){
+  if(!started||!S) return;
+  var p=pos(e); mx=p.x; my=p.y;
+  var isMouse=(e.pointerType==='mouse'||e.pointerType===undefined);
+  if(pressing){
+    if(Math.hypot(p.x-downX,p.y-downY)>8){ dragging=true; holding=false; S.idle=0; }
+    S.tx=p.x; S.ty=p.y;
+  } else if(isMouse){
+    /* 桌面：光跟着视线走，不用一直按着 */
+    S.tx=p.x; S.ty=p.y; S.idle=0;
+  }
+}
+function onUp(){
+  pressing=false; dragging=false; holding=false;
+}
+function tickHold(){
+  /* 按住不动超过 420ms 就算「停下来想想」 */
+  if(pressing && !dragging && (now()-pressT)>420) holding=true;
+}
+function onKey(e){
+  if(!started||!S) return;
+  var k=e.key;
+  if(k>='1'&&k<='6'){
+    var i=(+k)-1, g=geo();
+    S.tx=g.sp[i].x; S.ty=g.sp[i].y; S.idle=0;
+    if(S.phase==='play') dig(i);
+  } else if(k===' '){ S.idle=0; onHold(geo()); }
+  else if(k==='r'||k==='R'){ restart(); }
+}
+
+/* ---------- 主循环 ---------- */
+function loop(ts){
+  if(!lastT) lastT=ts;
+  var dt=(ts-lastT)/1000; lastT=ts;
+  tickHold();
+  update(dt);
+  draw();
+  skin();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- 重来 ---------- */
+function restart(){
+  /* 带长过渡的覆盖层必须瞬清零，否则残留 */
+  elFin.style.transition='none'; elFin.style.opacity='0';
+  elLine.style.transition='none'; elLine.style.opacity='0';
+  elAgain.classList.remove('on');
+  if(lineTimer){ clearTimeout(lineTimer); lineTimer=0; }
+  setTimeout(function(){
+    elFin.style.transition='opacity 2.4s ease';
+    elLine.style.transition='opacity .8s ease';
+  },40);
+  S=newState(); bgKey='';
+  pressing=false; dragging=false; holding=false;
+}
+
+/* ---------- 启动 ---------- */
+function start(){
+  if(started) return;
+  started=true;
+  initAudio();
+  if(AC && AC.state==='suspended'){ try{ AC.resume(); }catch(e){} }
+  elMask.style.opacity='0';
+  elMask.style.pointerEvents='none';   /* 淡出期间不能吃掉点击 */
+  setTimeout(function(){ if(elMask&&elMask.parentNode) elMask.style.display='none'; },1050);
+  say('屋里黑着。先拿光照照。',3800);
+}
+
+resize();
+buildSprites();
+S=newState();
+S.tx=S.lx=W*0.5; S.ty=S.ly=H*0.52;
+
+window.addEventListener('resize',resize,{passive:true});
+window.addEventListener('orientationchange',function(){ setTimeout(resize,180); },{passive:true});
+window.addEventListener('pointerdown',onDown,{passive:true});
+window.addEventListener('pointermove',onMove,{passive:true});
+window.addEventListener('pointerup',onUp,{passive:true});
+window.addEventListener('pointercancel',onUp,{passive:true});
+window.addEventListener('keydown',onKey);
+bStart.addEventListener('pointerdown',function(e){ e.stopPropagation(); start(); });
+elAgain.addEventListener('pointerdown',function(e){ e.stopPropagation(); restart(); });
+requestAnimationFrame(loop);
+
+/* ---------- 无头测试探针（S 必须用 getter，restart 后仍读到新状态） ---------- */
+window.__G={
+  get S(){ return S; },
+  get W(){ return W; },
+  get H(){ return H; },
+  get started(){ return started; },
+  geo:geo, dig:dig, update:update, draw:draw, skin:skin,
+  restart:restart, resize:resize, start:start,
+  onDown:onDown, onMove:onMove, onUp:onUp, tickHold:tickHold,
+  hitSpot:hitSpot, onHold:onHold, SPOTS:SPOTS, FREQ:FREQ,
+  setPress:function(v){ pressing=v; }, setPressT:function(v){ pressT=v; },
+  get holding(){ return holding; }
+};
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>浮 · 交给水</title>
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0e1e}
+canvas{display:block;touch-action:none}
+#snd{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));
+z-index:9;background:rgba(20,26,50,.55);color:rgba(205,215,240,.85);border:1px solid rgba(150,165,210,.25);
+border-radius:16px;padding:6px 14px;font-size:13px;font-family:system-ui,sans-serif;cursor:pointer;
+backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);user-select:none}
+#snd:active{background:rgba(40,48,86,.6)}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="snd">♪ 声音 · 关</button>
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+var W=innerWidth,H=innerHeight,MIN=Math.min(W,H),DPR=Math.min(2,window.devicePixelRatio||1);
+function resize(){W=innerWidth;H=innerHeight;MIN=Math.min(W,H);DPR=Math.min(2,window.devicePixelRatio||1);
+cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);cv.style.width=W+'px';cv.style.height=H+'px';
+ctx.setTransform(DPR,0,0,DPR,0,0);}
+resize();addEventListener('resize',resize);
+function clamp(v,a,b){return v<a?a:v>b?b:v}
+function lerp(a,b,t){return a+(b-a)*t}
+function rgba(r,g,b,a){return 'rgba('+Math.round(clamp(r,0,255))+','+Math.round(clamp(g,0,255))+','+Math.round(clamp(b,0,255))+','+clamp(a,0,1).toFixed(3)+')'}
+function ease(t){t=clamp(t,0,1);return t*t*(3-2*t)}
+function mul32(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+/* ---------- 数据 ---------- */
+var NAMES=['白天没做完的事','别人的期待','说错的那句话','明天的担心','攒了很久的累','没说出口的委屈','一直绷着的肩'];
+var SETTLE_LINES=['水接住它了。','它沉下去了——又亮了起来。','它在下面，托着你。','不压着你了。','湖底多了一颗星。','它变轻了。你也是。','放下的，都没有消失。'];
+var MILESTONE={1:'你松手了。水，稳稳接住了它。',3:'看，肩膀轻一点了。',5:'你快要浮起来了。',7:'你漂起来了。什么也不用做，水托着你。'};
+var RETURN_LINE='不急。想放的时候，再放。';
+var EGG_LINE='哪天想拿回来，它随时会浮上来。今晚，先让水替你拿着。';
+var POEM=['你以为交出去的，会沉底消失。','它们只是沉进水里，','一颗一颗，亮成了托着你的光。'];
+var PENTA=[523.25,587.33,659.25,783.99,880.00];
+
+var state={t:0,bt:0,buoy:0,settledN:0,floatT:0,lastInteract:0,poemA:0,poemOn:false,
+eggDone:false,eggStar:null,warm:0,hintA:1,lastWaterTap:-9,muted:true,started:false};
+
+var stones=[];
+(function(){for(var i=0;i<7;i++)stones.push({i:i,phase:'held',nx:0,ny:0,glow:0,pulse:Math.random()*6.28,
+bubT:1+Math.random()*3,noteI:i%5,named:false,rp:0,sway:Math.random()*6.28,
+bedNx:0.5+(i%2?1:-1)*(0.10+Math.floor(i/2)*0.075),bedNy:0.845+ (i%3)*0.022});})();
+
+var ripples=[],bubbles=[],dusts=[],floats=[],fireflies=[];
+var STARS=[];(function(){var r=mul32(70707);for(var i=0;i<72;i++)STARS.push({nx:r(),ny:r()*0.46,s:0.5+r()*1.3,ph:r()*6.28,sp:0.4+r()*0.9});})();
+
+function geo(){return{waterY:H*0.52,bedY:H*0.88,bx:W*0.5,br:MIN*0.052};}
+function bodyPos(){var g=geo();var b=ease(state.buoy);
+var period=lerp(3.4,5.8,b);var bo=Math.sin(state.bt*2*Math.PI/period)*MIN*0.006*(1+b*0.7);
+return{x:g.bx,y:lerp(g.waterY+MIN*0.088,g.waterY-MIN*0.006,b)+bo,r:g.br,b:b};}
+function slotPos(i){var p=bodyPos();var a=(i/7)*Math.PI*2+Math.PI/2+state.t*0.03;
+return{x:p.x+Math.cos(a)*p.r*1.85,y:p.y+Math.sin(a)*p.r*1.55*(1-p.b*0.35)};}
+function stonePx(s){if(s.phase==='held'){var sp=slotPos(s.i);return{x:sp.x,y:sp.y};}return{x:s.nx*W,y:s.ny*H};}
+
+/* ---------- 声音 ---------- */
+var ac=null,master=null;
+function audio(){if(ac)return;try{ac=new (window.AudioContext||window.webkitAudioContext)();
+master=ac.createGain();master.gain.value=state.muted?0:0.55;master.connect(ac.destination);}catch(e){}}
+function setMute(m){state.muted=m;if(master)master.gain.value=m?0:0.55;
+document.getElementById('snd').textContent=m?'♪ 声音 · 关':'♪ 声音 · 开';}
+document.getElementById('snd').addEventListener('click',function(){audio();setMute(!state.muted);});
+function plink(f,vol,dur,deep){if(!ac||state.muted)return;var t0=ac.currentTime;
+var o=ac.createOscillator(),g=ac.createGain(),lp=ac.createBiquadFilter();
+o.type=deep?'sine':'triangle';o.frequency.value=deep?f*0.5:f;
+lp.type='lowpass';lp.frequency.value=deep?750:2200;
+g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(vol,t0+0.02);
+g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+o.connect(lp);lp.connect(g);g.connect(master);o.start(t0);o.stop(t0+dur+0.05);}
+function splash(){if(!ac||state.muted)return;var t0=ac.currentTime,n=ac.sampleRate*0.22|0;
+var buf=ac.createBuffer(1,n,ac.sampleRate),d=buf.getChannelData(0);
+for(var i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n);
+var src=ac.createBufferSource(),g=ac.createGain(),lp=ac.createBiquadFilter();
+src.buffer=buf;lp.type='lowpass';lp.frequency.value=520;
+g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(0.30,t0+0.02);
+g.gain.exponentialRampToValueAtTime(0.0001,t0+0.22);
+src.connect(lp);lp.connect(g);g.connect(master);src.start(t0);}
+
+/* ---------- 粒子/文字 ---------- */
+function addRipple(x,y,big){if(ripples.length>=16)ripples.shift();
+ripples.push({x:x,y:y,r:MIN*0.008,vr:MIN*(big?0.09:0.055),age:0,life:big?1.6:1.1});}
+function addFloat(x,y,txt,size){if(floats.length>=6)floats.shift();
+floats.push({x:x,y:y,txt:txt,age:0,life:3.6,size:size||1});}
+function addDust(x,y,warm){if(dusts.length>=120)dusts.shift();
+dusts.push({x:x,y:y,vx:(Math.random()-0.5)*MIN*0.02,vy:-MIN*(0.01+Math.random()*0.02),
+r:MIN*(0.002+Math.random()*0.003),age:0,life:1.2+Math.random()*1.4,warm:!!warm});}
+function addBubble(x,y){if(bubbles.length>=90)return;
+bubbles.push({x:x,y:y,vy:MIN*(0.018+Math.random()*0.02),r:MIN*(0.002+Math.random()*0.0035),
+age:0,life:6,ph:Math.random()*6.28});}
+
+/* ---------- 输入 ---------- */
+var dragStone=null,lastDown=0;
+function onDown(x,y){var now=(window.performance&&performance.now)?performance.now():Date.now();
+if(now-lastDown<70)return;lastDown=now;
+audio();if(ac&&ac.state==='suspended')ac.resume();
+state.lastInteract=state.t;state.started=true;
+var g=geo();var best=null,bd=1e9;
+for(var i=0;i<stones.length;i++){var s=stones[i];
+if(s.phase!=='held'&&s.phase!=='return')continue;
+var p=stonePx(s),d=Math.hypot(x-p.x,y-p.y);
+if(d<MIN*0.055&&d<bd){bd=d;best=s;}}
+if(best){dragStone=best;best.phase='drag';best.nx=x/W;best.ny=y/H;
+if(!best.named){best.named=true;addFloat(x,y-MIN*0.05,'「'+NAMES[best.i]+'」',1);}
+plink(PENTA[best.noteI]*2,0.05,0.3,false);return;}
+if(y>g.waterY){ /* 点水面：涟漪 + 光石应答 */
+addRipple(x,Math.max(y,g.waterY+2),false);
+if(state.t-state.lastWaterTap>0.45){state.lastWaterTap=state.t;var k=0;
+for(var j=0;j<stones.length;j++){var st=stones[j];
+if(st.phase==='settled'){st.glow=Math.min(1.6,st.glow+0.6);
+(function(st,k){setTimeout(function(){plink(PENTA[st.noteI],0.06,0.8,true);},k*110);})(st,k);k++;}}}
+}else{addDust(x,y,false);addDust(x,y,false);}}
+function onMove(x,y){if(!dragStone)return;state.lastInteract=state.t;
+dragStone.nx=clamp(x/W,0.03,0.97);dragStone.ny=clamp(y/H,0.05,0.95);
+if(Math.random()<0.25)addDust(x,y,false);}
+function onUp(){if(!dragStone)return;var g=geo(),s=dragStone;dragStone=null;
+var px=s.nx*W,py=s.ny*H;
+if(py>g.waterY+MIN*0.015){s.phase='sink';splash();addRipple(px,g.waterY+2,true);
+for(var i=0;i<5;i++)addBubble(px+(Math.random()-0.5)*MIN*0.02,g.waterY+MIN*0.02);}
+else{s.phase='return';s.rp=0;addFloat(px,py-MIN*0.04,RETURN_LINE,0.9);}}
+function pev(e){var t=(e.touches&&e.touches[0])||e;return{x:t.clientX,y:t.clientY};}
+cv.addEventListener('pointerdown',function(e){var p=pev(e);onDown(p.x,p.y);});
+cv.addEventListener('pointermove',function(e){var p=pev(e);onMove(p.x,p.y);});
+addEventListener('pointerup',onUp);addEventListener('pointercancel',onUp);
+
+/* ---------- 更新 ---------- */
+function update(dt){state.t+=dt;state.bt+=dt;
+var g=geo();
+state.buoy+=(state.settledN/7-state.buoy)*Math.min(1,dt*0.45);
+state.warm=ease(state.buoy);
+if(state.settledN>0)state.hintA=Math.max(0,state.hintA-dt*0.7);
+for(var i=0;i<stones.length;i++){var s=stones[i];
+s.pulse+=dt;s.sway+=dt;
+if(s.phase==='sink'){
+s.ny+=dt*0.045*(0.75+0.25*Math.sin(s.sway*2.1));
+s.nx+=(s.bedNx-s.nx)*Math.min(1,dt*0.5);
+if(Math.random()<dt*3)addBubble(s.nx*W,s.ny*H);
+if(s.ny>=s.bedNy){s.ny=s.bedNy;s.nx=s.bedNx;s.phase='settled';s.glow=0;
+state.settledN++;plink(PENTA[s.noteI],0.09,1.4,true);
+addRipple(s.nx*W,g.waterY+2,false);
+addFloat(s.nx*W,s.ny*H-MIN*0.06,SETTLE_LINES[state.settledN-1],1);
+var m=MILESTONE[state.settledN];
+if(m)setTimeout(function(){addFloat(W*0.5,g.waterY-MIN*0.14,m,1.15);},900);
+for(var d2=0;d2<6;d2++)addDust(s.nx*W,s.ny*H,true);}}
+else if(s.phase==='return'){s.rp+=dt*1.4;var tp=slotPos(s.i);
+s.nx=lerp(s.nx,tp.x/W,Math.min(1,s.rp));s.ny=lerp(s.ny,tp.y/H,Math.min(1,s.rp));
+if(s.rp>=1)s.phase='held';}
+else if(s.phase==='settled'){s.glow=Math.max(0,s.glow-dt*0.5);
+s.bubT-=dt;if(s.bubT<=0){s.bubT=2.2+Math.random()*3.5;addBubble(s.nx*W,s.ny*H-MIN*0.01);}}
+else if(s.phase==='rise'){s.ny-=dt*0.035;var bp=bodyPos();
+s.nx+=((bp.x-MIN*0.06)/W-s.nx)*Math.min(1,dt*0.8);
+if(Math.random()<dt*4)addBubble(s.nx*W,s.ny*H);
+if(s.ny*H<=bp.y-MIN*0.01){s.phase='star';state.eggStar=s;
+addFloat(W*0.5,bp.y-MIN*0.12,EGG_LINE,1.1);
+plink(PENTA[0]*2,0.07,1.2,false);plink(PENTA[2]*2,0.06,1.4,false);
+for(var d3=0;d3<8;d3++)addDust(s.nx*W,s.ny*H,true);}}}
+/* 漂浮与诗与彩蛋 */
+if(state.settledN===7){state.floatT+=dt;
+if(!state.poemOn&&state.floatT>6)state.poemOn=true;
+if(state.poemOn)state.poemA=Math.min(1,state.poemA+dt*0.35);
+if(!state.eggDone&&state.floatT>8&&(state.t-state.lastInteract)>18){
+state.eggDone=true;var es=stones[6];es.phase='rise';}}
+/* 粒子 */
+for(i=ripples.length-1;i>=0;i--){var rp2=ripples[i];rp2.age+=dt;rp2.r+=rp2.vr*dt;
+if(rp2.age>rp2.life)ripples.splice(i,1);}
+for(i=bubbles.length-1;i>=0;i--){var b=bubbles[i];b.age+=dt;b.y-=b.vy*dt;b.ph+=dt*3;
+b.x+=Math.sin(b.ph)*MIN*0.006*dt*10;
+if(b.y<=g.waterY||b.age>b.life){if(b.y<=g.waterY+MIN*0.01)addRipple(b.x,g.waterY+1,false);bubbles.splice(i,1);}}
+for(i=dusts.length-1;i>=0;i--){var du=dusts[i];du.age+=dt;du.x+=du.vx*dt;du.y+=du.vy*dt;
+if(du.age>du.life)dusts.splice(i,1);}
+for(i=floats.length-1;i>=0;i--){var fl=floats[i];fl.age+=dt;fl.y-=MIN*0.008*dt;
+if(fl.age>fl.life)floats.splice(i,1);}
+/* 萤火 */
+if(state.warm>0.5&&fireflies.length<8&&Math.random()<dt*0.4)
+fireflies.push({x:Math.random()*W,y:g.waterY-MIN*(0.05+Math.random()*0.2),ph:Math.random()*6.28,sp:0.5+Math.random()});
+for(i=0;i<fireflies.length;i++){var ff=fireflies[i];ff.ph+=dt*ff.sp;
+ff.x+=Math.cos(ff.ph*0.7)*MIN*0.02*dt;ff.y+=Math.sin(ff.ph*1.1)*MIN*0.012*dt;
+if(ff.x<-20)ff.x=W+10;if(ff.x>W+20)ff.x=-10;}}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+ctx.fillStyle='#0a0e1e';ctx.fillRect(0,0,W,H); /* 铁律1 硬清屏 */
+var g=geo(),wm=state.warm;
+/* 天空 */
+var sky=ctx.createLinearGradient(0,0,0,g.waterY);
+sky.addColorStop(0,rgba(lerp(9,26,wm),lerp(13,20,wm),lerp(32,48,wm),1));
+sky.addColorStop(1,rgba(lerp(20,58,wm),lerp(28,40,wm),lerp(56,72,wm),1));
+ctx.fillStyle=sky;ctx.fillRect(0,0,W,g.waterY);
+/* 星 */
+for(var i=0;i<STARS.length;i++){var st=STARS[i];
+var a=(0.25+0.5*(0.5+0.5*Math.sin(state.t*st.sp+st.ph)))*(0.55+wm*0.45);
+ctx.fillStyle=rgba(215,225,250,a);
+ctx.beginPath();ctx.arc(st.nx*W,st.ny*H,st.s,0,6.283);ctx.fill();}
+/* 月 */
+var mx=W*0.78,my=H*0.15,mr=MIN*0.045;
+var halo=ctx.createRadialGradient(mx,my,mr*0.3,mx,my,mr*3.4);
+halo.addColorStop(0,rgba(250,244,220,0.35+wm*0.1));halo.addColorStop(1,rgba(250,244,220,0));
+ctx.fillStyle=halo;ctx.beginPath();ctx.arc(mx,my,mr*3.4,0,6.283);ctx.fill();
+ctx.fillStyle=rgba(248,242,216,0.92);ctx.beginPath();ctx.arc(mx,my,mr,0,6.283);ctx.fill();
+/* 水体 */
+var wa=ctx.createLinearGradient(0,g.waterY,0,H);
+wa.addColorStop(0,rgba(lerp(14,32,wm),lerp(22,30,wm),lerp(48,62,wm),1));
+wa.addColorStop(1,rgba(lerp(5,14,wm),lerp(9,12,wm),lerp(22,32,wm),1));
+ctx.fillStyle=wa;ctx.fillRect(0,g.waterY,W,H-g.waterY);
+/* 月光倒影 */
+var refl=ctx.createLinearGradient(0,g.waterY,0,H*0.86);
+refl.addColorStop(0,rgba(246,238,210,0.14));refl.addColorStop(1,rgba(246,238,210,0));
+ctx.fillStyle=refl;
+ctx.fillRect(mx-mr*(1.6+Math.sin(state.t*0.7)*0.3),g.waterY,mr*3.2,H*0.34);
+/* 湖底光石（沉底星空）+ 光柱 + 气泡 */
+for(i=0;i<stones.length;i++){var s=stones[i];
+if(s.phase==='settled'||s.phase==='sink'||s.phase==='rise'){
+var p=stonePx(s),sr=MIN*0.026;
+var lit=s.phase==='settled'||s.phase==='rise';
+if(lit){var pu=0.5+0.5*Math.sin(s.pulse*1.3),gl=0.35+pu*0.25+s.glow*0.4;
+var beam=ctx.createLinearGradient(p.x,g.waterY,p.x,p.y);
+beam.addColorStop(0,rgba(255,208,140,0));beam.addColorStop(1,rgba(255,208,140,0.05+gl*0.06));
+ctx.fillStyle=beam;ctx.fillRect(p.x-sr*1.5,g.waterY,sr*3,p.y-g.waterY);
+var rg=ctx.createRadialGradient(p.x,p.y,sr*0.2,p.x,p.y,sr*3.2);
+rg.addColorStop(0,rgba(255,214,150,0.5*gl+0.2));rg.addColorStop(1,rgba(255,214,150,0));
+ctx.fillStyle=rg;ctx.beginPath();ctx.arc(p.x,p.y,sr*3.2,0,6.283);ctx.fill();
+ctx.fillStyle=rgba(255,lerp(190,214,pu),lerp(120,150,pu),0.9);}
+else ctx.fillStyle=rgba(110,118,140,0.9);
+ctx.beginPath();ctx.ellipse(p.x,p.y,sr*1.12,sr*0.88,Math.sin(s.sway)*0.15,0,6.283);ctx.fill();}}
+for(i=0;i<bubbles.length;i++){var bu=bubbles[i];
+ctx.strokeStyle=rgba(190,215,250,0.35);ctx.lineWidth=1;
+ctx.beginPath();ctx.arc(bu.x,bu.y,bu.r+Math.sin(bu.ph)*0.4,0,6.283);ctx.stroke();}
+/* 身体 */
+var bp=bodyPos(),b=bp.b;
+var rx=lerp(bp.r*0.68,bp.r*1.5,b),ry=lerp(bp.r*1.05,bp.r*0.52,b);
+var glow=ctx.createRadialGradient(bp.x,bp.y,bp.r*0.2,bp.x,bp.y,bp.r*3.6);
+glow.addColorStop(0,rgba(255,214,160,0.22+wm*0.16));glow.addColorStop(1,rgba(255,214,160,0));
+ctx.fillStyle=glow;ctx.beginPath();ctx.arc(bp.x,bp.y,bp.r*3.6,0,6.283);ctx.fill();
+ctx.fillStyle=rgba(lerp(210,252,wm),lerp(196,224,wm),lerp(180,186,wm),0.94);
+ctx.beginPath();ctx.ellipse(bp.x,bp.y,rx,ry,0,0,6.283);ctx.fill();
+var hx=bp.x+lerp(0,-rx*0.82,b),hy=bp.y+lerp(-ry-bp.r*0.24,-bp.r*0.30,b),hr=bp.r*0.34;
+ctx.beginPath();ctx.arc(hx,hy,hr,0,6.283);ctx.fill();
+/* 闭眼（漂起来后） */
+if(b>0.55){ctx.strokeStyle=rgba(90,80,90,0.55*(b-0.55)/0.45);ctx.lineWidth=1.4;
+ctx.beginPath();ctx.arc(hx-hr*0.38,hy-hr*0.05,hr*0.26,0.15,Math.PI-0.15);ctx.stroke();
+ctx.beginPath();ctx.arc(hx+hr*0.38,hy-hr*0.05,hr*0.26,0.15,Math.PI-0.15);ctx.stroke();}
+/* 身上的石头（held/return/drag） */
+for(i=0;i<stones.length;i++){var s2=stones[i];
+if(s2.phase==='held'||s2.phase==='return'||s2.phase==='drag'){
+var p2=stonePx(s2),sr2=MIN*0.024;
+if(s2.phase!=='drag'){ctx.strokeStyle=rgba(150,150,170,0.16);ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(bp.x,bp.y);ctx.lineTo(p2.x,p2.y);ctx.stroke();}
+ctx.fillStyle=rgba(116,122,144,s2.phase==='drag'?0.98:0.88);
+ctx.beginPath();ctx.ellipse(p2.x,p2.y,sr2*1.12,sr2*0.9,Math.sin(s2.sway*0.5)*0.2,0,6.283);ctx.fill();
+ctx.fillStyle=rgba(160,166,188,0.35);
+ctx.beginPath();ctx.ellipse(p2.x-sr2*0.3,p2.y-sr2*0.3,sr2*0.4,sr2*0.28,0,0,6.283);ctx.fill();}}
+/* 彩蛋小星 */
+if(state.eggStar){var esP={x:bp.x-MIN*0.055,y:bp.y-MIN*0.035+Math.sin(state.t*1.4)*MIN*0.006};
+var tw=0.6+0.4*Math.sin(state.t*3);
+ctx.fillStyle=rgba(255,232,170,0.85*tw+0.1);
+ctx.save();ctx.translate(esP.x,esP.y);ctx.rotate(state.t*0.4);
+ctx.beginPath();for(i=0;i<4;i++){var an=i*Math.PI/2;
+ctx.lineTo(Math.cos(an)*MIN*0.012,Math.sin(an)*MIN*0.012);
+ctx.lineTo(Math.cos(an+Math.PI/4)*MIN*0.004,Math.sin(an+Math.PI/4)*MIN*0.004);}
+ctx.closePath();ctx.fill();ctx.restore();}
+/* 水面波线 */
+ctx.strokeStyle=rgba(170,190,230,0.22+wm*0.08);ctx.lineWidth=1.2;
+ctx.beginPath();for(var x=0;x<=W;x+=8){var wy=g.waterY+Math.sin(x*0.016+state.t*0.9)*2.2+Math.sin(x*0.007-state.t*0.5)*1.6;
+if(x===0)ctx.moveTo(x,wy);else ctx.lineTo(x,wy);}ctx.stroke();
+/* 涟漪 */
+for(i=0;i<ripples.length;i++){var rp3=ripples[i],ra=1-rp3.age/rp3.life;
+ctx.strokeStyle=rgba(200,218,250,0.35*ra);ctx.lineWidth=1.3;
+ctx.beginPath();ctx.ellipse(rp3.x,rp3.y,rp3.r,rp3.r*0.3,0,0,6.283);ctx.stroke();}
+/* 光尘 */
+for(i=0;i<dusts.length;i++){var du2=dusts[i],da=1-du2.age/du2.life;
+ctx.fillStyle=du2.warm?rgba(255,220,160,0.6*da):rgba(200,215,245,0.5*da);
+ctx.beginPath();ctx.arc(du2.x,du2.y,du2.r,0,6.283);ctx.fill();}
+/* 萤火 */
+for(i=0;i<fireflies.length;i++){var ff2=fireflies[i];
+var fa=(0.3+0.7*(0.5+0.5*Math.sin(ff2.ph*2)))*Math.min(1,(wm-0.5)*3);
+if(fa>0){ctx.fillStyle=rgba(230,255,170,0.7*fa);
+ctx.beginPath();ctx.arc(ff2.x,ff2.y,MIN*0.0035,0,6.283);ctx.fill();}}
+/* 浮字 */
+ctx.textAlign='center';
+for(i=0;i<floats.length;i++){var fl2=floats[i];
+var fa2=fl2.age<0.5?fl2.age/0.5:(1-Math.max(0,(fl2.age-fl2.life+1))/1);
+ctx.font=Math.round(clamp(MIN*0.032,13,19)*fl2.size)+'px system-ui,serif';
+ctx.fillStyle=rgba(228,222,240,0.85*clamp(fa2,0,1));
+ctx.fillText(fl2.txt,fl2.x,fl2.y);}
+/* 诗 */
+if(state.poemA>0.01){ctx.font=Math.round(clamp(MIN*0.034,14,21))+'px system-ui,serif';
+for(i=0;i<POEM.length;i++){ctx.fillStyle=rgba(240,232,214,0.85*clamp(state.poemA*1.2-i*0.28,0,1));
+ctx.fillText(POEM[i],W*0.5,H*0.20+i*clamp(MIN*0.05,20,30));}}
+/* 提示 */
+if(state.hintA>0.01){ctx.font=Math.round(clamp(MIN*0.03,12,17))+'px system-ui,serif';
+ctx.fillStyle=rgba(205,214,238,0.6*state.hintA*(0.6+0.4*Math.sin(state.t*1.5)));
+ctx.fillText('把身上的一块重量，拖进水里',W*0.5,geo().waterY-MIN*0.2);}
+/* 标题 + HUD */
+ctx.textAlign='left';
+ctx.font=Math.round(clamp(MIN*0.03,13,17))+'px system-ui,serif';
+ctx.fillStyle=rgba(210,220,244,0.5);
+ctx.fillText('浮 · 交给水',14,28);
+ctx.font=Math.round(clamp(MIN*0.026,11,14))+'px system-ui,sans-serif';
+ctx.fillStyle=rgba(190,204,232,0.48);
+var hud='交给水的重量 · '+state.settledN+'/7';
+if(state.floatT>0.5){var mm=Math.floor(state.floatT/60),ss=Math.floor(state.floatT%60);
+hud+='　漂着 · '+(mm<10?'0':'')+mm+':'+(ss<10?'0':'')+ss;}
+ctx.fillText(hud,14,H-16);}
+
+/* ---------- 主循环 ---------- */
+var lastT=0,raf=null;
+function frame(ts){if(!lastT)lastT=ts;var dt=Math.min(0.05,(ts-lastT)/1000);lastT=ts;
+update(dt);draw();raf=requestAnimationFrame(frame);}
+raf=requestAnimationFrame(frame);
+document.addEventListener('visibilitychange',function(){lastT=0;});
+window.__G={state:state,stones:stones,geo:geo,bodyPos:bodyPos,slotPos:slotPos,stonePx:stonePx,
+update:update,draw:draw,onDown:onDown,onMove:onMove,onUp:onUp,ripples:ripples,bubbles:bubbles,
+dusts:dusts,floats:floats,fireflies:fireflies,resize:resize};
+})();
+</script>
+</body>
+</html>

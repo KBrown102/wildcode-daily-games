@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>花火 · 此刻好看</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#070912;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;}
+  #stage{position:fixed;inset:0;touch-action:none;}
+  canvas{display:block;width:100%;height:100%;}
+  .lbl{position:fixed;left:0;right:0;text-align:center;color:#e9dcc9;pointer-events:none;
+    letter-spacing:.14em;text-shadow:0 1px 10px rgba(0,0,0,.5);}
+  #hint{bottom:8.4%;font-size:13px;opacity:.0;transition:opacity 1.6s;}
+  #count{top:5.4%;font-size:13px;opacity:.72;letter-spacing:.22em;}
+  #poem{bottom:13%;font-size:15px;line-height:2.05;opacity:0;transition:opacity 3s;
+    color:#f2e6d3;letter-spacing:.2em;}
+  #snd{position:fixed;right:14px;top:12px;width:34px;height:34px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);
+    color:#d9c9b0;font-size:15px;z-index:5;user-select:none;}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+<div id="count" class="lbl">好好看过的花火 · 0</div>
+<div id="hint" class="lbl">轻点夜空，放一朵花火 · 按住，蓄一朵更大的</div>
+<div id="poem" class="lbl"></div>
+<div id="snd" title="声音">🔇</div>
+
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+var elCount=document.getElementById('count'), elHint=document.getElementById('hint'),
+    elPoem=document.getElementById('poem'), elSnd=document.getElementById('snd');
+var W=0,H=0,DPR=1,horizon=0;
+function R(r,g,b,a){return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a+')';}
+
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  horizon=H*0.66;
+  buildStars(); buildHills();
+}
+window.addEventListener('resize',resize);
+
+// ========== 场景静态元素 ==========
+var stars=[], hills=[];
+function buildStars(){
+  stars=[]; var n=Math.round(W*H/14000);
+  for(var i=0;i<n;i++){
+    stars.push({x:Math.random()*W, y:Math.random()*horizon*0.96,
+      r:Math.random()*1.1+0.3, tw:Math.random()*6.28, sp:0.4+Math.random()*0.9});
+  }
+}
+function buildHills(){
+  hills=[];
+  for(var k=0;k<2;k++){
+    var pts=[], base=horizon-(k===0?H*0.055:H*0.10), amp=(k===0?H*0.03:H*0.055);
+    var seg=6+k*2, ph=Math.random()*6.28;
+    for(var i=0;i<=seg;i++){
+      pts.push({x:W*i/seg, y:base - Math.sin(i*0.9+ph)*amp*(0.5+Math.random()*0.5)});
+    }
+    hills.push({pts:pts, k:k});
+  }
+}
+
+// ========== 状态 ==========
+var shells=[], parts=[], flashes=[], ripples=[], smokes=[];
+var warmth=0, n=0, poemShown=false, started=performance.now(), lastMile=0;
+var hintTimer=0;
+
+// ── 配色方案（从真实烟花照片提取）──
+// 每组：[主色, 尾色/第二色, 芯色(最亮)]
+var PALETTES = [
+  // 绿粉菊花（照片1）
+  {core:[255,255,240], body:[180,255,200], tip:[255,120,150], name:'green-pink'},
+  // 金橙棕榈（照片3,4,6）
+  {core:[255,255,220], body:[255,180,80], tip:[255,100,40], name:'gold-orange'},
+  // 蓝白菊（照片5）
+  {core:[240,245,255], body:[120,160,255], tip:[80,100,255], name:'blue-white'},
+  // 红粉牡丹（照片2,7）
+  {core:[255,240,240], body:[255,120,140], tip:[255,60,90], name:'red-pink'},
+  // 多彩混（照片8,10）
+  {core:[255,252,230], body:[255,200,120], tip:[255,140,80], name:'multi-warm'},
+  // 青绿（照片9）
+  {core:[230,255,250], body:[100,230,200], tip:[60,200,170], name:'teal'},
+  // 蓝绿金套娃（照片10灵感）
+  {core:[255,255,240], body:[100,200,255], tip:[255,200,100], name:'blue-gold'},
+  // 紫玫瑰
+  {core:[255,240,255], body:[200,130,255], tip:[255,150,220], name:'purple-rose'}
+];
+
+function pickPalette(){
+  var warmBias = 0.35 + warmth * 0.55;
+  // 偏暖时更多金橙/多彩，偏冷时更多蓝绿/紫
+  if(Math.random() < warmBias){
+    return PALETTES[(Math.random()<0.5)?4:1]; // multi-warm 或 gold-orange
+  }
+  return PALETTES[(Math.random()*PALETTES.length)|0];
+}
+
+// ========== 音频（懒加载，默认静音）==========
+var AC=null, sndOn=false;
+function audio(){ if(!AC){ try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;} } return AC; }
+function riseSfx(){
+  if(!sndOn) return; var a=audio(); if(!a) return;
+  var o=a.createOscillator(), g=a.createGain(), t=a.currentTime;
+  o.type='sine'; o.frequency.setValueAtTime(320,t); o.frequency.exponentialRampToValueAtTime(680,t+0.5);
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.05,t+0.06);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.55);
+  o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.6);
+}
+function burstSfx(charge){
+  if(!sndOn) return; var a=audio(); if(!a) return;
+  var t=a.currentTime;
+  var o=a.createOscillator(), g=a.createGain(), lp=a.createBiquadFilter();
+  lp.type='lowpass'; lp.frequency.value=900;
+  o.type='sine'; o.frequency.setValueAtTime(180,t); o.frequency.exponentialRampToValueAtTime(70,t+0.4);
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.06+charge*0.05,t+0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.7);
+  o.connect(lp); lp.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.75);
+  var pent=[523.25,587.33,659.25,783.99,880.0], f=pent[(Math.random()*pent.length)|0];
+  var o2=a.createOscillator(), g2=a.createGain();
+  o2.type='triangle'; o2.frequency.value=f;
+  g2.gain.setValueAtTime(0.0001,t+0.05); g2.gain.exponentialRampToValueAtTime(0.035,t+0.12);
+  g2.gain.exponentialRampToValueAtTime(0.0001,t+1.1);
+  o2.connect(g2); g2.connect(a.destination); o2.start(t+0.05); o.stop(t+1.15);
+}
+elSnd.addEventListener('click',function(e){
+  e.stopPropagation(); sndOn=!sndOn; elSnd.textContent=sndOn?'🔊':'🔇';
+  if(sndOn){ var a=audio(); if(a&&a.state==='suspended') a.resume(); }
+});
+
+// ========== 绽放模式定义 ==========
+// 对应真实烟花的六种经典形态
+var BURST_TYPES = {
+  // 菊花 Chrysanthemum：密集长拖尾径向放射（照片1/5/9）
+  chrysanthemum: {
+    countBase: 140, countCharge: 110,
+    speedBase: 0.13, speedCharge: 0.09,
+    trailLen: 10, width: 2.0,
+    gravity: 0.5, drag: 0.92,
+    lifeBase: 1.1, lifeRange: 0.5,
+    spread: 'radial', curve: 0
+  },
+  // 牡丹 Peony：较短圆弹、更密更亮（照片7/8）
+  peony: {
+    countBase: 180, countCharge: 100,
+    speedBase: 0.09, speedCharge: 0.06,
+    trailLen: 5, width: 2.4,
+    gravity: 0.8, drag: 0.86,
+    lifeBase: 0.7, lifeRange: 0.3,
+    spread: 'radial', curve: 0
+  },
+  // 棕榈 Palm：长弧线拖尾、略带弯曲（照片3细节）
+  palm: {
+    countBase: 60, countCharge: 40,
+    speedBase: 0.17, speedCharge: 0.08,
+    trailLen: 14, width: 1.6,
+    gravity: 0.7, drag: 0.94,
+    lifeBase: 1.6, lifeRange: 0.6,
+    spread: 'directional', curve: 0.25
+  },
+  // 垂柳 Willow：重粒子大幅下垂（照片6）
+  willow: {
+    countBase: 80, countCharge: 50,
+    speedBase: 0.10, speedCharge: 0.05,
+    trailLen: 12, width: 1.8,
+    gravity: 2.0, drag: 0.96,
+    lifeBase: 2.0, lifeRange: 0.8,
+    spread: 'radial', curve: 0
+  },
+  // 圆环 Ring
+  ring: {
+    countBase: 100, countCharge: 60,
+    speedBase: 0.11, speedCharge: 0.07,
+    trailLen: 6, width: 2.0,
+    gravity: 0.6, drag: 0.88,
+    lifeBase: 0.85, lifeRange: 0.4,
+    spread: 'ring', curve: 0
+  },
+  // 多层套炸 Multi-layer：内芯 + 外环（照片10灵感）
+  multi: {
+    countBase: 160, countCharge: 90,
+    speedBase: 0.10, speedCharge: 0.07,
+    trailLen: 8, width: 2.0,
+    gravity: 0.55, drag: 0.90,
+    lifeBase: 1.0, lifeRange: 0.5,
+    spread: 'multi', curve: 0
+  }
+};
+
+// 权重表（出现概率）
+var TYPE_WEIGHTS = ['chrysanthemum','chrysanthemum','peony','peony','palm',
+  'willow','ring','multi'];
+
+function pickBurstType(){
+  return TYPE_WEIGHTS[(Math.random()*TYPE_WEIGHTS.length)|0];
+}
+
+// ========== 发射 / 绽放 ==========
+function launch(px,py,charge){
+  charge=Math.max(0,Math.min(1,charge||0));
+  py=Math.max(H*0.10, Math.min(py, horizon-H*0.06));
+  var pal=pickPalette();
+  var typeName = pickBurstType();
+  var risePx = H+16;
+  shells.push({
+    x:px, y:risePx, targetY:py,
+    vy:-(H*0.9+charge*H*0.25)/1000*16.7,
+    palette:pal, charge:charge, type:typeName, trail:[]
+  });
+  riseSfx();
+}
+
+function burst(sh){
+  var c=sh.charge, pal=sh.palette, typeName=sh.type;
+  var bt=BURST_TYPES[typeName] || BURST_TYPES.chrysanthemum;
+
+  var cnt = Math.round(bt.countBase + c * bt.countCharge);
+  var speed = H * (bt.speedBase + c * bt.speedCharge);
+  var g = H * 0.055; // 基准重力
+
+  // ---- 生成主粒子 ----
+  if(bt.spread === 'ring'){
+    burstRing(sh, cnt, speed, bt, pal, c, g);
+  } else if(bt.spread === 'multi'){
+    burstMulti(sh, cnt, speed, bt, pal, c, g);
+  } else if(bt.spread === 'directional'){
+    burstDirectional(sh, cnt, speed, bt, pal, c, g);
+  } else {
+    burstRadial(sh, cnt, speed, bt, pal, c, g);
+  }
+
+  // ---- 中心爆斑 bloom（加大加亮）----
+  flashes.push({x:sh.x,y:sh.y,life:1,size:(H*0.06+c*H*0.06), phase:0});
+
+  // ---- 烟雾颗粒 ----
+  var smokeCnt = Math.round(12 + c * 18);
+  for(var s=0;s<smokeCnt;s++){
+    var sa = Math.random() * 6.2832;
+    var sr = Math.random() * H * 0.03;
+    smokes.push({
+      x:sh.x + Math.cos(sa)*sr,
+      y:sh.y + Math.sin(sa)*sr,
+      vx:Math.cos(sa)*(10+Math.random()*20),
+      vy:-20-Math.random()*30,
+      life:1, maxLife:2+Math.random()*1.5,
+      size: H*(0.015+Math.random()*0.02),
+      r:pal.body[0], g:pal.body[1], b:pal.body[2]
+    });
+  }
+
+  n++; elCount.textContent='好好看过的花火 · '+n;
+  elCount.style.transform='scale(1.14)';
+  setTimeout(function(){elCount.style.transform='scale(1)';},180);
+  elCount.style.transition='transform .5s';
+
+  warmth=Math.min(1, warmth + 0.045 + c*0.03);
+  burstSfx(c);
+
+  if(!poemShown && (n>=8 || warmth>=0.72)){
+    poemShown=true;
+    elPoem.innerHTML='会散的烟花，也值得点亮。<br>此刻这么好看，就好好看着。';
+    elPoem.style.opacity='0.94';
+  }
+}
+
+// ── 径向放射（菊花/牡丹/垂柳）──
+function burstRadial(sh, cnt, speed, bt, pal, c, g){
+  for(var i=0;i<cnt;i++){
+    var ang = Math.random() * 6.2832;
+    var sp = speed * (0.4 + Math.random() * 0.6);
+    createTrailParticle(sh.x, sh.y, ang, sp, bt, pal, c, g);
+  }
+}
+
+// ── 圆环 ──
+function burstRing(sh, cnt, speed, bt, pal, c, g){
+  for(var i=0;i<cnt;i++){
+    var ang = (i/cnt) * 6.2832 + (Math.random()-0.5)*0.15;
+    var sp = speed * (0.88 + Math.random() * 0.18);
+    createTrailParticle(sh.x, sh.y, ang, sp, bt, pal, c, g);
+  }
+}
+
+// ── 多层套炸（内芯 40% + 外环 60%，外环稍慢触发视觉层次）──
+function burstMulti(sh, cnt, speed, bt, pal, c, g){
+  var inner = Math.floor(cnt * 0.4);
+  var outer = cnt - inner;
+  // 内芯：稍慢、稍短、颜色偏芯色
+  var innerSpeed = speed * 0.55;
+  for(var i=0;i<inner;i++){
+    var ang = Math.random() * 6.2832;
+    var sp = innerSpeed * (0.35 + Math.random() * 0.5);
+    createTrailParticle(sh.x, sh.y, ang, sp, bt, pal, c, g, true); // inner flag
+  }
+  // 外环：更快更长、原色
+  for(var j=0;j<outer;j++){
+    var a2 = Math.random() * 6.2832;
+    var sp2 = speed * (0.7 + Math.random() * 0.35);
+    createTrailParticle(sh.x, sh.y, a2, sp2, bt, pal, c, g, false);
+  }
+}
+
+// ── 方向性弧线（棕榈）──
+function burstDirectional(sh, cnt, speed, bt, pal, c, g){
+  // 4-6 个主要方向簇
+  var clusters = 4 + (Math.random()*3)|0;
+  var baseAng = Math.random() * 6.2832;
+  for(var i=0;i<cnt;i++){
+    var ci = i % clusters;
+    var clusterAng = baseAng + (ci/clusters)*6.2832;
+    var spread = (Math.random()-0.5) * 0.35; // 每个簇内的角度扩散
+    var ang = clusterAng + spread;
+    var sp = speed * (0.6 + Math.random() * 0.5);
+    createTrailParticle(sh.x, sh.y, ang, sp, bt, pal, c, g);
+  }
+}
+
+// ── 创建单个拖尾粒子 ──
+function createTrailParticle(x, y, ang, speed, bt, pal, c, g, isInner){
+  isInner = isInner || false;
+  var trailLen = bt.trailLen + (Math.random()*4-2)|0;
+  trailLen = Math.max(3, Math.min(16, trailLen));
+
+  // 颜色：内芯粒子偏亮白，外层用完整渐变
+  var core = pal.core, body = pal.body, tip = pal.tip;
+  if(isInner){
+    body = [body[0]+(core[0]-body[0])*0.5, body[1]+(core[1]-body[1])*0.5, body[2]+(core[2]-body[2])*0.5];
+  }
+
+  parts.push({
+    x:x, y:y,
+    vx:Math.cos(ang)*speed, vy:Math.sin(ang)*speed,
+    trail:[], // 位置历史，每帧 push
+    trailMax:trailLen,
+    life:1,
+    maxLife:bt.lifeBase + Math.random()*bt.lifeRange,
+    width:bt.width*(0.7+c*0.5)*(0.8+Math.random()*0.4),
+    coreR:core[0], coreG:core[1], coreB:core[2],
+    bodyR:body[0], bodyG:body[1], bodyB:body[2],
+    tipR:tip[0], tipG:tip[1], tipB:tip[2],
+    drag:bt.drag,
+    gravMult:bt.gravity,
+    curve:bt.curve, // 棕榈用：侧向弯曲系数
+    spark:Math.random()<0.35, // 随机闪烁微粒
+    isInner:isInner
+  });
+}
+
+// ========== 对岸的回应 ==========
+var farTimer=2.5+Math.random()*3;
+function farLaunch(){
+  var px=(Math.random()<0.5?0.12:0.86)*W + (Math.random()-0.5)*W*0.1;
+  var py=horizon-H*(0.18+Math.random()*0.16);
+  var pal=pickPalette();
+  shells.push({x:px,y:H+16,targetY:py,vy:-(H*0.8)/1000*16.7,
+    palette:pal,charge:0.15,trail:[],type:pickBurstType(),far:true});
+}
+
+// ========== 输入 ==========
+var pressing=false, pressX=0, pressY=0, pressT=0;
+function pos(e){
+  var t=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0])||e;
+  return {x:t.clientX, y:t.clientY};
+}
+cv.addEventListener('pointerdown',function(e){
+  pressing=true; var p=pos(e); pressX=p.x; pressY=p.y; pressT=performance.now();
+  if(sndOn){ var a=audio(); if(a&&a.state==='suspended') a.resume(); }
+});
+cv.addEventListener('pointermove',function(e){
+  if(pressing){ var p=pos(e); pressX=p.x; pressY=p.y; }
+});
+function release(e){
+  if(!pressing) return; pressing=false;
+  var held=(performance.now()-pressT)/1000;
+  var charge=Math.min(1, Math.max(0,(held-0.12))/1.1);
+  launch(pressX,pressY,charge);
+  elHint.style.opacity='0';
+}
+cv.addEventListener('pointerup',release);
+cv.addEventListener('pointercancel',function(){pressing=false;});
+
+// ========== 更新 ==========
+function update(dt){
+  var f=dt*60;
+
+  // 升空的花火
+  for(var i=shells.length-1;i>=0;i--){
+    var s=shells[i];
+    s.y += s.vy*f; s.vy *= Math.pow(0.985,f);
+    // 弹体自身也存 trail 用于绘制升空拖尾
+    s.trail.push({x:s.x,y:s.y});
+    if(s.trail.length>8)s.trail.shift();
+    if(s.y<=s.targetY || s.vy>-0.4){
+      burst(s); shells.splice(i,1);
+    }
+  }
+
+  // 拖尾粒子
+  var g=H*0.055*dt;
+  for(var j=parts.length-1;j>=0;j--){
+    var p=parts[j];
+    // 记录轨迹
+    p.trail.push({x:p.x,y:p.y});
+    if(p.trail.length>p.trailMax)p.trail.shift();
+
+    p.x += p.vx*dt; p.y += p.vy*dt;
+    // 棕榈弯曲效果
+    if(p.curve > 0){
+      var perpX = -p.vy, perpY = p.vx;
+      var perpLen = Math.sqrt(perpX*perpX+perpY*perpY);
+      if(perpLen > 0.001){
+        p.vx += (perpX/perpLen) * p.curve * g * 30 * dt;
+        p.vy += (perpY/perpLen) * p.curve * g * 30 * dt;
+      }
+    }
+    p.vx *= Math.pow(p.drag,f);
+    p.vy = p.vy*Math.pow(p.drag,f) + g*p.gravMult;
+    p.life -= dt/p.maxLife;
+    if(p.life<=0) parts.splice(j,1);
+  }
+
+  // 烟雾
+  for(var k=smokes.length-1;k>=0;k--){
+    var sk=smokes[k];
+    sk.x+=sk.vx*dt; sk.y+=sk.vy*dt;
+    sk.vx*=0.98; sk.vy+=g*0.15; // 烟雾缓慢下沉后飘散
+    sk.life-=dt/sk.maxLife;
+    if(sk.life<=0) smokes.splice(k,1);
+  }
+
+  // 闪光
+  for(var k=flashes.length-1;k>=0;k--){
+    flashes[k].life-=dt*2.0;
+    flashes[k].phase+=dt*4;
+    if(flashes[k].life<=0) flashes.splice(k,1);
+  }
+  // 水面涟漪
+  for(var r=ripples.length-1;r>=0;r--){ var rp=ripples[r]; rp.rad+=rp.spd*dt; rp.life-=dt*0.5; if(rp.life<=0) ripples.splice(r,1);}
+
+  warmth = Math.min(1, warmth + dt*0.004);
+
+  // 对岸回应
+  if(warmth>0.35){
+    farTimer-=dt;
+    if(farTimer<=0){ farLaunch(); farTimer=4+Math.random()*5; }
+  }
+
+  hintTimer+=dt;
+}
+
+// ========== 绘制 ==========
+function drawSky(){
+  var g=ctx.createLinearGradient(0,0,0,horizon);
+  var top=[7+warmth*10, 9+warmth*4, 18+warmth*8];
+  var mid=[18+warmth*30, 16+warmth*10, 34+warmth*14];
+  var low=[30+warmth*46, 22+warmth*16, 40+warmth*10];
+  g.addColorStop(0, R(top[0],top[1],top[2],1));
+  g.addColorStop(0.6, R(mid[0],mid[1],mid[2],1));
+  g.addColorStop(1, R(low[0],low[1],low[2],1));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,horizon+1);
+}
+function drawStars(t){
+  for(var i=0;i<stars.length;i++){
+    var s=stars[i], a=0.35+0.45*(0.5+0.5*Math.sin(t*0.001*s.sp+s.tw));
+    ctx.fillStyle=R(235,235,255,a*(1-warmth*0.3));
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,6.2832); ctx.fill();
+  }
+}
+function drawMoon(){
+  var mx=W*0.8, my=horizon*0.28, mr=Math.min(W,H)*0.05;
+  var g=ctx.createRadialGradient(mx,my,0,mx,my,mr*3.4);
+  g.addColorStop(0,R(255,246,224,0.5)); g.addColorStop(0.2,R(255,244,220,0.22)); g.addColorStop(1,R(255,244,220,0));
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(mx,my,mr*3.4,0,6.2832); ctx.fill();
+  ctx.fillStyle=R(255,249,232,0.92); ctx.beginPath(); ctx.arc(mx,my,mr,0,6.2832); ctx.fill();
+  return {mx:mx,my:my,mr:mr};
+}
+function drawHills(){
+  for(var h=0;h<hills.length;h++){
+    var hl=hills[h], pts=hl.pts;
+    ctx.beginPath(); ctx.moveTo(0,horizon);
+    ctx.lineTo(pts[0].x,pts[0].y);
+    for(var i=1;i<pts.length;i++){ ctx.lineTo(pts[i].x,pts[i].y); }
+    ctx.lineTo(W,horizon); ctx.closePath();
+    var shade=hl.k===0? 14:9;
+    ctx.fillStyle=R(shade+warmth*14, shade+warmth*6, shade+18+warmth*4, 0.92);
+    ctx.fill();
+  }
+}
+function drawWater(moon){
+  var g=ctx.createLinearGradient(0,horizon,0,H);
+  g.addColorStop(0, R(16+warmth*30,14+warmth*12,30+warmth*10,1));
+  g.addColorStop(1, R(6+warmth*10,7+warmth*4,16+warmth*6,1));
+  ctx.fillStyle=g; ctx.fillRect(0,horizon,W,H-horizon+1);
+  if(moon){
+    var t=performance.now();
+    for(var i=0;i<9;i++){
+      var yy=horizon+ (i+1)/10*(H-horizon);
+      var wob=Math.sin(t*0.0016 + i*1.2)*W*0.012;
+      var wd=moon.mr*(1.4 - i*0.08);
+      var a=0.10*(1-i/11);
+      ctx.fillStyle=R(255,246,220,a);
+      ctx.fillRect(moon.mx-wd+wob, yy, wd*2, 1.6);
+    }
+  }
+  for(var r=0;r<ripples.length;r++){
+    var rp=ripples[r];
+    ctx.strokeStyle=R(rp.cr,rp.cg,rp.cb, 0.16*rp.life);
+    ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.ellipse(rp.x,rp.y,rp.rad,rp.rad*0.32,0,0,6.2832); ctx.stroke();
+  }
+}
+
+// ── 绘制拖尾粒子（核心升级）──
+function drawTrailParticle(p, mirror){
+  var tr=p.trail;
+  if(tr.length < 2) return;
+
+  var ease = p.life * p.life; // ease-out 淡出
+  var headAlpha = mirror ? ease*0.18 : ease;
+
+  var yBase = mirror ? (2*horizon) : 0;
+
+  // 画拖尾线段：从尾到头，渐变
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  var len = tr.length;
+  // 分段画线，每段用不同 alpha 和粗细模拟渐变
+  for(var seg=1; seg<len; seg++){
+    var t = seg / len; // 0~1, 1=头
+    var segAlpha = t * headAlpha * 0.85;
+    var segWidth = p.width * (0.4 + t*0.7);
+    if(segAlpha < 0.01) continue;
+
+    // 颜色插值：尾→body→core（头部最亮）
+    var cr, cg, cb;
+    if(t < 0.5){
+      var tt=t*2; // 0~1 within tail half
+      cr = p.tipR + (p.bodyR-p.tipR)*tt;
+      cg = p.tipG + (p.bodyG-p.tipG)*tt;
+      cb = p.tipB + (p.bodyB-p.tipB)*tt;
+    } else {
+      var tt=(t-0.5)*2; // 0~1 within head half
+      cr = p.bodyR + (p.coreR-p.bodyR)*tt;
+      cg = p.bodyG + (p.coreG-p.bodyG)*tt;
+      cb = p.bodyB + (p.coreB-p.bodyB)*tt;
+    }
+
+    var y0=yBase+(mirror?-tr[seg-1].y:tr[seg-1].y);
+    var y1=yBase+(mirror?-tr[seg].y:tr[seg].y);
+    if(mirror && (y0<horizon||y1<H)) continue;
+
+    ctx.strokeStyle = R(cr,cg,cb, segAlpha);
+    ctx.lineWidth = segWidth * (mirror?0.6:1);
+    ctx.beginPath();
+    ctx.moveTo(tr[seg-1].x, y0);
+    ctx.lineTo(tr[seg].x, y1);
+    ctx.stroke();
+  }
+
+  // 头部亮点（白色高光芯）
+  if(!mirror && headAlpha > 0.15){
+    ctx.fillStyle = R(255,255,245, headAlpha*0.95);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.width*0.7, 0, 6.2832);
+    ctx.fill();
+  }
+  // 闪烁微粒
+  if(p.spark && !mirror && headAlpha > 0.2 && Math.random()<0.3){
+    ctx.fillStyle = R(255,252,238, headAlpha*0.7);
+    ctx.beginPath();
+    var offA = Math.random()*6.2832;
+    var offD = p.width*(1.5+Math.random()*2);
+    ctx.arc(p.x+Math.cos(offA)*offD, p.y+Math.sin(offA)*offD, p.width*0.35, 0,6.2832);
+    ctx.fill();
+  }
+}
+
+// ── 绘制烟雾 ──
+function drawSmoke(sk, mirror){
+  var a = sk.life * 0.12; // 烟雾很淡
+  if(a < 0.005) return;
+  var y = mirror ? (2*horizon - sk.y) : sk.y;
+  if(mirror && (y<horizon||y>H)) return;
+  var sz = sk.size * (1 + (1-sk.life)*2); // 烟雾随时间扩散变大
+
+  var gr = ctx.createRadialGradient(sk.x, y, 0, sk.x, y, sz);
+  gr.addColorStop(0, R(sk.r,sk.g,sk.b, a*0.5));
+  gr.addColorStop(0.5, R(sk.r*0.8,sk.g*0.8,sk.b*0.8, a*0.3));
+  gr.addColorStop(1, R(sk.r*0.6,sk.g*0.6,sk.b*0.6, 0));
+  ctx.fillStyle = gr;
+  ctx.beginPath();
+  ctx.arc(sk.x, y, sz, 0, 6.2832);
+  ctx.fill();
+}
+
+// ── 升空弹体（带长拖尾）──
+function drawShell(s, mirror){
+  var y=mirror?(2*horizon-s.y):s.y;
+  if(mirror && (y<horizon||y>H)) return;
+  var a=mirror?0.15:0.85;
+  // 弹头亮点
+  var gr=ctx.createRadialGradient(s.x,y,0,s.x,y,7);
+  gr.addColorStop(0,R(255,248,220,a)); gr.addColorStop(1,R(255,220,160,0));
+  ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(s.x,y,7,0,6.2832); ctx.fill();
+  // 升空拖尾（用 trail 数据画）
+  if(s.trail && s.trail.length > 1){
+    ctx.lineCap='round';
+    for(var i=1;i<s.trail.length;i++){
+      var ta=i/s.trail.length;
+      var ty=mirror?(2*horizon-s.trail[i].y):s.trail[i].y;
+      var ty0=mirror?(2*horizon-s.trail[i-1].y):s.trail[i-1].y;
+      if(mirror&&(ty<horizon||ty0>H)) continue;
+      ctx.strokeStyle=R(255,214,150, a*ta*0.35);
+      ctx.lineWidth=(1.0+ta*1.5)*(mirror?0.6:1);
+      ctx.beginPath();
+      ctx.moveTo(s.trail[i-1].x,ty0);
+      ctx.lineTo(s.trail[i].x,ty);
+      ctx.stroke();
+    }
+  }
+}
+
+function draw(){
+  var t=performance.now();
+  // 硬清屏
+  ctx.fillStyle='#070912'; ctx.fillRect(0,0,W,H);
+  drawSky();
+  drawStars(t);
+  var moon=drawMoon();
+  drawHills();
+  drawWater(moon);
+
+  // 加色混合层
+  ctx.globalCompositeOperation='lighter';
+
+  // 烟雾（底层，半透明大颗粒）
+  for(var m=0;m<smokes.length;m++) drawSmoke(smokes[m], true);
+  // 倒影粒子
+  for(var i=0;i<parts.length;i++) drawTrailParticle(parts[i], true);
+  for(var s2=0;s2<shells.length;s2++) drawShell(shells[s2], true);
+
+  // 中心爆斑（bloom，加大版）
+  for(var k=0;k<flashes.length;k++){
+    var fl=flashes[k];
+    var flLife=fl.life;
+    // 双层 bloom：内白外暖
+    var gr=ctx.createRadialGradient(fl.x,fl.y,0,fl.x,fl.y,fl.size*flLife*2.5+8);
+    gr.addColorStop(0,R(255,255,250,0.7*flLife));
+    gr.addColorStop(0.15,R(255,250,230,0.45*flLife));
+    gr.addColorStop(0.5,R(255,230,180,0.15*flLife));
+    gr.addColorStop(1,R(255,200,120,0));
+    ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(fl.x,fl.y,fl.size*flLife*2.5+8,0,6.2832); ctx.fill();
+  }
+
+  // 主体粒子
+  for(var j=0;j<parts.length;j++) drawTrailParticle(parts[j], false);
+  for(var s=0;s<shells.length;s++) drawShell(shells[s], false);
+
+  // 表层烟雾
+  for(var m2=0;m2<smokes.length;m2++) drawSmoke(smokes[m2], false);
+
+  ctx.globalCompositeOperation='source-over';
+
+  // 蓄力指示
+  if(pressing){
+    var held=(t-pressT)/1000, c=Math.min(1,Math.max(0,(held-0.12))/1.1);
+    if(c>0.02){
+      ctx.strokeStyle=R(255,226,170,0.5); ctx.lineWidth=2;
+      ctx.beginPath(); ctx.arc(pressX,pressY,10+c*26,0,6.2832); ctx.stroke();
+      ctx.fillStyle=R(255,238,200,0.28);
+      ctx.beginPath(); ctx.arc(pressX,pressY,4+c*6,0,6.2832); ctx.fill();
+    }
+  }
+}
+
+// ========== 主循环 ==========
+var last=performance.now();
+function loop(now){
+  var dt=(now-last)/1000; if(dt>0.05) dt=0.05; last=now;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+
+// 绽放时水面涟漪
+var _origBurst=burst;
+burst=function(sh){
+  _origBurst(sh);
+  var wx=sh.x, wy=horizon + (horizon-sh.y)*0.18 + (H-horizon)*0.12;
+  wy=Math.min(H-4, Math.max(horizon+6, wy));
+  var pal=sh.palette;
+  ripples.push({x:wx,y:wy,rad:4,spd:H*0.12,life:1,
+    cr:pal.body[0],cg:pal.body[1],cb:pal.body[2]});
+};
+
+resize();
+setTimeout(function(){ elHint.style.opacity='0.66'; },700);
+requestAnimationFrame(loop);
+
+// 暴露给无头测试
+window.__G={
+  get shells(){return shells;}, get parts(){return parts;},
+  get smokes(){return smokes;},
+  get warmth(){return warmth;}, get n(){return n;},
+  launch:launch, burst:function(x,y,c){launch(x,y,c);},
+  state:function(){return {n:n,warmth:warmth,shells:shells.length,parts:parts.length,smokes:smokes.length,poem:poemShown};},
+  step:function(dt){update(dt);draw();}
+};
+
+})();
+</script>
+</body>
+</html>

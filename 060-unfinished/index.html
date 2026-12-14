@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>半 · 未完成也算数</title>
+<style>
+  html,body{margin:0;padding:0;background:#10121f;overflow:hidden;height:100%;}
+  canvas{display:block;touch-action:none;cursor:pointer;}
+  #sndBtn{
+    position:fixed;right:14px;top:calc(14px + env(safe-area-inset-top));z-index:9;
+    width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,235,200,.18);
+    background:rgba(30,28,48,.55);color:rgba(255,235,200,.65);font-size:16px;line-height:36px;
+    text-align:center;user-select:none;-webkit-user-select:none;cursor:pointer;
+    backdrop-filter:blur(4px);transition:opacity .4s;
+  }
+  #sndBtn:hover{opacity:.9}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="sndBtn" title="声音（默认静音）">♪</div>
+<script>
+'use strict';
+/* ============ 半 · 未完成也算数 ============
+   母题：允许自己半途而废——没做完的事不欠你，它给过你的，都算数。
+   无分数、无失败；拿起/安放=可操作动词；即时柔和反馈；缓慢变化弧线。 */
+
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1,MIN=0;
+
+function rgba(r,g,b,a){
+  if(!(a>=0))a=0; if(a>1)a=1;
+  return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a.toFixed(3))+')';
+}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function ease(t){return t<0?0:t>1?1:t*t*(3-2*t);}
+function dist(x0,y0,x1,y1){return Math.hypot(x1-x0,y1-y0);}
+
+/* ---------- 状态 ---------- */
+const state={
+  t:0, placedN:0, warmth:0,
+  finaleAt:-1, lidA:0, poemA:0,
+  eggOn:false, eggT0:0,
+  soundOn:false, hintA:1,
+};
+const ripples=[], dusts=[], floats=[], swirls=[], eggStars=[];
+
+/* ---------- 七件未完成 ---------- */
+const ITEMS=[
+  {kind:'scarf', u:0.15,v:0.30, name:'织到一半的围巾',
+   gave:'它教会了你起第一针。', rest:'十四行针脚，都算数。'},
+  {kind:'letter',u:0.37,v:0.19, name:'写了一半的信',
+   gave:'有些话，写下前半段，就已经轻了。', rest:'没寄出的，也算说过了。'},
+  {kind:'crane', u:0.62,v:0.17, name:'折了一半的纸鹤',
+   gave:'它记得，你想让它飞。', rest:'折痕都在。翅膀先寄存着。'},
+  {kind:'book',  u:0.85,v:0.30, name:'读到一半的书',
+   gave:'第 87 页那句话，你到现在还记得。', rest:'书签留在那里，随时回得去。'},
+  {kind:'uku',   u:0.13,v:0.60, name:'只学了三个和弦的琴',
+   gave:'三个和弦，已经够唱一首生日歌。', rest:'弦松了，歌还在。'},
+  {kind:'paint', u:0.87,v:0.60, name:'画了一半的画',
+   gave:'那片天空的颜色，是你亲手调出来的。', rest:'留白的那一半，也是画。'},
+  {kind:'pot',   u:0.50,v:0.36, name:'种了又停下的花盆',
+   gave:'它真的发过芽。你真的种过。', rest:'土还留着。春天不设截止日。'},
+];
+for(const it of ITEMS){
+  it.x=0;it.y=0;it.hx=0;it.hy=0;it.tx=0;it.ty=0;
+  it.ph=Math.random()*Math.PI*2;
+  it.lit=0; it.revealed=false; it.st='idle';
+  it.aT=0; it.ax=0; it.ay=0; it.scale=1;
+}
+const BOX={u:0.5,v:0.72,x:0,y:0};
+const DROP_TEXTS=['不急。想放的时候，再放。','拿起来看看，也很好。'];
+let dropTi=0;
+const POEM='没做完的事，不欠你，你也不欠它们。\n它们把会的，都给你了。';
+const EGG_TEXT='哪天想继续，它们随时都在——放下，不是丢掉。';
+const HINT='这些，是你没做完的事。\n拿起来看看；愿意的话，把它放进盒子里。不放也行。';
+
+/* ---------- 声音（默认静音） ---------- */
+let AC=null;
+const PENTA=[523.25,587.33,659.25,783.99,880.0];
+function ding(fq,vol,dur){
+  if(!state.soundOn)return;
+  try{
+    if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();
+    if(AC.state==='suspended')AC.resume();
+    const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;
+    o.type='sine';o.frequency.value=fq;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+dur+0.05);
+  }catch(e){}
+}
+const sndBtn=document.getElementById('sndBtn');
+sndBtn.addEventListener('click',e=>{
+  e.stopPropagation();
+  state.soundOn=!state.soundOn;
+  sndBtn.style.color=state.soundOn?'rgba(255,220,150,.95)':'rgba(255,235,200,.65)';
+  sndBtn.textContent=state.soundOn?'♫':'♪';
+  if(state.soundOn)ding(PENTA[2],0.03,0.8);
+});
+
+/* ---------- 浮字 / 涟漪 / 光尘 ---------- */
+function whisper(text,x,y,big){
+  if(floats.length>5)floats.shift();
+  floats.push({text:text,x:x,y:y,t0:state.t,life:big?7.5:5.2,big:!!big});
+  ding(PENTA[(Math.random()*5)|0],0.03,1.2);
+}
+function ripple(x,y,r0,warm){
+  if(ripples.length>20)ripples.shift();
+  ripples.push({x:x,y:y,t0:state.t,r0:r0||MIN*0.02,warm:!!warm});
+}
+function puffDust(x,y,n){
+  for(let i=0;i<n;i++){
+    if(dusts.length>180)dusts.shift();
+    dusts.push({x:x+(Math.random()-0.5)*MIN*0.06,y:y+(Math.random()-0.5)*MIN*0.03,
+      vy:-MIN*(0.01+Math.random()*0.03),vx:(Math.random()-0.5)*MIN*0.012,
+      t0:state.t,life:2.2+Math.random()*2.4,r:MIN*(0.0016+Math.random()*0.003)});
+  }
+}
+
+/* ---------- 布局 ---------- */
+function layout(){
+  W=window.innerWidth;H=window.innerHeight;
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  MIN=Math.min(W,H);
+  BOX.x=W*BOX.u; BOX.y=H*BOX.v;
+  for(const it of ITEMS){
+    it.hx=W*it.u; it.hy=H*it.v;
+    if(it.st==='idle'||it.st==='ret'){it.x=it.hx;it.y=it.hy;it.tx=it.hx;it.ty=it.hy;it.st='idle';}
+  }
+}
+window.addEventListener('resize',layout);
+layout();
+
+/* ---------- 输入 ---------- */
+let dragI=-1, lastDownAt=0, px=W/2, py=H/2;
+function pickR(){return MIN*0.095;}
+function onDown(x,y){
+  const now=performance.now();
+  if(now-lastDownAt<70)return;
+  lastDownAt=now;
+  px=x;py=y;
+  state.hintA=Math.min(state.hintA,0.35);
+  // 彩蛋：结局后点盒子
+  if(state.placedN>=7 && state.poemA>0.5 && !state.eggOn &&
+     dist(x,y,BOX.x,BOX.y-MIN*0.05)<MIN*0.17){
+    triggerEgg(); return;
+  }
+  let best=-1,bd=1e9;
+  for(let i=0;i<ITEMS.length;i++){
+    const it=ITEMS[i];
+    if(it.st!=='idle'&&it.st!=='ret')continue;
+    const d=dist(x,y,it.x,it.y);
+    if(d<pickR()&&d<bd){bd=d;best=i;}
+  }
+  if(best>=0){
+    const it=ITEMS[best];
+    dragI=best; it.st='drag'; it.tx=x; it.ty=y;
+    ripple(x,y,MIN*0.015,false);
+    if(!it.revealed){
+      it.revealed=true;
+      whisper(it.gave,it.x,it.y-MIN*0.09,false);
+    }else{
+      ding(PENTA[(Math.random()*5)|0]*2,0.015,0.4);
+    }
+  }else{
+    ripple(x,y,MIN*0.012,false);
+  }
+}
+function onMove(x,y){
+  px=x;py=y;
+  if(dragI>=0){const it=ITEMS[dragI];it.tx=x;it.ty=y;}
+}
+function onUp(x,y){
+  if(dragI<0)return;
+  const it=ITEMS[dragI]; dragI=-1;
+  if(dist(it.x,it.y,BOX.x,BOX.y)<MIN*0.17){
+    it.st='fly'; it.aT=0; it.ax=it.x; it.ay=it.y;
+  }else{
+    it.st='ret'; it.aT=0; it.ax=it.x; it.ay=it.y;
+    if(Math.random()<0.5){
+      whisper(DROP_TEXTS[dropTi++%DROP_TEXTS.length],it.x,it.y-MIN*0.08,false);
+    }
+  }
+}
+cv.addEventListener('pointerdown',e=>{e.preventDefault();onDown(e.clientX,e.clientY);});
+cv.addEventListener('pointermove',e=>{onMove(e.clientX,e.clientY);});
+window.addEventListener('pointerup',e=>{onUp(e.clientX,e.clientY);});
+window.addEventListener('pointercancel',e=>{onUp(e.clientX,e.clientY);});
+
+/* ---------- 安放 / 结局 / 彩蛋 ---------- */
+function placeItem(it){
+  it.st='placed';
+  state.placedN++;
+  ripple(BOX.x,BOX.y-MIN*0.04,MIN*0.03,true);
+  puffDust(BOX.x,BOX.y-MIN*0.06,14);
+  ding(PENTA[Math.min(4,state.placedN-1)]*1.0,0.035,1.4);
+  whisper(it.rest,BOX.x,BOX.y-MIN*0.20,false);
+  if(state.placedN>=7){state.finaleAt=state.t;startSwirl();}
+}
+function startSwirl(){
+  for(let i=0;i<7;i++){
+    swirls.push({a0:i/7*Math.PI*2,t0:state.t+1.2,ph:Math.random()*Math.PI*2});
+  }
+}
+function triggerEgg(){
+  state.eggOn=true; state.eggT0=state.t;
+  for(let i=0;i<7;i++){
+    const a=-Math.PI*0.78+i/6*Math.PI*0.56;
+    eggStars.push({
+      x0:BOX.x, y0:BOX.y-MIN*0.06,
+      x1:BOX.x+Math.cos(a)*MIN*0.30, y1:BOX.y-MIN*0.03+Math.sin(a)*MIN*0.30,
+      t0:state.t+i*0.12, ph:Math.random()*Math.PI*2,
+    });
+  }
+  ripple(BOX.x,BOX.y-MIN*0.05,MIN*0.04,true);
+  whisper(EGG_TEXT,W/2,BOX.y-MIN*0.40,true);
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  state.t+=dt;
+  state.hintA=Math.max(0, state.hintA - dt*(state.t>26?0.15:0.008));
+  // 暖意弧线
+  const wTarget=state.placedN/7;
+  state.warmth=lerp(state.warmth, wTarget, 1-Math.exp(-dt*0.5));
+  // 物件
+  for(const it of ITEMS){
+    // 亮度
+    const hov=(it.st==='drag')||(dist(px,py,it.x,it.y)<pickR()&&it.st==='idle');
+    const litT=it.st==='placed'?0:(hov?1:(it.revealed?0.4:0.18));
+    it.lit=lerp(it.lit,litT,1-Math.exp(-dt*6));
+    if(it.st==='drag'){
+      const k=1-Math.exp(-dt*16);
+      it.x=lerp(it.x,it.tx,k); it.y=lerp(it.y,it.ty,k);
+    }else if(it.st==='ret'){
+      it.aT+=dt/0.7; const e=ease(it.aT);
+      it.x=lerp(it.ax,it.hx,e); it.y=lerp(it.ay,it.hy,e);
+      if(it.aT>=1){it.st='idle';it.x=it.hx;it.y=it.hy;}
+    }else if(it.st==='fly'){
+      it.aT+=dt/0.9; const e=ease(it.aT);
+      it.x=lerp(it.ax,BOX.x,e); it.y=lerp(it.ay,BOX.y-MIN*0.03,e);
+      it.scale=1-0.62*e;
+      if(it.aT>=1)placeItem(it);
+    }
+  }
+  // 盒盖 / 诗
+  if(state.finaleAt>=0){
+    const ft=state.t-state.finaleAt;
+    state.lidA=lerp(state.lidA, ft>1.2?1:0, 1-Math.exp(-dt*1.6));
+    state.poemA=lerp(state.poemA, ft>3.2?1:0, 1-Math.exp(-dt*0.9));
+  }
+  // 环境光尘（随暖意）
+  if(Math.random()<dt*(1.5+state.warmth*5)&&dusts.length<160){
+    dusts.push({x:Math.random()*W,y:H*(0.55+Math.random()*0.4),
+      vy:-MIN*(0.006+Math.random()*0.018),vx:(Math.random()-0.5)*MIN*0.006,
+      t0:state.t,life:5+Math.random()*5,r:MIN*(0.0014+Math.random()*0.0024)});
+  }
+  for(let i=dusts.length-1;i>=0;i--){
+    const d=dusts[i];d.x+=d.vx*dt;d.y+=d.vy*dt;
+    if(state.t-d.t0>d.life)dusts.splice(i,1);
+  }
+  for(let i=ripples.length-1;i>=0;i--){
+    if(state.t-ripples[i].t0>1.6)ripples.splice(i,1);
+  }
+  for(let i=floats.length-1;i>=0;i--){
+    if(state.t-floats[i].t0>floats[i].life)floats.splice(i,1);
+  }
+  for(let i=swirls.length-1;i>=0;i--){
+    if(state.t-swirls[i].t0>7)swirls.splice(i,1);
+  }
+}
+
+/* ---------- 绘制：物件 ---------- */
+function itemGlow(it,s){
+  if(it.lit<=0.02)return;
+  const g=ctx.createRadialGradient(0,0,0,0,0,s*2.6);
+  g.addColorStop(0,rgba(255,214,150,0.16*it.lit));
+  g.addColorStop(1,rgba(255,214,150,0));
+  ctx.fillStyle=g;
+  ctx.beginPath();ctx.arc(0,0,s*2.6,0,Math.PI*2);ctx.fill();
+}
+function drawScarf(s,w){
+  const cols=[[196,140,120],[222,196,160]];
+  ctx.save();ctx.rotate(-0.12);
+  for(let i=0;i<5;i++){
+    const c=cols[i%2];
+    ctx.fillStyle=rgba(c[0],c[1],c[2],0.5+w*0.35);
+    ctx.fillRect(-s*1.1, -s*0.5+i*s*0.2, s*2.2, s*0.19);
+  }
+  ctx.strokeStyle=rgba(222,196,160,0.5+w*0.3);
+  ctx.lineWidth=Math.max(1,s*0.04);
+  for(let i=0;i<6;i++){
+    ctx.beginPath();
+    ctx.moveTo(-s*1.05+i*s*0.4, s*0.5);
+    ctx.lineTo(-s*1.05+i*s*0.4, s*0.72);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawLetter(s,w){
+  ctx.save();ctx.rotate(0.08);
+  ctx.fillStyle=rgba(234,226,206,0.62+w*0.3);
+  ctx.fillRect(-s*0.85,-s*0.62,s*1.7,s*1.24);
+  ctx.strokeStyle=rgba(140,120,96,0.55);
+  ctx.lineWidth=Math.max(1,s*0.035);
+  for(let i=0;i<4;i++){
+    const full=i<2, len=full?s*1.3:s*(0.5+i*0.1);
+    ctx.beginPath();
+    ctx.moveTo(-s*0.65,-s*0.32+i*s*0.26);
+    ctx.lineTo(-s*0.65+len,-s*0.32+i*s*0.26);
+    ctx.stroke();
+  }
+  ctx.fillStyle=rgba(120,100,80,0.7);
+  ctx.beginPath();ctx.arc(-s*0.65+s*0.82, -s*0.32+3*s*0.26, s*0.045,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+function drawCrane(s,w){
+  ctx.save();ctx.rotate(-0.06);
+  ctx.fillStyle=rgba(232,220,200,0.6+w*0.3);
+  ctx.beginPath();ctx.moveTo(-s*0.9,s*0.5);ctx.lineTo(0,-s*0.7);ctx.lineTo(0,s*0.5);ctx.closePath();ctx.fill();
+  ctx.fillStyle=rgba(206,188,164,0.6+w*0.3);
+  ctx.beginPath();ctx.moveTo(s*0.9,s*0.5);ctx.lineTo(0,-s*0.7);ctx.lineTo(0,s*0.5);ctx.closePath();ctx.fill();
+  ctx.strokeStyle=rgba(150,132,110,0.55);
+  ctx.lineWidth=Math.max(1,s*0.035);
+  ctx.setLineDash([s*0.08,s*0.08]);
+  ctx.beginPath();ctx.moveTo(0,-s*0.7);ctx.lineTo(0,s*0.5);ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+function drawBook(s,w){
+  ctx.save();ctx.rotate(0.05);
+  ctx.fillStyle=rgba(126,110,150,0.62+w*0.3);
+  ctx.fillRect(-s*0.7,-s*0.9,s*1.4,s*1.8);
+  ctx.fillStyle=rgba(96,82,118,0.8);
+  ctx.fillRect(-s*0.7,-s*0.9,s*0.22,s*1.8);
+  ctx.fillStyle=rgba(214,120,110,0.85);
+  ctx.fillRect(s*0.18,-s*0.9,s*0.13,s*1.15);
+  ctx.beginPath();
+  ctx.moveTo(s*0.18,s*0.25);ctx.lineTo(s*0.245,s*0.38);ctx.lineTo(s*0.31,s*0.25);
+  ctx.closePath();ctx.fill();
+  ctx.restore();
+}
+function drawUku(s,w){
+  ctx.save();ctx.rotate(0.5);
+  ctx.fillStyle=rgba(190,146,104,0.65+w*0.3);
+  ctx.beginPath();ctx.arc(0,s*0.35,s*0.62,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(0,-s*0.15,s*0.45,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=rgba(60,46,38,0.8);
+  ctx.beginPath();ctx.arc(0,s*0.22,s*0.17,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=rgba(160,120,86,0.75);
+  ctx.fillRect(-s*0.09,-s*1.35,s*0.18,s*0.95);
+  ctx.strokeStyle=rgba(240,230,210,0.5);
+  ctx.lineWidth=Math.max(0.6,s*0.02);
+  for(let i=-1;i<=1;i++){
+    ctx.beginPath();ctx.moveTo(i*s*0.05,-s*1.3);ctx.lineTo(i*s*0.05,s*0.9);ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawPaint(s,w){
+  ctx.save();ctx.rotate(-0.05);
+  ctx.strokeStyle=rgba(170,140,100,0.75);
+  ctx.lineWidth=Math.max(2,s*0.1);
+  ctx.strokeRect(-s*0.95,-s*0.7,s*1.9,s*1.4);
+  ctx.fillStyle=rgba(238,232,216,0.6+w*0.25);
+  ctx.fillRect(-s*0.88,-s*0.63,s*1.76,s*1.26);
+  const g=ctx.createLinearGradient(-s*0.88,0,s*0.05,0);
+  g.addColorStop(0,rgba(110,150,170,0.75));
+  g.addColorStop(1,rgba(214,170,140,0.75));
+  ctx.fillStyle=g;
+  ctx.fillRect(-s*0.88,-s*0.63,s*0.93,s*1.26);
+  ctx.restore();
+}
+function drawPot(s,w){
+  ctx.save();
+  ctx.fillStyle=rgba(178,120,96,0.65+w*0.3);
+  ctx.beginPath();
+  ctx.moveTo(-s*0.62,-s*0.1);ctx.lineTo(s*0.62,-s*0.1);
+  ctx.lineTo(s*0.42,s*0.62);ctx.lineTo(-s*0.42,s*0.62);
+  ctx.closePath();ctx.fill();
+  ctx.fillRect(-s*0.7,-s*0.28,s*1.4,s*0.2);
+  ctx.fillStyle=rgba(88,68,56,0.85);
+  ctx.beginPath();ctx.ellipse(0,-s*0.16,s*0.5,s*0.08,0,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle=rgba(150,190,130,0.8);
+  ctx.lineWidth=Math.max(1,s*0.05);
+  ctx.beginPath();ctx.moveTo(0,-s*0.16);
+  ctx.quadraticCurveTo(s*0.06,-s*0.42,0,-s*0.55);ctx.stroke();
+  ctx.fillStyle=rgba(150,190,130,0.8);
+  ctx.beginPath();ctx.ellipse(s*0.1,-s*0.48,s*0.12,s*0.06,-0.5,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+const DRAWERS={scarf:drawScarf,letter:drawLetter,crane:drawCrane,book:drawBook,uku:drawUku,paint:drawPaint,pot:drawPot};
+
+/* ---------- 绘制：盒子 ---------- */
+function drawBox(){
+  const bw=MIN*0.27, bh=MIN*0.125;
+  const x=BOX.x, y=BOX.y, w=state.warmth;
+  ctx.save();ctx.translate(x,y);
+  // 盒身暖光
+  const glow=0.10+w*0.34+state.lidA*0.3;
+  const g=ctx.createRadialGradient(0,-bh*0.3,0,0,-bh*0.3,bw*1.5);
+  g.addColorStop(0,rgba(255,208,140,glow*0.5));
+  g.addColorStop(1,rgba(255,208,140,0));
+  ctx.fillStyle=g;
+  ctx.beginPath();ctx.arc(0,-bh*0.3,bw*1.5,0,Math.PI*2);ctx.fill();
+  // 盒盖（开启角度）
+  const lid=state.lidA;
+  ctx.save();
+  ctx.translate(0,-bh*0.5);
+  ctx.scale(1,Math.cos(lid*1.1));
+  ctx.fillStyle=rgba(96+w*30,74+w*24,58+w*18,0.95);
+  ctx.beginPath();
+  ctx.moveTo(-bw*0.54,0);ctx.lineTo(bw*0.54,0);
+  ctx.lineTo(bw*0.46,-bh*0.42);ctx.lineTo(-bw*0.46,-bh*0.42);
+  ctx.closePath();ctx.fill();
+  ctx.restore();
+  // 盖开时盒内光
+  if(lid>0.05){
+    ctx.fillStyle=rgba(255,224,160,0.35*lid);
+    ctx.beginPath();ctx.ellipse(0,-bh*0.5,bw*0.42,bh*0.16,0,0,Math.PI*2);ctx.fill();
+  }
+  // 盒身
+  ctx.fillStyle=rgba(82+w*26,62+w*20,48+w*16,0.97);
+  ctx.fillRect(-bw*0.5,-bh*0.5,bw,bh);
+  ctx.strokeStyle=rgba(255,214,150,0.14+w*0.25);
+  ctx.lineWidth=Math.max(1,MIN*0.002);
+  ctx.strokeRect(-bw*0.5,-bh*0.5,bw,bh);
+  // 刻字
+  ctx.fillStyle=rgba(255,226,170,0.4+w*0.45);
+  ctx.font=(MIN*0.026|0)+'px "Noto Serif SC",serif';
+  ctx.textAlign='center';
+  ctx.fillText('都 算 数', 0, bh*0.08);
+  // 已安放的小星
+  for(let i=0;i<state.placedN;i++){
+    const sx=-bw*0.36+i*bw*0.12;
+    const tw=0.7+0.3*Math.sin(state.t*2+i*1.3);
+    ctx.fillStyle=rgba(255,224,160,(0.5+w*0.4)*tw);
+    drawStar(sx,bh*0.3,MIN*0.008);
+  }
+  ctx.restore();
+}
+function drawStar(x,y,r){
+  ctx.beginPath();
+  for(let i=0;i<5;i++){
+    const a=-Math.PI/2+i*Math.PI*2/5;
+    const a2=a+Math.PI/5;
+    ctx.lineTo(x+Math.cos(a)*r,y+Math.sin(a)*r);
+    ctx.lineTo(x+Math.cos(a2)*r*0.45,y+Math.sin(a2)*r*0.45);
+  }
+  ctx.closePath();ctx.fill();
+}
+
+/* ---------- 绘制主循环 ---------- */
+function draw(){
+  ctx.fillStyle='#10121f';ctx.fillRect(0,0,W,H); // 硬清屏（铁律1）
+  const w=state.warmth;
+  // 墙面渐变（冷夜→暖晨）
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,rgba(16+w*26,18+w*20,31+w*14,1));
+  bg.addColorStop(0.7,rgba(24+w*34,23+w*26,38+w*16,1));
+  bg.addColorStop(1,rgba(34+w*40,30+w*30,42+w*18,1));
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  // 圆窗（右上，随暖意由夜转晨）
+  const wx=W*0.80,wy=H*0.13,wr=MIN*0.075;
+  ctx.save();
+  ctx.beginPath();ctx.arc(wx,wy,wr,0,Math.PI*2);ctx.clip();
+  const sky=ctx.createLinearGradient(wx,wy-wr,wx,wy+wr);
+  sky.addColorStop(0,rgba(30+w*160,42+w*110,74+w*40,1));
+  sky.addColorStop(1,rgba(52+w*180,60+w*120,96+w*30,1));
+  ctx.fillStyle=sky;ctx.fillRect(wx-wr,wy-wr,wr*2,wr*2);
+  // 月/晨光
+  ctx.fillStyle=rgba(240,236,214,0.85-w*0.3);
+  ctx.beginPath();ctx.arc(wx+wr*0.3,wy-wr*0.25,wr*0.22,0,Math.PI*2);ctx.fill();
+  if(w<0.6){
+    ctx.fillStyle=rgba(255,255,255,0.5*(1-w));
+    for(let i=0;i<5;i++){
+      const sxx=wx-wr*0.6+((i*67)%97)/97*wr*1.2, syy=wy-wr*0.5+((i*41)%89)/89*wr;
+      ctx.fillRect(sxx,syy,1.2,1.2);
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle=rgba(150,130,105,0.5);
+  ctx.lineWidth=Math.max(2,MIN*0.006);
+  ctx.beginPath();ctx.arc(wx,wy,wr,0,Math.PI*2);ctx.stroke();
+  // 窗光洒地
+  ctx.fillStyle=rgba(255,220,160,0.03+w*0.05);
+  ctx.beginPath();
+  ctx.moveTo(wx-wr,wy);ctx.lineTo(wx+wr,wy);
+  ctx.lineTo(wx+wr*2.6,H);ctx.lineTo(wx-wr*2.6,H);
+  ctx.closePath();ctx.fill();
+  // 地板线
+  ctx.strokeStyle=rgba(120,104,90,0.22+w*0.15);
+  ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(0,BOX.y+MIN*0.075);ctx.lineTo(W,BOX.y+MIN*0.075);ctx.stroke();
+  // 涟漪
+  for(const r of ripples){
+    const p=(state.t-r.t0)/1.6, a=(1-p)*0.35;
+    if(p<0||p>1)continue;
+    ctx.strokeStyle=r.warm?rgba(255,214,150,a):rgba(180,190,220,a*0.8);
+    ctx.lineWidth=Math.max(1,MIN*0.002);
+    ctx.beginPath();ctx.arc(r.x,r.y,r.r0+p*MIN*0.09,0,Math.PI*2);ctx.stroke();
+  }
+  // 盒子
+  drawBox();
+  // 物件（各自中心坐标，铁律2）
+  for(const it of ITEMS){
+    if(it.st==='placed')continue;
+    const bob=(it.st==='idle')?Math.sin(state.t*1.1+it.ph)*MIN*0.004:0;
+    const s=MIN*0.052*it.scale;
+    ctx.save();
+    ctx.translate(it.x,it.y+bob);
+    itemGlow(it,s);
+    DRAWERS[it.kind](s,it.lit);
+    ctx.restore();
+    // 名字（悬停/拖动时浮现）
+    if(it.lit>0.45&&it.st!=='fly'){
+      ctx.fillStyle=rgba(230,220,200,(it.lit-0.45)*1.2);
+      ctx.font=(MIN*0.024|0)+'px "Noto Serif SC",serif';
+      ctx.textAlign='center';
+      ctx.fillText(it.name,it.x,it.y+bob-MIN*0.075);
+    }
+  }
+  // 结局星旋
+  for(const sw of swirls){
+    const t=state.t-sw.t0;
+    if(t<0||t>7)continue;
+    const th=sw.a0+t*1.15, rad=MIN*(0.20-t*0.014);
+    const sx=BOX.x+Math.cos(th)*rad, sy=BOX.y-MIN*0.06+Math.sin(th)*rad*0.5-t*MIN*0.028;
+    const a=t<5.5?0.85:0.85*(1-(t-5.5)/1.5);
+    const tw=0.7+0.3*Math.sin(state.t*3+sw.ph);
+    ctx.fillStyle=rgba(255,224,160,a*tw);
+    drawStar(sx,sy,MIN*0.009);
+  }
+  // 彩蛋小星座
+  for(const es of eggStars){
+    const t=state.t-es.t0;
+    if(t<0)continue;
+    const e=ease(Math.min(1,t/1.2));
+    const sx=lerp(es.x0,es.x1,e), sy=lerp(es.y0,es.y1,e);
+    const tw=0.65+0.35*Math.sin(state.t*2.2+es.ph);
+    ctx.fillStyle=rgba(255,230,170,0.9*tw);
+    drawStar(sx,sy,MIN*0.010);
+  }
+  if(state.eggOn&&eggStars.length===7){
+    const allIn=state.t-eggStars[6].t0>1.2;
+    if(allIn){
+      ctx.strokeStyle=rgba(255,230,170,0.16);
+      ctx.lineWidth=1;
+      ctx.beginPath();
+      for(let i=0;i<7;i++){
+        const es=eggStars[i];
+        if(i===0)ctx.moveTo(es.x1,es.y1);else ctx.lineTo(es.x1,es.y1);
+      }
+      ctx.stroke();
+    }
+  }
+  // 光尘
+  for(const d of dusts){
+    const p=(state.t-d.t0)/d.life;
+    const a=p<0.2?p/0.2:(1-p);
+    ctx.fillStyle=rgba(255,224,170,0.35*Math.max(0,a));
+    ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,Math.PI*2);ctx.fill();
+  }
+  // 浮字
+  for(const f of floats){
+    const t=state.t-f.t0, p=t/f.life;
+    const a=p<0.12?p/0.12:(p>0.75?(1-p)/0.25:1);
+    ctx.fillStyle=rgba(236,226,206,0.85*Math.max(0,a));
+    ctx.font=(MIN*(f.big?0.03:0.026)|0)+'px "Noto Serif SC",serif';
+    ctx.textAlign='center';
+    const lines=f.text.split('\n');
+    for(let i=0;i<lines.length;i++){
+      ctx.fillText(lines[i],f.x,f.y-t*MIN*0.006+i*MIN*0.04);
+    }
+  }
+  // 标题 / 提示
+  ctx.textAlign='left';
+  ctx.fillStyle=rgba(220,208,188,0.4);
+  ctx.font=(MIN*0.028|0)+'px "Noto Serif SC",serif';
+  ctx.fillText('半 · 未完成也算数',18,MIN*0.055);
+  if(state.hintA>0.01){
+    ctx.fillStyle=rgba(200,192,176,0.5*state.hintA);
+    ctx.font=(MIN*0.022|0)+'px "Noto Serif SC",serif';
+    const hl=HINT.split('\n');
+    for(let i=0;i<hl.length;i++)ctx.fillText(hl[i],18,MIN*0.055+MIN*0.045+i*MIN*0.036);
+  }
+  // HUD
+  ctx.fillStyle=rgba(216,206,188,0.55);
+  ctx.font=(MIN*0.022|0)+'px "Noto Serif SC",serif';
+  ctx.fillText('安放的未完成 · '+state.placedN+' / 7',18,H-18);
+  // 诗
+  if(state.poemA>0.01){
+    ctx.textAlign='center';
+    ctx.fillStyle=rgba(244,232,206,0.9*state.poemA);
+    ctx.font=(MIN*0.028|0)+'px "Noto Serif SC",serif';
+    const pl=POEM.split('\n');
+    for(let i=0;i<pl.length;i++){
+      ctx.fillText(pl[i],W/2,H*0.87+i*MIN*0.048);
+    }
+  }
+}
+
+/* ---------- 主循环 ---------- */
+let lastT=0;
+function loop(ts){
+  if(!lastT)lastT=ts;
+  let dt=(ts-lastT)/1000;lastT=ts;
+  dt=clamp(dt,0,0.05);
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)lastT=0;});
+
+/* 测试钩子 */
+window.__G={state,ITEMS,BOX,onDown,onMove,onUp,update,draw,placeItem,triggerEgg,layout,floats,swirls,eggStars};
+</script>
+</body>
+</html>

@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>墨 · 晕开</title>
+<style>
+  html,body{margin:0;height:100%;background:#ece4d4;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#4a4438;
+    -webkit-user-select:none;user-select:none;}
+  #c{display:block;touch-action:none;cursor:crosshair;}
+  /* 顶部模式栏 */
+  .modes{position:fixed;left:50%;top:12px;transform:translateX(-50%);
+    display:flex;gap:8px;z-index:6;}
+  .modes button{background:rgba(255,252,244,.55);color:#6b6354;border:1px solid rgba(90,70,55,.16);
+    border-radius:999px;padding:6px 16px;font-size:12px;letter-spacing:2px;cursor:pointer;
+    backdrop-filter:blur(4px);transition:.25s;font-family:inherit;}
+  .modes button:hover{border-color:rgba(90,70,55,.4);}
+  .modes button.on{background:rgba(90,70,55,.16);color:#4a4438;border-color:rgba(90,70,55,.5);}
+  /* 顶部提示 */
+  .hint{position:fixed;left:0;right:0;top:52px;text-align:center;font-size:13px;
+    letter-spacing:3px;opacity:.5;pointer-events:none;transition:opacity 1.4s;z-index:4;color:#5a5246;}
+  /* 顶部诗句（随落墨/临写渐显） */
+  .poem{position:fixed;left:0;right:0;top:78px;text-align:center;font-size:14px;
+    letter-spacing:4px;color:#6a5145;opacity:0;pointer-events:none;transition:opacity 2.2s;z-index:4;}
+  /* 左下计数 */
+  .count{position:fixed;left:18px;bottom:18px;font-size:12px;letter-spacing:2px;
+    color:#6b6354;opacity:.62;z-index:4;pointer-events:none;}
+  /* 左侧画笔栏 */
+  .brushes{position:fixed;left:14px;top:50%;transform:translateY(-50%);
+    display:flex;flex-direction:column;gap:8px;z-index:5;}
+  .brushes button{background:rgba(255,252,244,.55);color:#6b6354;border:1px solid rgba(90,70,55,.16);
+    border-radius:999px;padding:7px 4px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(4px);transition:.25s;font-family:inherit;min-width:38px;}
+  .brushes button:hover{border-color:rgba(90,70,55,.4);}
+  .brushes button.on{background:rgba(90,70,55,.16);color:#4a4438;border-color:rgba(90,70,55,.5);}
+  /* 底部墨色调 */
+  .palette{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);
+    display:flex;gap:10px;align-items:center;z-index:5;}
+  .palette .sw{width:22px;height:22px;border-radius:50%;cursor:pointer;padding:0;
+    border:2px solid rgba(0,0,0,.06);box-shadow:0 1px 4px rgba(0,0,0,.12);
+    transition:transform .25s, box-shadow .25s;position:relative;}
+  .palette .sw.on{transform:scale(1.18);
+    box-shadow:0 0 0 2px rgba(255,255,255,.9), 0 0 0 4px rgba(90,70,55,.5);}
+  /* 关卡模式底部操作栏（重描/换一/示范） */
+  .lesson{position:fixed;left:50%;bottom:54px;transform:translateX(-50%);
+    display:none;gap:10px;z-index:5;}
+  .lesson button{background:rgba(255,252,244,.6);color:#6b6354;border:1px solid rgba(90,70,55,.18);
+    border-radius:999px;padding:7px 14px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(4px);transition:.25s;font-family:inherit;}
+  .lesson button:hover{border-color:rgba(90,70,55,.42);}
+  .lesson button.on{background:rgba(90,70,55,.14);color:#4a4438;border-color:rgba(90,70,55,.5);}
+  /* 右下按钮 */
+  .corner{position:fixed;right:16px;bottom:16px;display:flex;gap:10px;z-index:5;}
+  .corner button{background:rgba(255,252,244,.6);color:#6b6354;border:1px solid rgba(90,70,55,.18);
+    border-radius:999px;padding:7px 14px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(4px);transition:.25s;font-family:inherit;}
+  .corner button:hover{border-color:rgba(90,70,55,.42);}
+  .corner button.on{background:rgba(90,70,55,.14);color:#4a4438;border-color:rgba(90,70,55,.5);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="modes" id="modes">
+  <button data-m="0" class="on">自由</button>
+  <button data-m="1">练字</button>
+  <button data-m="2">仿画</button>
+</div>
+<div class="hint" id="hint">轻点落墨 · 拖拽运笔 · 不必画得像</div>
+<div class="poem" id="poem">落墨不必成画，纸已记得你来过。</div>
+<div class="count" id="count">今日落下的墨 · 0</div>
+<div class="brushes" id="brushes"></div>
+<div class="palette" id="palette"></div>
+<div class="lesson" id="lesson">
+  <button id="swap">换一↻</button>
+  <button id="demo">示范</button>
+</div>
+<div class="corner">
+  <button id="reset">洗去重来</button>
+  <button id="sound" title="环境声（研墨·远雨）">♪ 声</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const poemEl=document.getElementById('poem');
+  const countEl=document.getElementById('count');
+  const soundBtn=document.getElementById('sound');
+  const resetBtn=document.getElementById('reset');
+  const palette=document.getElementById('palette');
+  const brushes=document.getElementById('brushes');
+  const modesEl=document.getElementById('modes');
+  const lessonEl=document.getElementById('lesson');
+  const swapBtn=document.getElementById('swap');
+  const demoBtn=document.getElementById('demo');
+
+  let W,H,dpr, paper, ink, inkCtx, tpl, tplCtx;
+  let down=false, lastDabX=0, lastDabY=0;
+  const blobs=[];           // 所有落下的墨（settled 已烙进 ink 层，否则实时渲染）
+  let count=0;
+  let curInk=0;
+  let curBrush=0;
+  let soundOn=false;
+  let hintGone=false;
+
+  // 模式：0 自由 / 1 练字 / 2 仿画
+  let mode=0;
+  let wordIdx=0, kindIdx=0;
+  let tplPts=[], tplGrid={}, tplCount=0, tplTotal=0, tplCovered=new Uint8Array(0);
+  let templateDone=false, lessonCount=0;
+  let demoActive=false, demoIdx=0, demoList=[];
+  const GRID=28;
+
+  // 低调、低饱和的墨与淡彩（扩至 9 色，覆盖红绿蓝）
+  const INKS=[
+    {name:'墨',   c:[42,44,52]},
+    {name:'花青', c:[56,92,116]},
+    {name:'赭石', c:[152,104,66]},
+    {name:'藤黄', c:[198,168,98]},
+    {name:'黛',   c:[58,86,84]},
+    {name:'朱砂', c:[176,60,52]},
+    {name:'石绿', c:[92,138,104]},
+    {name:'胭脂', c:[156,74,98]},
+    {name:'群青', c:[74,96,150]}
+  ];
+
+  // 画笔：影响落墨半径、透明度、晕染形态（枯笔更干涩、晕染更水润）
+  const BRUSHES=[
+    {name:'点墨', dR:[26,40], mR:[14,20], dA:[0.26,0.40], mA:[0.40,0.55], sats:3, dry:false},
+    {name:'细笔', dR:[10,16], mR:[5,9],   dA:[0.40,0.55], mA:[0.50,0.66], sats:2, dry:false},
+    {name:'阔笔', dR:[34,50], mR:[18,26], dA:[0.24,0.36], mA:[0.34,0.46], sats:4, dry:false},
+    {name:'枯笔', dR:[18,30], mR:[11,17], dA:[0.18,0.28], mA:[0.26,0.36], sats:5, dry:true},
+    {name:'晕染', dR:[40,60], mR:[24,34], dA:[0.16,0.26], mA:[0.24,0.34], sats:6, dry:false}
+  ];
+
+  const CHAR=['永','心','水','山','风','木','云','静'];
+  const WORD_DONE=[
+    '这个字，被你写活了。',
+    '一笔一画，都是你的节奏。',
+    '墨落处，字自己醒了。'
+  ];
+  const PAINT=[
+    {name:'远山', draw:drawMountains},
+    {name:'竹',   draw:drawBamboo},
+    {name:'莲',   draw:drawLotus},
+    {name:'月夜', draw:drawMoon}
+  ];
+
+  function RGBA(r,g,b,a){ return 'rgba('+Math.round(r)+','+Math.round(g)+','+Math.round(b)+','+a+')'; }
+  function rand(a,b){ return a+Math.random()*(b-a); }
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function roundRect(g,x,y,w,h,r){
+    g.beginPath();
+    g.moveTo(x+r,y);
+    g.arcTo(x+w,y,x+w,y+h,r);
+    g.arcTo(x+w,y+h,x,y+h,r);
+    g.arcTo(x,y+h,x,y,r);
+    g.arcTo(x,y,x+w,y,r);
+    g.closePath();
+  }
+
+  function resize(){
+    W=window.innerWidth; H=window.innerHeight;
+    dpr=Math.min(window.devicePixelRatio||1, 2);
+    cv.width=Math.floor(W*dpr); cv.height=Math.floor(H*dpr);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    buildPaper();
+    buildInk();
+    buildTpl();
+    restampInk();
+    buildTemplate();
+  }
+
+  function buildPaper(){
+    paper=document.createElement('canvas');
+    paper.width=Math.floor(W*dpr); paper.height=Math.floor(H*dpr);
+    const p=paper.getContext('2d');
+    p.setTransform(dpr,0,0,dpr,0,0);
+    const g=p.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, RGBA(245,239,227,1));
+    g.addColorStop(1, RGBA(235,227,211,1));
+    p.fillStyle=g; p.fillRect(0,0,W,H);
+    const n=Math.floor(W*H/820);
+    for(let i=0;i<n;i++){
+      const x=Math.random()*W, y=Math.random()*H;
+      p.fillStyle=RGBA(150,140,120, rand(0.012,0.045));
+      p.fillRect(x,y,1,rand(1,2.3));
+    }
+    for(let i=0;i<44;i++){
+      const x=Math.random()*W, y=Math.random()*H;
+      const len=rand(20,84), ang=rand(0,Math.PI);
+      p.strokeStyle=RGBA(170,160,138, rand(0.018,0.045));
+      p.lineWidth=rand(0.5,1.1);
+      p.beginPath(); p.moveTo(x,y); p.lineTo(x+Math.cos(ang)*len, y+Math.sin(ang)*len); p.stroke();
+    }
+    const vg=p.createRadialGradient(W/2,H/2, Math.min(W,H)*0.18, W/2,H/2, Math.max(W,H)*0.72);
+    vg.addColorStop(0, RGBA(255,251,241,0));
+    vg.addColorStop(1, RGBA(120,108,86,0.10));
+    p.fillStyle=vg; p.fillRect(0,0,W,H);
+  }
+
+  function buildInk(){
+    ink=document.createElement('canvas');
+    ink.width=Math.floor(W*dpr); ink.height=Math.floor(H*dpr);
+    inkCtx=ink.getContext('2d');
+    inkCtx.setTransform(dpr,0,0,dpr,0,0);
+  }
+
+  function buildTpl(){
+    tpl=document.createElement('canvas');
+    tpl.width=Math.floor(W*dpr); tpl.height=Math.floor(H*dpr);
+    tplCtx=tpl.getContext('2d');
+    tplCtx.setTransform(dpr,0,0,dpr,0,0);
+  }
+
+  function restampInk(){
+    if(!inkCtx) return;
+    inkCtx.clearRect(0,0,W,H);
+    for(const b of blobs){ if(b.settled) drawBlob(inkCtx,b,b.r); }
+  }
+
+  function drawBlob(g,b,radius){
+    const c=b.c;
+    const dry=!!b.dry;
+    const mid= dry?0.30:0.55;
+    const ka= dry?0.34:0.70;
+    const grad=g.createRadialGradient(b.x,b.y,0, b.x,b.y,radius);
+    grad.addColorStop(0, RGBA(c[0],c[1],c[2], b.a));
+    grad.addColorStop(mid, RGBA(c[0],c[1],c[2], b.a*0.5));
+    grad.addColorStop(1, RGBA(c[0],c[1],c[2], 0));
+    g.fillStyle=grad;
+    g.beginPath(); g.arc(b.x,b.y,radius,0,Math.PI*2); g.fill();
+    const sats=b.sats||[];
+    for(const s of sats){
+      const sx=b.x+s.dx*radius, sy=b.y+s.dy*radius, sr=radius*s.rs;
+      const gg=g.createRadialGradient(sx,sy,0, sx,sy,sr);
+      gg.addColorStop(0, RGBA(c[0],c[1],c[2], b.a*ka));
+      gg.addColorStop(1, RGBA(c[0],c[1],c[2], 0));
+      g.fillStyle=gg;
+      g.beginPath(); g.arc(sx,sy,sr,0,Math.PI*2); g.fill();
+    }
+  }
+
+  function addBlob(x,y,isDab){
+    const c=INKS[curInk].c;
+    const br=BRUSHES[curBrush];
+    const rR=isDab?br.dR:br.mR;
+    const aR=isDab?br.dA:br.mA;
+    const sats=[];
+    for(let i=0;i<br.sats;i++){
+      sats.push({dx:rand(-0.62,0.62), dy:rand(-0.62,0.62), rs:rand(0.30,0.66)});
+    }
+    blobs.push({
+      x:x, y:y, c:c,
+      r:rand(rR[0],rR[1]),
+      a:rand(aR[0],aR[1]),
+      born: now(),
+      grow: isDab? 900 : 1200,
+      sats:sats,
+      settled:false,
+      dry:br.dry
+    });
+    if(mode!==0) stampCoverage(x,y,blobs[blobs.length-1].r);
+  }
+
+  function now(){ return (typeof performance!=='undefined' && performance.now) ? performance.now() : Date.now(); }
+
+  // ---- 模板（字帖 / 范本） ----
+  function buildTemplate(){
+    if(!tplCtx) return;
+    tplCtx.clearRect(0,0,W,H);
+    if(mode===0){ tplPts=[]; tplGrid={}; tplTotal=0; tplCount=0; tplCovered=new Uint8Array(0); return; }
+    if(mode===1){
+      const ch=CHAR[wordIdx % CHAR.length];
+      const S=Math.min(W,H)*0.5;
+      tplCtx.save();
+      tplCtx.fillStyle='rgba(60,56,48,1)';
+      tplCtx.textAlign='center'; tplCtx.textBaseline='middle';
+      tplCtx.font='600 '+S+'px "STKaiti","KaiTi","Kaiti SC","SimSun",serif';
+      tplCtx.fillText(ch, W/2, H*0.46);
+      tplCtx.restore();
+    } else {
+      const f=PAINT[kindIdx % PAINT.length];
+      const bw=Math.min(W*0.62, 560), bh=bw*0.62;
+      f.draw(tplCtx, W/2, H*0.46, bw, bh);
+    }
+    extractPts();
+    if(mode!==0){ tplCount=0; templateDone=false; }
+  }
+
+  function extractPts(){
+    tplPts=[]; tplGrid={}; tplTotal=0;
+    if(!tplCtx) return;
+    let img;
+    try{ img=tplCtx.getImageData(0,0,tpl.width,tpl.height); }
+    catch(e){ tplCovered=new Uint8Array(0); return; }
+    const d=img.data, w=tpl.width, h=tpl.height, step=Math.max(4,Math.floor(6*dpr));
+    const pts=[];
+    for(let y=0;y<h;y+=step){
+      for(let x=0;x<w;x+=step){
+        if(d[(y*w+x)*4+3]>40){
+          pts.push({x:x/dpr, y:y/dpr});
+        }
+      }
+    }
+    tplPts=pts;
+    tplTotal=pts.length;
+    tplCovered=new Uint8Array(pts.length);
+    for(let i=0;i<pts.length;i++){
+      const gx=Math.floor(pts[i].x/GRID), gy=Math.floor(pts[i].y/GRID);
+      const key=gx+','+gy;
+      (tplGrid[key]||(tplGrid[key]=[])).push(i);
+    }
+  }
+
+  function stampCoverage(x,y,r){
+    if(mode===0||!tplPts.length) return;
+    const rad=Math.max(9,r*0.85);
+    const gx0=Math.floor((x-rad)/GRID), gx1=Math.floor((x+rad)/GRID);
+    const gy0=Math.floor((y-rad)/GRID), gy1=Math.floor((y+rad)/GRID);
+    for(let gx=gx0;gx<=gx1;gx++){
+      for(let gy=gy0;gy<=gy1;gy++){
+        const arr=tplGrid[gx+','+gy];
+        if(!arr) continue;
+        for(let k=0;k<arr.length;k++){
+          const i=arr[k];
+          if(tplCovered[i]) continue;
+          const p=tplPts[i];
+          if(Math.hypot(p.x-x,p.y-y)<=rad){
+            tplCovered[i]=1; tplCount++;
+          }
+        }
+      }
+    }
+    checkDone();
+  }
+
+  function checkDone(){
+    if(mode===0||templateDone||!tplTotal) return;
+    if(tplCount/tplTotal>=0.5){
+      templateDone=true;
+      lessonCount++;
+      if(mode===1) showPoem(WORD_DONE[Math.floor(Math.random()*WORD_DONE.length)]);
+      else showPoem('你临出了自己的'+PAINT[kindIdx%PAINT.length].name+'。');
+      updateCount();
+    }
+  }
+
+  function showPoem(text){
+    poemEl.textContent=text;
+    poemEl.style.opacity='1';
+  }
+
+  // 练字：看字被慢慢写出（示范）
+  function startDemo(){
+    if(mode!==1||!tplPts.length) return;
+    demoList=tplPts.map(function(p,i){ return {p:p,i:i}; })
+      .sort(function(a,b){ return a.p.y-b.p.y; });
+    demoIdx=0; demoActive=true;
+  }
+  function stepDemo(){
+    const batch=Math.max(1, Math.floor(tplPts.length/90));
+    for(let k=0;k<batch && demoIdx<demoList.length;k++,demoIdx++){
+      const item=demoList[demoIdx];
+      const i=item.i;
+      if(!tplCovered[i]){
+        tplCovered[i]=1; tplCount++;
+        drawBlob(inkCtx, {x:item.p.x, y:item.p.y, c:INKS[0].c, a:0.5, r:14, sats:[], dry:false}, 13);
+      }
+    }
+    if(demoIdx>=demoList.length) demoActive=false;
+    checkDone();
+  }
+
+  function drawTemplate(){
+    if(mode===0||!tplCtx) return;
+    const ratio=tplTotal? tplCount/tplTotal : 0;
+    const a=0.22-(0.22-0.09)*Math.min(1, ratio/0.5);
+    ctx.save();
+    ctx.globalAlpha=a;
+    ctx.drawImage(tpl,0,0,tpl.width,tpl.height,0,0,W,H);
+    ctx.restore();
+  }
+
+  function frame(){
+    const t=now();
+    ctx.clearRect(0,0,W,H);
+    ctx.drawImage(paper,0,0,paper.width,paper.height,0,0,W,H);
+    drawTemplate();
+    ctx.drawImage(ink,0,0,ink.width,ink.height,0,0,W,H);
+    for(const b of blobs){
+      if(b.settled) continue;
+      const p=clamp((t-b.born)/b.grow,0,1);
+      const e=1-Math.pow(1-p,3);
+      drawBlob(ctx,b,b.r*e);
+      if(p>=1){ b.settled=true; drawBlob(inkCtx,b,b.r); }
+    }
+    if(demoActive) stepDemo();
+    drawSeal();
+    requestAnimationFrame(frame);
+  }
+
+  let sealOpacity=0;
+  function drawSeal(){
+    const target = (mode===0 ? (count>=6?1:0) : (lessonCount>=2?1:0));
+    sealOpacity += (target-sealOpacity)*0.04;
+    if(sealOpacity<0.012) return;
+    const s=46, x=W-72, y=76;
+    ctx.save();
+    ctx.globalAlpha=sealOpacity;
+    ctx.fillStyle=RGBA(178,58,46,0.92);
+    roundRect(ctx,x-s/2,y-s/2,s,s,9); ctx.fill();
+    ctx.fillStyle=RGBA(248,240,228,0.96);
+    ctx.font='600 26px "PingFang SC","Microsoft YaHei",serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('心', x, y+1);
+    ctx.restore();
+  }
+
+  // ---- 交互 ----
+  function pos(e){
+    const r=cv.getBoundingClientRect();
+    return {x:e.clientX-r.left, y:e.clientY-r.top};
+  }
+  function fadeHint(){
+    if(hintGone) return;
+    hintGone=true; hint.style.opacity='0';
+  }
+  function updateCount(){
+    if(mode===0) countEl.textContent='今日落下的墨 · '+count;
+    else if(mode===1) countEl.textContent='已临 · '+lessonCount+' 字';
+    else countEl.textContent='已临 · '+lessonCount+' 幅';
+  }
+  // 彻底清洗：涂鸦、计数器、覆盖度、示范一律归零
+  function clearAll(){
+    blobs.length=0;
+    if(inkCtx) inkCtx.clearRect(0,0,W,H);
+    count=0;
+    tplCount=0; if(tplCovered) tplCovered.fill(0);
+    templateDone=false; lessonCount=0;
+    demoActive=false; demoIdx=0; demoList=[];
+    updateCount();
+  }
+  function onDown(e){
+    e.preventDefault();
+    initAudio();
+    const p=pos(e);
+    down=true; lastDabX=p.x; lastDabY=p.y;
+    addBlob(p.x,p.y, false);
+    count++; updateCount(); chime();
+    fadeHint();
+  }
+  function onMove(e){
+    if(!down) return;
+    e.preventDefault();
+    const p=pos(e);
+    const dist=Math.hypot(p.x-lastDabX, p.y-lastDabY);
+    if(dist>=12){
+      addBlob(p.x,p.y, true);
+      if(Math.random()<0.22) chime();
+      lastDabX=p.x; lastDabY=p.y;
+    }
+  }
+  function onUp(){ down=false; }
+
+  // ---- 模式切换（自动清洗旧涂鸦） ----
+  function setMode(m){
+    mode=m;
+    const kids=modesEl.children;
+    for(let k=0;k<kids.length;k++) kids[k].classList.toggle('on', (+kids[k].dataset.m)===m);
+    clearAll();
+    if(m===0){
+      lessonEl.style.display='none';
+      hint.textContent='轻点落墨 · 拖拽运笔 · 不必画得像';
+      poemEl.style.opacity = '0';
+    } else if(m===1){
+      lessonEl.style.display='flex';
+      demoBtn.style.display='inline-block';
+      hint.textContent='沿半透明字运笔 · 把它慢慢写出来';
+      poemEl.style.opacity='0';
+    } else {
+      lessonEl.style.display='flex';
+      demoBtn.style.display='none';
+      hint.textContent='照着半透明范本 · 临一幅自己的画';
+      poemEl.style.opacity='0';
+    }
+    buildTemplate();
+  }
+
+  // ---- 墨色调 ----
+  INKS.forEach(function(def,i){
+    const b=document.createElement('button');
+    b.className='sw'+(i===0?' on':'');
+    b.style.background=RGBA(def.c[0],def.c[1],def.c[2],1);
+    b.title=def.name;
+    b.addEventListener('click', function(){
+      curInk=i;
+      const kids=palette.children;
+      for(let k=0;k<kids.length;k++) kids[k].classList.remove('on');
+      b.classList.add('on');
+    });
+    palette.appendChild(b);
+  });
+
+  // ---- 画笔栏 ----
+  BRUSHES.forEach(function(def,i){
+    const b=document.createElement('button');
+    b.className='br'+(i===0?' on':'');
+    b.textContent=def.name;
+    b.title=def.name;
+    b.addEventListener('click', function(){
+      curBrush=i;
+      const kids=brushes.children;
+      for(let k=0;k<kids.length;k++) kids[k].classList.remove('on');
+      b.classList.add('on');
+    });
+    brushes.appendChild(b);
+  });
+
+  // ---- 音频（懒加载，默认静音） ----
+  let actx=null, chimeDest=null, ambGain=null;
+  function initAudio(){
+    if(actx) return;
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      chimeDest=actx.createGain(); chimeDest.gain.value=1; chimeDest.connect(actx.destination);
+      const buf=actx.createBuffer(1, actx.sampleRate*2, actx.sampleRate);
+      const d=buf.getChannelData(0);
+      for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+      const noise=actx.createBufferSource(); noise.buffer=buf; noise.loop=true;
+      const lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=520;
+      ambGain=actx.createGain(); ambGain.gain.value=0;
+      noise.connect(lp); lp.connect(ambGain); ambGain.connect(actx.destination);
+      noise.start();
+    }catch(e){ actx=null; }
+  }
+  const PENT=[523.25,587.33,659.25,783.99,880.00];
+  function chime(){
+    if(!actx||!soundOn) return;
+    const t=actx.currentTime;
+    const o=actx.createOscillator(); o.type='sine';
+    const f=PENT[Math.floor(Math.random()*PENT.length)];
+    o.frequency.setValueAtTime(f,t);
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(0.11,t+0.04);
+    g.gain.exponentialRampToValueAtTime(0.0008,t+0.9);
+    o.connect(g); g.connect(chimeDest);
+    o.start(t); o.stop(t+1.0);
+  }
+  function setSound(on){
+    soundOn=on;
+    initAudio();
+    if(actx){
+      if(actx.state==='suspended') actx.resume();
+      ambGain.gain.setTargetAtTime(on?0.05:0.0, actx.currentTime, 0.3);
+    }
+    soundBtn.classList.toggle('on', on);
+  }
+  soundBtn.addEventListener('click', function(){ setSound(!soundOn); });
+  resetBtn.addEventListener('click', clearAll);
+
+  // ---- 模式栏 / 关卡操作栏 ----
+  (function(){
+    const btns=modesEl.querySelectorAll('button');
+    for(let i=0;i<btns.length;i++){
+      btns[i].addEventListener('click', function(){ setMode(+btns[i].dataset.m); });
+    }
+  })();
+  swapBtn.addEventListener('click', function(){
+    clearAll();
+    if(mode===1) wordIdx=(wordIdx+1)%CHAR.length;
+    else if(mode===2) kindIdx=(kindIdx+1)%PAINT.length;
+    buildTemplate();
+    poemEl.style.opacity='0';
+  });
+  demoBtn.addEventListener('click', startDemo);
+
+  // ---- 范本绘制（半透明底稿，由 frame 统一调 globalAlpha） ----
+  function drawMountains(g,cx,cy,bw,bh){
+    const hw=bw/2, hh=bh/2;
+    g.save();
+    g.fillStyle='rgba(64,72,84,1)';
+    g.beginPath();
+    g.moveTo(cx-hw, cy+hh*0.5);
+    g.quadraticCurveTo(cx-hw*0.5, cy-hh*0.4, cx-hw*0.1, cy+hh*0.1);
+    g.quadraticCurveTo(cx+hw*0.3, cy-hh*0.5, cx+hw*0.6, cy+hh*0.2);
+    g.quadraticCurveTo(cx+hw*0.85, cy-hh*0.1, cx+hw, cy+hh*0.5);
+    g.lineTo(cx+hw, cy+hh); g.lineTo(cx-hw, cy+hh); g.closePath(); g.fill();
+    g.fillStyle='rgba(46,54,66,1)';
+    g.beginPath();
+    g.moveTo(cx-hw, cy+hh*0.75);
+    g.quadraticCurveTo(cx-hw*0.3, cy+hh*0.2, cx+hw*0.15, cy+hh*0.6);
+    g.quadraticCurveTo(cx+hw*0.5, cy+hh*0.3, cx+hw, cy+hh*0.75);
+    g.lineTo(cx+hw, cy+hh); g.lineTo(cx-hw, cy+hh); g.closePath(); g.fill();
+    g.restore();
+  }
+  function leaf(g,x,y,ang,len){
+    g.save(); g.translate(x,y); g.rotate(ang);
+    g.fillStyle='rgba(78,104,62,1)';
+    g.beginPath();
+    g.moveTo(0,0);
+    g.quadraticCurveTo(len*0.5,-len*0.16,len,0);
+    g.quadraticCurveTo(len*0.5,len*0.16,0,0);
+    g.closePath(); g.fill();
+    g.restore();
+  }
+  function drawBamboo(g,cx,cy,bw,bh){
+    const hw=bw/2, hh=bh/2;
+    g.save();
+    g.strokeStyle='rgba(70,92,58,1)'; g.lineWidth=Math.max(4,bw*0.028); g.lineCap='round';
+    g.beginPath();
+    g.moveTo(cx-hw*0.08, cy-hh*0.85);
+    g.quadraticCurveTo(cx+hw*0.05, cy, cx-hw*0.12, cy+hh*0.88);
+    g.stroke();
+    g.lineWidth=Math.max(2,bw*0.018);
+    for(let t=-0.5;t<=0.6;t+=0.34){
+      const ny=cy+t*hh;
+      g.beginPath(); g.moveTo(cx-hw*0.13, ny); g.lineTo(cx+hw*0.06, ny); g.stroke();
+    }
+    leaf(g, cx+hw*0.02, cy-hh*0.55, -0.7, bw*0.34);
+    leaf(g, cx+hw*0.12, cy-hh*0.3, 0.4, bw*0.3);
+    leaf(g, cx-hw*0.2, cy-hh*0.1, -0.3, bw*0.26);
+    leaf(g, cx+hw*0.0, cy+hh*0.25, 0.8, bw*0.28);
+    g.restore();
+  }
+  function drawLotus(g,cx,cy,bw,bh){
+    const r=bw*0.3;
+    g.save();
+    g.translate(cx,cy);
+    const n=7;
+    for(let i=0;i<n;i++){
+      const a=-Math.PI/2 + (i-(n-1)/2)*0.26;
+      g.save(); g.rotate(a);
+      g.fillStyle='rgba(206,126,150,1)';
+      g.beginPath();
+      g.moveTo(0,0);
+      g.quadraticCurveTo(r*0.5,-r*0.34,r,0);
+      g.quadraticCurveTo(r*0.5,r*0.34,0,0);
+      g.closePath(); g.fill();
+      g.restore();
+    }
+    g.fillStyle='rgba(226,196,120,1)';
+    g.beginPath(); g.arc(0,0,r*0.16,0,Math.PI*2); g.fill();
+    g.restore();
+  }
+  function drawMoon(g,cx,cy,bw,bh){
+    const hw=bw/2, hh=bh/2;
+    g.save();
+    g.fillStyle='rgba(232,214,150,1)';
+    g.beginPath(); g.arc(cx, cy-hh*0.35, bw*0.2, 0, Math.PI*2); g.fill();
+    g.strokeStyle='rgba(86,104,124,1)'; g.lineWidth=Math.max(2,bw*0.014);
+    for(let i=0;i<4;i++){
+      const wy=cy+hh*0.1+i*hh*0.22;
+      const amp=hh*0.06*(1-i*0.12);
+      g.beginPath();
+      g.moveTo(cx-hw, wy);
+      g.quadraticCurveTo(cx-hw*0.5, wy+amp, cx, wy);
+      g.quadraticCurveTo(cx+hw*0.5, wy-amp, cx+hw, wy);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  cv.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('resize', resize);
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

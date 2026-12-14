@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>棱斩 · Prism Cut</title>
+<style>
+  :root{
+    --bg:#060a18; --bg2:#0c1430; --cyan:#4fe0d0; --cyan2:#8ffff0;
+    --mag:#ff4fa8; --warm:#ff6b3d; --warm2:#ffb03a; --ink:#e8f6ff;
+    --ink2:#8394b8; --ice:#5a78ad; --panel:rgba(10,18,44,.66);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);user-select:none;-webkit-user-select:none;}
+  #game{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(130% 100% at 50% 8%,#111a3e 0%,#060a18 76%);}
+  #cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+
+  #hud{position:absolute;inset:0;pointer-events:none;}
+  #topbar{position:absolute;top:0;left:0;right:0;display:flex;align-items:flex-start;
+    justify-content:space-between;padding:10px 14px;gap:10px;}
+  .pill{background:var(--panel);border:1px solid rgba(79,224,208,.22);border-radius:14px;
+    padding:6px 12px;backdrop-filter:blur(6px);box-shadow:0 4px 16px rgba(0,0,0,.3);}
+  #score{font-size:24px;color:var(--cyan2);font-weight:800;letter-spacing:.5px;line-height:1.05;}
+  #score small{font-size:10px;color:var(--ink2);font-weight:700;display:block;letter-spacing:2px;}
+  .rbar{display:flex;align-items:center;gap:8px;}
+  #best{font-size:11px;color:var(--ink2);text-align:right;line-height:1.5;}
+  .ibtn{pointer-events:auto;cursor:pointer;border:1px solid rgba(79,224,208,.25);
+    background:var(--panel);color:var(--ink);border-radius:50%;width:38px;height:38px;
+    font-size:16px;backdrop-filter:blur(6px);transition:transform .12s;}
+  .ibtn:active{transform:scale(.92);}
+
+  #meters{position:absolute;top:62px;left:14px;right:14px;max-width:520px;margin:0 auto;}
+  .mrow{display:flex;align-items:center;gap:8px;margin-bottom:6px;}
+  .mlab{font-size:9px;color:var(--ink2);letter-spacing:2px;width:52px;flex:none;}
+  .mtrack{position:relative;height:7px;border-radius:6px;flex:1;overflow:hidden;
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.06);}
+  #timefill{position:absolute;left:0;top:0;bottom:0;width:100%;border-radius:6px;
+    background:linear-gradient(90deg,var(--cyan),var(--mag));}
+  #energyfill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:6px;
+    background:linear-gradient(90deg,var(--warm),var(--warm2));box-shadow:0 0 10px var(--warm);}
+  #meters.aurora #energyfill{background:linear-gradient(90deg,var(--cyan2),#fff);box-shadow:0 0 14px var(--cyan2);}
+
+  #center{position:absolute;top:24%;left:0;right:0;text-align:center;opacity:0;transition:opacity .2s;}
+  #combo{font-size:58px;font-weight:800;color:var(--warm2);line-height:1;
+    text-shadow:0 0 26px rgba(255,107,61,.6);}
+  #combo small{display:block;font-size:12px;letter-spacing:6px;color:var(--warm);font-weight:800;margin-top:3px;}
+  #toast{position:absolute;top:38%;left:0;right:0;text-align:center;font-size:18px;
+    font-weight:800;letter-spacing:4px;color:var(--cyan2);opacity:0;transition:opacity .4s;
+    text-shadow:0 0 16px rgba(79,224,208,.7);}
+
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;text-align:center;padding:24px;z-index:6;
+    background:radial-gradient(120% 120% at 50% 26%,rgba(14,22,54,.94),rgba(4,7,18,.97));
+    backdrop-filter:blur(4px);}
+  .overlay.hide{display:none;}
+  .title{font-size:clamp(36px,10vw,60px);font-weight:800;letter-spacing:4px;margin:0;
+    background:linear-gradient(90deg,var(--cyan2),var(--mag));-webkit-background-clip:text;
+    background-clip:text;color:transparent;filter:drop-shadow(0 0 18px rgba(79,224,208,.35));}
+  .subtitle{font-size:13px;color:var(--ink2);margin:8px 0 18px;letter-spacing:1px;}
+  .howto{font-size:13px;color:var(--ink);background:var(--panel);border:1px solid rgba(79,224,208,.2);
+    border-radius:16px;padding:14px 18px;max-width:360px;line-height:1.9;margin-bottom:18px;text-align:left;}
+  .howto b{color:var(--warm2);}
+  .howto .d{color:var(--ice);}
+  .btn{pointer-events:auto;cursor:pointer;border:none;border-radius:30px;padding:13px 40px;
+    font-size:17px;font-weight:800;color:#05121a;background:linear-gradient(90deg,var(--cyan2),var(--cyan));
+    box-shadow:0 6px 24px rgba(79,224,208,.35);transition:transform .12s;}
+  .btn:active{transform:scale(.96);}
+  .ghost{margin-top:10px;font-size:12px;color:var(--ink2);}
+  .ovstat{display:flex;gap:26px;margin:6px 0 20px;}
+  .ovstat div{font-size:11px;color:var(--ink2);letter-spacing:1px;}
+  .ovstat b{display:block;font-size:30px;color:var(--cyan2);margin-top:4px;}
+  .kern{font-size:13px;color:var(--ink2);line-height:1.8;max-width:340px;margin:4px 0 18px;}
+  #newbest{display:none;color:var(--warm2);font-size:14px;font-weight:800;letter-spacing:3px;margin-bottom:8px;}
+  html.autoshot .overlay{display:none!important;}
+  @media (max-width:480px){
+    #score{font-size:20px;} .ibtn{width:34px;height:34px;font-size:14px;}
+    .mlab{width:46px;font-size:8px;} #combo{font-size:46px;}
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="cv"></canvas>
+  <div id="hud">
+    <div id="topbar">
+      <div class="pill"><div id="score">0<small>SCORE</small></div></div>
+      <div class="rbar">
+        <div id="best">最佳 0</div>
+        <button class="ibtn" id="mute" aria-label="静音切换" aria-pressed="false">♪</button>
+      </div>
+    </div>
+    <div id="meters">
+      <div class="mrow"><span class="mlab">时间</span><div class="mtrack"><div id="timefill"></div></div></div>
+      <div class="mrow"><span class="mlab">极光斩</span><div class="mtrack"><div id="energyfill"></div></div></div>
+    </div>
+    <div id="center"><div id="combo">×1<small>COMBO</small></div></div>
+    <div id="toast"></div>
+  </div>
+
+  <div class="overlay" id="menu">
+    <h1 class="title">棱斩 · Prism Cut</h1>
+    <div class="subtitle">划开明相的棱晶 · 收住手，别碰暗相</div>
+    <div class="howto">
+      晶体会<b>明 / 暗</b>交替脉动。<br>
+      · 划开<b>明相</b>（暖光实心）得分，连切涨倍率（最高 ×4）。<br>
+      · <span class="d">暗相</span>（冷色虚影）划了会断连击——<b>停下不切也是一手好棋</b>。<br>
+      · 攒满「极光斩」，数秒内暗相也变亮可切、刀光更宽。<br>
+      60 秒一局，随时收工再开，不赶也不罚。
+    </div>
+    <button class="btn" id="playBtn">开始</button>
+    <div class="ghost">鼠标划动 / 手指滑动 · 空格也可挥刀</div>
+  </div>
+
+  <div class="overlay hide" id="over">
+    <div id="newbest">NEW BEST</div>
+    <h1 class="title">收刀</h1>
+    <div class="kern">看得清何时落刀，也看得清何时收手。</div>
+    <div class="ovstat">
+      <div>本局<b id="oScore">0</b></div>
+      <div>最高连击<b id="oCombo">0</b></div>
+      <div>切中<b id="oCuts">0</b></div>
+    </div>
+    <button class="btn" id="againBtn">再来一局</button>
+  </div>
+</div>
+
+<script src="../_lib/bgm.js"></script>
+<script>
+(function(){
+  "use strict";
+  // —— 常量 ——
+  var W=960, H=540, G=980, LIMIT=60;
+  var PENTA=[392,440,523.25,587.33,659.25]; // G A C D E 五声
+  var BEST_KEY='prismcut_v1_best', MUTE_KEY='prismcut_v1_mute';
+  var KINDS=5;
+
+  // —— 状态 ——
+  var s=null;
+  function fresh(){
+    return {screen:'menu', t:0, score:0, combo:0, maxCombo:0, cuts:0,
+      energy:0, aurora:0, flash:0, genT:0, crystals:[], parts:[], trail:[],
+      autoplay:false, autoT:0, phasePeriod:1.5, final:0};
+  }
+  s=fresh();
+
+  // —— DOM ——
+  var cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+  var $={
+    score:document.getElementById('score'), best:document.getElementById('best'),
+    timefill:document.getElementById('timefill'), energyfill:document.getElementById('energyfill'),
+    meters:document.getElementById('meters'), center:document.getElementById('center'),
+    combo:document.getElementById('combo'), toast:document.getElementById('toast'),
+    mute:document.getElementById('mute'),
+    menu:document.getElementById('menu'), over:document.getElementById('over'),
+    oScore:document.getElementById('oScore'), oCombo:document.getElementById('oCombo'),
+    oCuts:document.getElementById('oCuts'), newbest:document.getElementById('newbest')};
+  var best=0, muted=false, audio=null, toastT=0;
+  try{best=parseInt(localStorage.getItem(BEST_KEY)||'0',10)||0;}catch(e){best=0;}
+  try{muted=(localStorage.getItem(MUTE_KEY)==='1');}catch(e){muted=false;}
+  function saveBest(){try{localStorage.setItem(BEST_KEY,String(best));}catch(e){}}
+  function saveMute(){try{localStorage.setItem(MUTE_KEY,muted?'1':'0');}catch(e){}}
+
+  // —— 音频（五声，懒初始化）——
+  function ac(){if(!audio){try{audio=new (window.AudioContext||window.webkitAudioContext)();}catch(e){audio=null;}}return audio;}
+  function tone(freq,dur,type,vol){
+    if(muted)return; var a=ac(); if(!a)return;
+    try{var o=a.createOscillator(),g=a.createGain();o.type=type||'triangle';o.frequency.value=freq;
+      g.gain.value=0;o.connect(g);g.connect(a.destination);var t=a.currentTime;
+      g.gain.linearRampToValueAtTime(vol||0.13,t+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.2));
+      o.start(t);o.stop(t+(dur||0.2)+0.02);}catch(e){}
+  }
+
+  // —— 尺寸（只写 cv.width / style，绝不写只读 clientWidth）——
+  var view={sc:1,ox:0,oy:0};
+  function resize(){
+    var cw=window.innerWidth||W, ch=window.innerHeight||H;
+    var dpr=Math.min(window.devicePixelRatio||1,2.6);
+    cv.style.width=cw+'px'; cv.style.height=ch+'px';
+    cv.width=Math.round(cw*dpr); cv.height=Math.round(ch*dpr);
+    var sc=Math.min(cw/W,ch/H);
+    view.sc=sc*dpr; view.ox=(cv.width-W*view.sc)/2; view.oy=(cv.height-H*view.sc)/2;
+  }
+  window.addEventListener('resize',resize); resize();
+  function worldFromEvent(e){
+    var r=cv.getBoundingClientRect();
+    var px=(e.clientX-r.left)*(cv.width/(r.width||1)), py=(e.clientY-r.top)*(cv.height/(r.height||1));
+    return {x:(px-view.ox)/view.sc, y:(py-view.oy)/view.sc};
+  }
+
+  // —— 相位：明相=暖光可切，暗相=冷影切了断连 ——
+  function isBright(c){
+    if(c.forceBright===true||c.forceBright===false)return c.forceBright;
+    return ((s.t+c.phaseOff)%s.phasePeriod) < s.phasePeriod*0.56;
+  }
+  function scoreBright(c){ return s.aurora>0 || isBright(c); } // 极光斩期间暗相也可切
+  function mult(){ return 1+Math.min(3,Math.floor(s.combo/4)); }
+
+  function spawn(x,y,vx,vy,forceBright){
+    var c={x:(x===undefined?160+Math.random()*640:x), y:(y===undefined?H+50:y),
+      vx:(vx===undefined?(Math.random()-0.5)*230:vx),
+      vy:(vy===undefined?-(620+Math.random()*210):vy),
+      r:30+Math.random()*10, rot:Math.random()*6.28, vr:(Math.random()-0.5)*3.4,
+      kind:Math.floor(Math.random()*KINDS), phaseOff:Math.random()*3, sliced:false, hitT:0};
+    if(forceBright===true||forceBright===false)c.forceBright=forceBright;
+    s.crystals.push(c); return c;
+  }
+  function burst(x,y,color,n){
+    for(var i=0;i<(n||10);i++){
+      var a=Math.random()*6.283, sp=90+Math.random()*230;
+      s.parts.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-60,
+        life:0.5+Math.random()*0.35,max:0.85,col:color,r:2+Math.random()*3});
+    }
+  }
+  function toast(text){document.getElementById('toast').textContent=text;toastT=0.9;}
+
+  function genInterval(){ return 0.74-0.42*Math.min(1,s.t/45); } // 陪练：0.74s→0.32s
+
+  function startGame(auto){
+    s=fresh(); s.autoplay=!!auto;
+    setScreen('play'); syncHud();
+    if(auto){document.documentElement.classList.add('autoshot');}
+    else document.documentElement.classList.remove('autoshot');
+  }
+  function setScreen(name){
+    s.screen=name;
+    $.menu.classList.toggle('hide',name!=='menu');
+    $.over.classList.toggle('hide',name!=='over');
+  }
+  function endGame(){
+    if(s.screen!=='play')return;
+    // 先结算算分，再冻结（收工演出不白送分）
+    s.final=s.score;
+    if(s.score>best){best=s.score;saveBest();$.newbest.style.display='block';}
+    else $.newbest.style.display='none';
+    $.oScore.textContent=s.score; $.oCombo.textContent=s.maxCombo; $.oCuts.textContent=s.cuts;
+    setScreen('over');
+    tone(PENTA[0],0.4,'sine',0.11);tone(PENTA[2],0.4,'sine',0.09);
+  }
+
+  // —— 线段与圆相交（刀光对晶体的真实判定）——
+  function segCircle(ax,ay,bx,by,cx,cy,r){
+    var dx=bx-ax, dy=by-ay, l2=dx*dx+dy*dy;
+    var t=l2?((cx-ax)*dx+(cy-ay)*dy)/l2:0;
+    if(t<0)t=0; else if(t>1)t=1;
+    var px=ax+t*dx-cx, py=ay+t*dy-cy;
+    return px*px+py*py<=r*r;
+  }
+  var WARM=['#ff6b3d','#ffb03a','#ff8a5c','#ffd06a','#ff5f7a'];
+  var ICE=['#5a78ad','#7089c4','#48689c','#7f9bd0','#5f7fbf'];
+  function cutCrystal(c){
+    if(c.sliced)return 0;
+    c.sliced=true; c.hitT=0.22;
+    if(scoreBright(c)){
+      s.combo++; if(s.combo>s.maxCombo)s.maxCombo=s.combo;
+      s.cuts++;
+      var gain=10*mult(); s.score+=gain;
+      burst(c.x,c.y,WARM[c.kind],14);
+      tone(PENTA[c.kind]*(1+0.06*Math.min(4,mult()-1)),0.16,'triangle',0.12);
+      if(s.aurora<=0){
+        s.energy+=14;
+        if(s.energy>=100){ // 充电宝：触发即清零回 0，绝不累积棘轮
+          s.energy=0; s.aurora=5; toast('极光斩 · 暗相亦可斩');
+          tone(PENTA[0],0.3,'sine',0.09);tone(PENTA[2],0.3,'sine',0.09);tone(PENTA[4],0.35,'sine',0.08);
+        }
+      }
+      if(s.combo>0 && s.combo%4===0 && s.aurora<=0) toast('×'+mult()+' 连斩');
+      return gain;
+    } else {
+      // 切中暗相：断连击、不扣分（温和不焦虑），给闷响与冷闪
+      s.combo=0; s.flash=0.28;
+      burst(c.x,c.y,ICE[c.kind],7);
+      tone(150,0.14,'sine',0.1);
+      toast('暗相 · 连击中断');
+      return -1;
+    }
+  }
+  function slash(ax,ay,bx,by){
+    if(s.screen!=='play')return 0;
+    var gained=0;
+    for(var i=0;i<s.crystals.length;i++){
+      var c=s.crystals[i];
+      if(!c.sliced && segCircle(ax,ay,bx,by,c.x,c.y,c.r+6)) gained+=cutCrystal(c);
+    }
+    return gained;
+  }
+
+  function update(dt){
+    if(dt<=0||dt>0.05)dt=0.05; // 截断，钩子用小步循环
+    if(s.flash>0)s.flash=Math.max(0,s.flash-dt);
+    if(toastT>0){toastT-=dt;if(toastT<=0)$.toast.style.opacity='0';}
+    // 刀光拖尾衰减
+    for(var i=s.trail.length-1;i>=0;i--){s.trail[i].age+=dt;if(s.trail[i].age>0.2)s.trail.splice(i,1);}
+    // 粒子
+    for(var p=s.parts.length-1;p>=0;p--){
+      var q=s.parts[p];q.life-=dt;if(q.life<=0){s.parts.splice(p,1);continue;}
+      q.vy+=520*dt;q.x+=q.vx*dt;q.y+=q.vy*dt;
+    }
+    if(s.screen!=='play'){syncHud();return;}
+
+    s.t+=dt;
+    if(s.aurora>0)s.aurora=Math.max(0,s.aurora-dt);
+    s.phasePeriod=Math.max(1.05,1.5-0.45*Math.min(1,s.t/50)); // 脉动随进度收紧做陪练
+
+    // 生成
+    s.genT+=dt;
+    var iv=genInterval();
+    if(s.genT>=iv){s.genT-=iv;spawn();}
+
+    // 晶体物理
+    for(var k=s.crystals.length-1;k>=0;k--){
+      var c=s.crystals[k];
+      c.vy+=G*dt; c.x+=c.vx*dt; c.y+=c.vy*dt; c.rot+=c.vr*dt;
+      if(c.hitT>0)c.hitT=Math.max(0,c.hitT-dt);
+      if(c.y>H+90||c.x<-80||c.x>W+80) s.crystals.splice(k,1);
+    }
+
+    // 自动挥刀（仅 ?auto=1 截图态）：找可见明相晶体划过
+    if(s.autoplay){
+      s.autoT-=dt;
+      if(s.autoT<=0){
+        s.autoT=0.16;
+        var target=null;
+        for(var m=0;m<s.crystals.length;m++){
+          var cc=s.crystals[m];
+          if(!cc.sliced&&cc.y>60&&cc.y<H-30&&scoreBright(cc)){target=cc;break;}
+        }
+        if(target) slash(target.x-target.r-16,target.y,target.x+target.r+16,target.y);
+      }
+    }
+
+    if(s.t>=LIMIT){ s.t=LIMIT; endGame(); }
+    syncHud();
+  }
+  function syncHud(){
+    $.score.innerHTML=s.score+'<small>SCORE</small>';
+    $.best.textContent='最佳 '+best;
+    $.timefill.style.width=(100*(1-Math.min(1,s.t/LIMIT)))+'%';
+    $.energyfill.style.width=s.energy+'%';
+    $.meters.classList.toggle('aurora',s.aurora>0);
+    var show=s.screen==='play'&&s.combo>=2;
+    $.center.style.opacity=show?'1':'0';
+    if(show)$.combo.innerHTML='×'+mult()+'<small>COMBO</small>';
+  }
+
+  // —— 绘制 ——
+  function crystalPath(c,ctx2,r){
+    var sides=6;
+    ctx2.beginPath();
+    for(var i=0;i<sides;i++){
+      var a=c.rot+i*2*Math.PI/sides;
+      var px=c.x+Math.cos(a)*r, py=c.y+Math.sin(a)*r;
+      if(i===0)ctx2.moveTo(px,py);else ctx2.lineTo(px,py);
+    }
+    ctx2.closePath();
+  }
+  function draw(){
+    var dpr=Math.min(window.devicePixelRatio||1,2.6);
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,cv.width,cv.height);
+    ctx.fillStyle='#060a18';ctx.fillRect(0,0,cv.width,cv.height);
+    ctx.setTransform(view.sc,0,0,view.sc,view.ox,view.oy);
+
+    // 星空背景（确定性点阵）
+    ctx.save();
+    for(var i=0;i<70;i++){
+      var sx=(i*137.5)%W, sy=(i*79.3)%H;
+      var tw=0.25+0.35*(0.5+0.5*Math.sin(s.t*1.4+i));
+      ctx.globalAlpha=tw;ctx.fillStyle=i%7===0?'#ff6b3d':'#4fe0d0';
+      ctx.fillRect(sx,sy,1.6,1.6);
+    }
+    ctx.restore();
+
+    // 底边光带
+    ctx.save();
+    var gl=ctx.createLinearGradient(0,H-90,0,H);
+    gl.addColorStop(0,'rgba(79,224,208,0)');gl.addColorStop(1,'rgba(79,224,208,.1)');
+    ctx.fillStyle=gl;ctx.fillRect(0,H-90,W,90);
+    ctx.restore();
+
+    // 晶体
+    for(var k=0;k<s.crystals.length;k++){
+      var c=s.crystals[k];
+      if(c.sliced&&c.hitT<=0)continue;
+      var bright=scoreBright(c);
+      ctx.save();
+      if(bright){
+        ctx.shadowColor=WARM[c.kind];ctx.shadowBlur=18+8*Math.sin(s.t*6+c.kind);
+        var g=ctx.createLinearGradient(c.x-c.r,c.y-c.r,c.x+c.r,c.y+c.r);
+        g.addColorStop(0,WARM[c.kind]);g.addColorStop(1,'#fff3d6');
+        ctx.fillStyle=g; crystalPath(c,ctx,c.r);ctx.fill();
+        ctx.shadowBlur=0;ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=1.4;
+        crystalPath(c,ctx,c.r*0.55);ctx.stroke();
+      }else{
+        ctx.fillStyle='rgba(90,120,173,.16)';crystalPath(c,ctx,c.r);ctx.fill();
+        ctx.setLineDash([5,5]);ctx.strokeStyle=ICE[c.kind];ctx.lineWidth=2;
+        crystalPath(c,ctx,c.r);ctx.stroke();ctx.setLineDash([]);
+        ctx.strokeStyle='rgba(120,150,210,.4)';ctx.lineWidth=1;
+        crystalPath(c,ctx,c.r*0.5);ctx.stroke();
+      }
+      if(c.hitT>0){ctx.globalAlpha=c.hitT/0.22;ctx.strokeStyle='#fff';ctx.lineWidth=2;
+        crystalPath(c,ctx,c.r+8*(1-c.hitT/0.22));ctx.stroke();}
+      ctx.restore();
+    }
+
+    // 粒子
+    ctx.save();ctx.globalCompositeOperation='lighter';
+    for(var p=0;p<s.parts.length;p++){
+      var q=s.parts[p];ctx.globalAlpha=Math.max(0,q.life/q.max);
+      ctx.fillStyle=q.col;ctx.beginPath();ctx.arc(q.x,q.y,q.r,0,6.283);ctx.fill();
+    }
+    ctx.restore();
+
+    // 刀光拖尾
+    if(s.trail.length>1){
+      ctx.save();ctx.globalCompositeOperation='lighter';ctx.lineCap='round';ctx.lineJoin='round';
+      for(var t=1;t<s.trail.length;t++){
+        var a=s.trail[t-1],b=s.trail[t];
+        var al=Math.max(0,1-b.age/0.2);
+        ctx.strokeStyle='rgba(143,255,240,'+(al*0.85)+')';
+        ctx.lineWidth=(s.aurora>0?9:6)*al+1;
+        ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 极光斩全屏光晕
+    if(s.aurora>0){
+      ctx.save();ctx.globalCompositeOperation='lighter';
+      ctx.globalAlpha=0.08+0.04*Math.sin(s.t*8);
+      var ag=ctx.createLinearGradient(0,0,W,H);
+      ag.addColorStop(0,'#4fe0d0');ag.addColorStop(0.5,'#8ffff0');ag.addColorStop(1,'#ff4fa8');
+      ctx.fillStyle=ag;ctx.fillRect(0,0,W,H);ctx.restore();
+    }
+    // 暗相误切冷闪
+    if(s.flash>0){ctx.save();ctx.globalAlpha=s.flash*0.5;ctx.fillStyle='#3a5a8c';
+      ctx.fillRect(0,0,W,H);ctx.restore();}
+  }
+
+  // —— 主循环 ——
+  var last=0;
+  function frame(ts){
+    var dt=last?(ts-last)/1000:0;last=ts;update(dt);draw();requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // —— 输入 ——
+  var drawing=false, lastPt=null;
+  function addTrail(p){s.trail.push({x:p.x,y:p.y,age:0});if(s.trail.length>18)s.trail.shift();}
+  cv.addEventListener('pointerdown',function(e){
+    if(s.screen!=='play')return;e.preventDefault();
+    drawing=true;var p=worldFromEvent(e);lastPt=p;addTrail(p);
+  });
+  window.addEventListener('pointermove',function(e){
+    if(!drawing||s.screen!=='play')return;e.preventDefault();
+    var p=worldFromEvent(e);addTrail(p);
+    if(lastPt)slash(lastPt.x,lastPt.y,p.x,p.y);
+    lastPt=p;
+  });
+  window.addEventListener('pointerup',function(){drawing=false;lastPt=null;});
+  window.addEventListener('pointercancel',function(){drawing=false;lastPt=null;});
+  // 键盘挥刀：空格横扫屏幕中部一条随机高度
+  window.addEventListener('keydown',function(e){
+    if(e.code!=='Space'||e.repeat||s.screen!=='play')return;e.preventDefault();
+    var y=140+((s.t*137)%260);slash(-20,y,W+20,y);
+  });
+  document.getElementById('playBtn').addEventListener('click',function(){startGame(false);});
+  document.getElementById('againBtn').addEventListener('click',function(){startGame(false);});
+  $.mute.addEventListener('click',function(){muted=!muted;saveMute();syncMute();if(!muted)tone(PENTA[2],0.12,'sine',0.1);});
+  function syncMute(){ if(window.BGM)BGM.setMuted(!!muted);$.mute.textContent=muted?'♪̸':'♪';$.mute.setAttribute('aria-pressed',muted?'true':'false');$.mute.setAttribute('aria-label',muted?'开启声音':'静音切换');}
+  syncMute(); // 可见态 + 语义态一起恢复
+
+  // —— 测试钩子 ——
+  window.__PRISM={
+    state:function(){return {screen:s.screen,t:s.t,score:s.score,combo:s.combo,maxCombo:s.maxCombo,
+      cuts:s.cuts,energy:s.energy,aurora:s.aurora,crystals:s.crystals.length,
+      best:best,final:s.final,autoplay:s.autoplay,phasePeriod:s.phasePeriod};},
+    start:function(a){startGame(!!a);},
+    spawn:function(x,y,vx,vy,fb){var c=spawn(x,y,vx,vy,fb);return c;},
+    slash:function(ax,ay,bx,by){return slash(ax,ay,bx,by);},
+    tick:function(dt){update(dt||0.016);},
+    forceAurora:function(){s.energy=99;},
+    setEnergy:function(e){s.energy=e;},
+    clear:function(){s.crystals.length=0;},
+    isBright:function(c){return isBright(c);},
+    end:endGame,
+    render:draw,
+    constants:function(){return {W:W,H:H,LIMIT:LIMIT};}
+  };
+  if(new URLSearchParams(location.search).get('auto')==='1'){
+    document.documentElement.classList.add('autoshot');
+    startGame(true);
+  }
+})();
+</script>
+
+<!-- 背景音乐：引擎在 ../_lib/bgm.js；静音跟随本游戏自己的开关 -->
+<script>
+(function () {
+  if (!window.BGM) return;
+  BGM.play('hype', { volume: 0.45 });
+})();
+</script>
+</body>
+</html>

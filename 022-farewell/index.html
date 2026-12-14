@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>别 · 好好道别</title>
+<style>
+  html,body{margin:0;height:100%;background:#080a12;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#cfc9bd;}
+  #c{display:block;touch-action:none;}
+  .hint{position:fixed;left:0;right:0;top:22px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.42;pointer-events:none;transition:opacity 1.4s;z-index:4;}
+  .count{position:fixed;left:18px;bottom:18px;font-size:12px;letter-spacing:1px;
+    color:#9a948a;opacity:.62;z-index:4;pointer-events:none;
+    transform:scale(1);transform-origin:left bottom;transition:transform .35s ease, opacity .4s;}
+  .sound{position:fixed;right:16px;top:16px;width:42px;height:42px;border-radius:14px;
+    font-size:19px;background:rgba(20,22,30,.5);border:1px solid rgba(184,178,166,.2);
+    color:#b8b2a6;cursor:pointer;backdrop-filter:blur(6px);transition:.25s;z-index:5;}
+  .sound:hover{border-color:rgba(184,178,166,.45);}
+  .reset{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);
+    background:rgba(20,22,30,.5);color:#9a948a;border:1px solid rgba(184,178,166,.18);
+    border-radius:999px;padding:7px 18px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(6px);z-index:5;}
+  .reset:hover{border-color:rgba(184,178,166,.45);}
+  .poem{position:fixed;left:0;right:0;bottom:64px;text-align:center;font-size:14px;
+    letter-spacing:2px;color:#e9d9c2;opacity:0;transition:opacity 2.4s;z-index:4;
+    pointer-events:none;padding:0 24px;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hint" id="hint">看到路上的旅人了吗？轻点 TA，为 TA 送行</div>
+<div class="count" id="count">已送别 0 位旅人</div>
+<button class="sound" id="sound" title="极轻夜风">🔇</button>
+<button class="reset" id="reset">再会</button>
+<div class="poem" id="poem">你送别的，都成了路的尽头那点暖光。</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const countEl=document.getElementById('count');
+  const soundBtn=document.getElementById('sound');
+  const resetBtn=document.getElementById('reset');
+  const poemEl=document.getElementById('poem');
+
+  const TODAY=new Date().toISOString().slice(0,10);
+  const KEY='farewell_count_'+TODAY;
+
+  function rgba(r,g,b,a){ return 'rgba('+r+','+g+','+b+','+a+')'; }
+
+  let W,H,dpr,horizonY;
+  let soundOn=false, actx=null, windGain=null;
+  let travelers=[], ripples=[], confirms=[], floatWords=[];
+  const farewellWords=['再见','珍重','慢走','一路顺风','保重','记得你','谢谢你来过','好好的'];
+  let memGlow=0, memTarget=0;
+  let count=0;
+  let lastSpawn=0, spawnGap=4;
+  let last=0;
+  const stars=[];
+
+  /* ---------- 路径与透视映射 ---------- */
+  function pathCX(t){ return W/2 + Math.sin(t*Math.PI*0.5+0.3)*W*0.028; }
+  function pathHalfW(t){ return 9 + 66*(1-t)*(1-t); }
+  function tY(t){ const top=horizonY+10, bot=H*0.95; return bot-(bot-top)*t; }
+  function tScale(t){ return 0.2 + 0.8*Math.pow(Math.max(0,1-t),1.1); }
+  function tAlpha(t){ return 0.14 + 0.86*(1-t); }
+
+  /* ---------- 布局 ---------- */
+  function layout(){
+    dpr=Math.min(2,window.devicePixelRatio||1);
+    W=cv.width=Math.floor(innerWidth*dpr);
+    H=cv.height=Math.floor(innerHeight*dpr);
+    cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    horizonY=Math.max(120, Math.min(H*0.42, H-220));
+    if(stars.length===0){
+      const n=Math.round(innerWidth*innerHeight/26000);
+      for(let i=0;i<n;i++){
+        stars.push({x:Math.random()*innerWidth, y:Math.random()*horizonY*0.92,
+          r:Math.random()*1.1+0.3, ph:Math.random()*Math.PI*2});
+      }
+    }
+  }
+
+  /* ---------- 声音（懒加载，默认静音） ---------- */
+  function initAudio(){
+    if(actx) return;
+    const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    actx=new AC();
+    const buf=actx.createBuffer(1, actx.sampleRate*2, actx.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+    const wind=actx.createBufferSource(); wind.buffer=buf; wind.loop=true;
+    const bp=actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=500; bp.Q.value=0.6;
+    windGain=actx.createGain(); windGain.gain.value=0;
+    wind.connect(bp).connect(windGain).connect(actx.destination);
+    wind.start();
+  }
+  function chime(){
+    if(!soundOn||!actx) return;
+    const t=actx.currentTime;
+    const notes=[523.25,587.33,659.25,783.99,880.0];
+    const f=notes[(Math.random()*notes.length)|0];
+    const o=actx.createOscillator(); o.type='sine'; o.frequency.value=f;
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.16,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.95);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t+1.05);
+  }
+
+  /* ---------- 送别计数 ---------- */
+  function loadCount(){ return parseInt(localStorage.getItem(KEY)||'0',10)||0; }
+  function saveCount(n){ try{ localStorage.setItem(KEY,String(n)); }catch(e){} }
+  function updateCount(animate){
+    countEl.textContent='已送别 '+count+' 位旅人';
+    if(animate){
+      countEl.style.transform='scale(1.22)';
+      clearTimeout(updateCount._t);
+      updateCount._t=setTimeout(()=>{ countEl.style.transform='scale(1)'; },170);
+    }
+  }
+
+  /* ---------- 旅人 ---------- */
+  function spawn(){
+    if(travelers.length>=5) return;
+    travelers.push({
+      t:0, xoff:(Math.random()-0.5)*46,
+      speed:0.026+Math.random()*0.02,
+      farewell:false, pause:0, pulse:0, fade:1,
+      hue: 235+Math.random()*25
+    });
+    setHint('又一位旅人，沿着路，慢慢走远。');
+  }
+  function sayGoodbye(tr){
+    tr.farewell=true; tr.pause=1.3; tr.pulse=1; tr.flash=1;
+    tr.speed*=0.6; // 被送别后，安心地慢些走完余路
+    count++; saveCount(count); updateCount(true);
+    memTarget=Math.min(1, count/8);
+    if(count>=6) poemEl.style.opacity='1';
+    const fx=pathCX(tr.t)+tr.xoff*Math.pow(1-tr.t,1.5), fy=tY(tr.t);
+    ripples.push({x:fx, y:fy, r:8, life:1.4, big:true});
+    confirms.push({x:fx, y:fy, life:1.2, strong:true});
+    floatWords.push({x:fx, y:fy-26, text:farewellWords[(Math.random()*farewellWords.length)|0], life:1});
+    chime();
+  }
+
+  /* ---------- 绘制 ---------- */
+  function drawBackground(now){
+    const sky=ctx.createLinearGradient(0,0,0,horizonY+40);
+    sky.addColorStop(0, rgba(9,12,22,1));
+    sky.addColorStop(1, rgba(22,26,42,1));
+    ctx.fillStyle=sky; ctx.fillRect(0,0,W,horizonY+40);
+    for(const s of stars){
+      const a=0.25+0.22*Math.sin(now*0.001+s.ph);
+      ctx.fillStyle=rgba(200,210,235, a*0.7);
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+    }
+    const gr=ctx.createLinearGradient(0,horizonY,0,H);
+    gr.addColorStop(0, rgba(16,18,30,1));
+    gr.addColorStop(1, rgba(8,9,16,1));
+    ctx.fillStyle=gr; ctx.fillRect(0,horizonY,W,H-horizonY);
+    // 路
+    const N=24;
+    ctx.beginPath();
+    for(let i=0;i<=N;i++){ const t=i/N; const x=pathCX(t)-pathHalfW(t); const y=tY(t); if(i===0)ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+    for(let i=N;i>=0;i--){ const t=i/N; const x=pathCX(t)+pathHalfW(t); const y=tY(t); ctx.lineTo(x,y); }
+    ctx.closePath();
+    const pg=ctx.createLinearGradient(0,horizonY,0,H);
+    pg.addColorStop(0, rgba(150,135,105,0));
+    pg.addColorStop(1, rgba(160,145,112,0.10));
+    ctx.fillStyle=pg; ctx.fill();
+    // 路的尽头暖光（随记忆升温）
+    const breathe=0.04*Math.sin(now*0.0006);
+    const ha=0.10+memGlow*0.42+breathe;
+    const hg=ctx.createRadialGradient(W/2,horizonY,2,W/2,horizonY,Math.max(W,H)*0.52);
+    hg.addColorStop(0, rgba(255,212,150, ha));
+    hg.addColorStop(0.4, rgba(232,172,132, ha*0.4));
+    hg.addColorStop(1, rgba(232,172,132,0));
+    ctx.fillStyle=hg; ctx.fillRect(0,0,W,H);
+  }
+  function drawTraveler(tr){
+    const sc=tScale(tr.t);
+    if(!Number.isFinite(sc) || sc<=0 || tr.fade<=0) return;
+    const x=pathCX(tr.t)+tr.xoff*Math.pow(Math.max(0,1-tr.t),1.5);
+    const y=tY(tr.t);
+    const fl=tr.flash||0;
+    const a=tAlpha(tr.t)*tr.fade*(1+tr.pulse*0.3+fl*0.5+(tr.pause>0?0.18:0));
+    const r0=tr.farewell?255:Math.round(tr.hue);
+    const g0=tr.farewell?214:200;
+    const b0=tr.farewell?150:170;
+    const R=24*sc*(1+tr.pulse*0.5);
+    const g=ctx.createRadialGradient(x,y,R*0.2,x,y,R*2.4);
+    g.addColorStop(0, rgba(r0,g0,b0, 0.5*a));
+    g.addColorStop(1, rgba(r0,g0,b0, 0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,R*2.4,0,Math.PI*2); ctx.fill();
+    if(sc>0.3){
+      ctx.save(); ctx.globalAlpha=a;
+      ctx.fillStyle=rgba(28,26,38,0.92);
+      ctx.beginPath(); ctx.ellipse(x, y, 5*sc, 11*sc, 0,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y-13*sc, 4*sc,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle=rgba(255,226,162, a);
+      ctx.beginPath(); ctx.arc(x+8*sc, y-2*sc, 2.4*sc,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+  }
+  function drawYou(){
+    const x=W/2, y=H*0.975, sc=1;
+    ctx.save(); ctx.globalAlpha=0.5;
+    ctx.fillStyle=rgba(18,18,28,0.9);
+    ctx.beginPath(); ctx.ellipse(x, y, 7*sc, 15*sc, 0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y-18*sc, 5.5*sc,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  function drawRipples(){
+    for(let i=ripples.length-1;i>=0;i--){
+      const r=ripples[i]; r.r+=r.big?1.8:1.4; r.life-=r.big?0.009:0.014;
+      if(r.life<=0){ ripples.splice(i,1); continue; }
+      ctx.strokeStyle=rgba(255,220,165, r.life*(r.big?0.6:0.4));
+      ctx.lineWidth=r.big?2.4:1.4;
+      ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,Math.PI*2); ctx.stroke();
+    }
+  }
+  function drawConfirms(){
+    for(let i=confirms.length-1;i>=0;i--){
+      const c=confirms[i]; c.r=(c.r||6)+1.0; c.life-=0.018;
+      if(c.life<=0){ confirms.splice(i,1); continue; }
+      const a=c.life*(c.strong?0.5:0.2);
+      ctx.strokeStyle=rgba(c.strong?255:198, c.strong?224:202, c.strong?165:196, a);
+      ctx.lineWidth=c.strong?2:1;
+      ctx.beginPath(); ctx.arc(c.x,c.y,c.r,0,Math.PI*2); ctx.stroke();
+    }
+  }
+  function drawFloatWords(){
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    for(let i=floatWords.length-1;i>=0;i--){
+      const w=floatWords[i]; w.y-=0.30; w.life-=0.009;
+      if(w.life<=0){ floatWords.splice(i,1); continue; }
+      const a=Math.min(1,w.life*1.5)*0.92;
+      const size=15+3*(1-w.life);
+      ctx.font=size+'px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillStyle=rgba(244,223,183, a);
+      ctx.shadowColor=rgba(255,210,150, a*0.7); ctx.shadowBlur=12;
+      ctx.fillText(w.text, w.x, w.y);
+      ctx.shadowBlur=0;
+    }
+    ctx.textAlign='start'; ctx.textBaseline='alphabetic';
+  }
+
+  /* ---------- 主循环 ---------- */
+  function frame(now){
+    const dt=Math.min(0.05,(now-last)/1000); last=now;
+    lastSpawn+=dt;
+    if(lastSpawn>=spawnGap){ lastSpawn=0; spawnGap=4+Math.random()*5; spawn(); }
+    memGlow+=(memTarget-memGlow)*0.02;
+
+    for(let i=travelers.length-1;i>=0;i--){
+      const tr=travelers[i];
+      if(tr.pause>0){ tr.pause-=dt; } else { tr.t+=tr.speed*dt; }
+      tr.pulse*=0.94;
+      if(tr.flash) tr.flash*=0.92;
+      if(tr.t>=1){ tr.fade-=dt*0.8; if(tr.fade<=0) travelers.splice(i,1); }
+    }
+
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+    drawBackground(now);
+    const sorted=travelers.slice().sort((a,b)=>b.t-a.t); // 远先画，近后画
+    for(const tr of sorted) drawTraveler(tr);
+    drawYou();
+    drawRipples();
+    drawConfirms();
+    drawFloatWords();
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- 交互 ---------- */
+  function pos(e){ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; }
+  cv.addEventListener('pointerdown',e=>{
+    const p=pos(e);
+    let best=null, bestD=1e9;
+    for(const tr of travelers){
+      const x=pathCX(tr.t)+tr.xoff*Math.pow(1-tr.t,1.5);
+      const y=tY(tr.t), sc=tScale(tr.t);
+      const hit=34*sc+24; // 命中更宽容
+      const d=Math.hypot(p.x-x, p.y-y);
+      if(d<hit && d<bestD){ best=tr; bestD=d; }
+    }
+    if(best && !best.farewell){
+      sayGoodbye(best);
+      setHint('你送 TA 走了一段路。慢慢来，不急。');
+    } else if(best && best.farewell){
+      best.pulse=1; chime();
+      const bx=pathCX(best.t)+best.xoff*Math.pow(1-best.t,1.5), by=tY(best.t);
+      confirms.push({x:bx, y:by, life:0.9, strong:true});
+      floatWords.push({x:bx, y:by-26, text:'一直在呢', life:1});
+      setHint('这位，你已送过。');
+    } else {
+      // 没点到旅人：极淡确认，不挫败
+      confirms.push({x:p.x, y:p.y, life:0.8, strong:false});
+      setHint('看到路上的旅人了吗？轻点 TA，为 TA 送行。');
+    }
+  });
+
+  function setHint(t){ hint.textContent=t; hint.style.opacity=.42;
+    clearTimeout(setHint._t); setHint._t=setTimeout(()=>hint.style.opacity=0,4200); }
+
+  soundBtn.addEventListener('click',()=>{
+    initAudio();
+    if(actx && actx.state==='suspended') actx.resume();
+    soundOn=!soundOn;
+    soundBtn.textContent=soundOn?'🔈':'🔇';
+    if(windGain) windGain.gain.setTargetAtTime(soundOn?0.035:0, actx.currentTime, 0.5);
+  });
+  resetBtn.addEventListener('click',()=>{
+    travelers.length=0; ripples.length=0; count=0; saveCount(0);
+    memTarget=0; updateCount(); poemEl.style.opacity='0';
+    setHint('路还长，今晚还可以慢慢送。');
+  });
+
+  /* ---------- 启动 ---------- */
+  addEventListener('resize',layout);
+  layout(); count=loadCount(); updateCount();
+  if(count>=6) poemEl.style.opacity='1';
+  last=performance.now();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body></html>

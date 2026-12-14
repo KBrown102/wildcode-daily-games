@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>显 · 那天你在场</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0708;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none}
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+
+  /* ---- CSS 合成层：全屏调色一律走这里，不在 canvas 每帧铺满 ---- */
+  #red{position:fixed;inset:0;pointer-events:none;mix-blend-mode:soft-light;opacity:.72;
+    background:radial-gradient(closest-side at 50% 12%,rgba(255,86,66,.92),rgba(210,54,44,.34) 46%,rgba(150,30,26,0) 78%);
+    transition:opacity 2s ease}
+  #warm{position:fixed;inset:0;pointer-events:none;mix-blend-mode:soft-light;opacity:0;
+    background:radial-gradient(closest-side at 50% 40%,rgba(255,222,178,.9),rgba(255,200,150,.28) 48%,rgba(255,186,130,0) 76%);
+    transition:opacity 2.4s ease}
+  #open{position:fixed;inset:0;pointer-events:none;mix-blend-mode:screen;opacity:0;
+    background:linear-gradient(184deg,rgba(214,226,238,.20) 0%,rgba(200,206,214,.09) 44%,rgba(180,170,160,0) 74%);
+    transition:opacity 2.6s ease}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 50%,rgba(0,0,0,0) 34%,rgba(0,0,0,.5) 76%,rgba(0,0,0,.82) 100%)}
+
+  /* ---- 提示语 ---- */
+  #tip{position:fixed;left:0;right:0;bottom:calc(9% + env(safe-area-inset-bottom));
+    text-align:center;color:rgba(238,204,196,.58);font-size:13.5px;letter-spacing:.13em;
+    pointer-events:none;opacity:0;transition:opacity 1.2s ease;padding:0 22px;line-height:1.95}
+
+  /* ---- 终章 ---- */
+  #fin{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:15px;pointer-events:none;opacity:0;transition:opacity 2.4s ease;
+    background:radial-gradient(ellipse at 50% 50%,rgba(30,24,22,.26),rgba(12,9,9,.76) 78%)}
+  #fin p{margin:0;color:rgba(242,232,224,.9);font-size:16.5px;letter-spacing:.19em;line-height:2.15;
+    text-shadow:0 2px 18px rgba(0,0,0,.8);padding:0 22px;text-align:center}
+  #fin p:nth-child(3){color:rgba(255,214,166,.94)}
+
+  /* ---- 右上角控制 ---- */
+  #ctl{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    display:flex;gap:8px;z-index:9}
+  #ctl button{background:rgba(44,26,24,.52);border:1px solid rgba(226,178,168,.22);color:rgba(240,214,206,.8);
+    font-size:12px;letter-spacing:.12em;padding:7px 12px;border-radius:14px;cursor:pointer;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font-family:inherit}
+  #ctl button:active{background:rgba(88,44,40,.7)}
+
+  /* ---- 开场 ---- */
+  #mask{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 42%,#2a1416,#080506 74%);transition:opacity 1s ease;padding:26px}
+  #mask h1{margin:0 0 4px;color:rgba(248,236,230,.94);font-size:25px;letter-spacing:.32em;font-weight:400}
+  #mask .sub{color:rgba(226,168,156,.56);font-size:12px;letter-spacing:.3em;margin-bottom:26px}
+  #mask .how{color:rgba(234,214,208,.72);font-size:13.5px;line-height:2.25;letter-spacing:.05em;
+    text-align:center;max-width:440px;margin-bottom:30px}
+  #mask .how b{color:rgba(255,196,150,.92);font-weight:400}
+  #bStart{background:transparent;border:1px solid rgba(232,196,186,.4);color:rgba(248,236,230,.9);
+    font-size:14px;letter-spacing:.26em;padding:12px 34px;border-radius:26px;cursor:pointer;font-family:inherit;
+    transition:background .3s ease}
+  #bStart:active{background:rgba(232,196,186,.16)}
+  @media (max-height:520px){#mask .how{font-size:12px;line-height:1.9;margin-bottom:18px}#mask h1{font-size:21px}}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="red"></div>
+<div id="warm"></div>
+<div id="open"></div>
+<div id="vig"></div>
+<div id="tip"></div>
+<div id="fin">
+  <p>七张照片，没有一张是拍好的。</p>
+  <p>你躲开的那一下，也被留下了。</p>
+  <p>那天你在场，这就够了。</p>
+</div>
+<div id="ctl">
+  <button id="bSnd" type="button">声音 开</button>
+  <button id="bRst" type="button">重来</button>
+</div>
+<div id="mask">
+  <h1>显 · 那天你在场</h1>
+  <div class="sub">暗房 · 红灯亮着</div>
+  <div class="how">
+    桌上有七张还没显影的相纸，全是你没拍好的那些。<br>
+    <b>点相纸</b>　放进药水里，让它慢慢浮出来<br>
+    <b>划过药盘</b>　晃一晃，显得快一点<br>
+    <b>按住别处</b>　就站着等，等也是在显影<br>
+    显好了自己会挂上绳。七张挂满，就开灯。
+  </div>
+  <button id="bStart" type="button">进暗房</button>
+</div>
+<script>
+"use strict";
+/* ============================================================
+   显 · 那天你在场  ——  第 129 期
+   需求：允许自己不上镜 / 怕被拍照
+   内核：你躲开的那一下，也被留下了。那天你在场，这就够了。
+   动词：①点相纸=放进显影液  ②划过药盘=晃盘  ③按住=等着
+   齐套：七张照片 = 七个被拍的场合 × 七声音阶（宫商角变徵徵羽变宫）
+   ============================================================ */
+
+/* ---------- 顶层共享变量（必须先声明，防首点 ReferenceError） ---------- */
+let cv=null,ctx=null,S=null,DPR=1,W=0,H=0;
+let mx=-9999,my=-9999,downX=0,downY=0,lastDownT=-9999,dragging=false,pressing=false;
+let AC=null,master=null,sndOn=true,started=false;
+let glowS=null,softS=null,grainS=null;
+let raf=0,lastT=0;
+
+const EL={};
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const ease=t=>t<0?0:(t>1?1:t*t*(3-2*t));
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function rgba(r,g,b,a){ if(!(a>1e-4)) a=0; if(a>1) a=1; a=+a.toFixed(4);
+  return "rgba("+(r|0)+","+(g|0)+","+(b|0)+","+a+")"; }
+
+/* ---------- 七张照片：场合 / 没拍好的样子 / 音 ---------- */
+/* 七声：宫 商 角 变徵 徵 羽 变宫 —— 以 C4 为宫 */
+const SCALE=[261.63,293.66,329.63,369.99,392.00,440.00,493.88];
+const SHOTS=[
+  {k:"group", name:"毕业合影",  flaw:"低着头",   line:"这张我低着头。"},
+  {k:"cake",  name:"生日",      flaw:"被挡住",   line:"我在蜡烛后面，只露半个肩。"},
+  {k:"train", name:"车窗边",    flaw:"半张脸",   line:"车在动，只拍到半张脸。"},
+  {k:"table", name:"年夜饭",    flaw:"正起身",   line:"我正好起身去拿碗。"},
+  {k:"desk",  name:"工位",      flaw:"背对着",   line:"背对着镜头，屏幕亮着。"},
+  {k:"blur",  name:"路边",      flaw:"糊了",     line:"糊成一团，但那天风很大。"},
+  {k:"foot",  name:"随手一张",  flaw:"只有脚",   line:"只拍到鞋尖，我在往前走。"}
+];
+const WAIT_LINES=["药水慢慢地渗。","不急，它自己会浮出来。","红灯下什么都看不太清。","再等一会儿。"];
+
+/* ---------- 几何：每帧现算，全部由 W/H 推导 ---------- */
+function geo(){
+  const u=Math.min(W,H), wide=W>H*1.15;
+  const tw=wide?Math.min(W*0.50,u*1.02):Math.min(W*0.68,u*0.94);
+  const th=tw*0.42;
+  const tx=wide?W*0.575:W*0.5, ty=wide?H*0.62:H*0.585;
+  const lineY=H*0.155, lx0=W*0.09, lx1=W*0.91, sag=u*0.042;
+  const pw=Math.min(u*0.152,(lx1-lx0)/7*0.90), ph=pw*0.74;
+  const sw=Math.min(u*0.20,tw*0.32), sh=sw*0.74;
+  const sx=wide?W*0.175:W*0.5;
+  const sy=wide?ty+th*0.02:Math.min(H*0.875,ty+th*0.5+u*0.145);
+  return {u:u,wide:wide,tx:tx,ty:ty,tw:tw,th:th,
+    lineY:lineY,lx0:lx0,lx1:lx1,sag:sag,pw:pw,ph:ph,
+    sx:sx,sy:sy,sw:sw,sh:sh,
+    inW:Math.min(tw*0.42,u*0.30)};
+}
+/* 晾绳上第 i 个位置 */
+function slotPos(g,i){
+  const t=(i+0.5)/7, x=lerp(g.lx0,g.lx1,t);
+  const y=g.lineY+Math.sin(Math.PI*t)*g.sag;
+  return {x:x,y:y};
+}
+
+/* ---------- 状态 ---------- */
+function makeState(){
+  const ps=[];
+  for(let i=0;i<7;i++) ps.push({i:i,st:"stack",dev:0,x:0,y:0,rot:rnd(-0.05,0.05),
+    fly:0,sway:rnd(0,6.28),clip:0,shine:0});
+  return {
+    t:0, papers:ps, tray:-1, hung:0, warm:0, slosh:0, agit:0,
+    idle:0, tipT:0, tip:"", line:"", lineA:0, lineT:0,
+    press:0, pressT:0, egg:null, eggCd:0, fin:0, finDone:false,
+    bub:[], rip:[], bre:[], mote:[], gl:[],
+    lamp:1, shake:0, chord:0
+  };
+}
+function seedMotes(){
+  S.mote.length=0;
+  for(let i=0;i<46;i++) S.mote.push({x:Math.random(),y:Math.random(),
+    v:rnd(0.004,0.016),ph:rnd(0,6.28),r:rnd(0.7,2.1),a:rnd(0.10,0.34)});
+}
+
+/* ---------- 音频（全合成，无外部资源） ---------- */
+function initAudio(){
+  if(AC) return;
+  try{
+    const C=window.AudioContext||window.webkitAudioContext; if(!C) return;
+    AC=new C(); master=AC.createGain(); master.gain.value=0.5; master.connect(AC.destination);
+    // 暗房底噪：低通白噪 + 极慢起伏
+    const len=Math.floor(AC.sampleRate*2.2), buf=AC.createBuffer(1,len,AC.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*0.5;
+    const src=AC.createBufferSource(); src.buffer=buf; src.loop=true;
+    const lp=AC.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=260;
+    const g=AC.createGain(); g.gain.value=0.030;
+    src.connect(lp); lp.connect(g); g.connect(master); src.start();
+    const lfo=AC.createOscillator(), lg=AC.createGain();
+    lfo.frequency.value=0.055; lg.gain.value=0.016; lfo.connect(lg); lg.connect(g.gain); lfo.start();
+  }catch(e){ AC=null; }
+}
+function tone(f,dur,vol,type,det){
+  if(!AC||!sndOn) return;
+  try{
+    const t0=AC.currentTime, o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||"sine"; o.frequency.value=f; if(det) o.detune.value=det;
+    const lp=AC.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=1800;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol),t0+0.035);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    o.connect(lp); lp.connect(g); g.connect(master); o.start(t0); o.stop(t0+dur+0.06);
+  }catch(e){}
+}
+/* 水声：短促带通噪声 */
+function water(vol,fq,dur){
+  if(!AC||!sndOn) return;
+  try{
+    const t0=AC.currentTime, len=Math.floor(AC.sampleRate*(dur||0.34));
+    const buf=AC.createBuffer(1,len,AC.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<len;i++){ const k=i/len; d[i]=(Math.random()*2-1)*(1-k)*(1-k); }
+    const src=AC.createBufferSource(); src.buffer=buf;
+    const bp=AC.createBiquadFilter(); bp.type="bandpass"; bp.frequency.value=fq||760; bp.Q.value=1.1;
+    const g=AC.createGain(); g.gain.value=vol||0.09;
+    src.connect(bp); bp.connect(g); g.connect(master); src.start();
+  }catch(e){}
+}
+function chime(i,vol){
+  const f=SCALE[i%7];
+  tone(f,1.5,(vol||0.10),"sine");
+  tone(f*2,1.0,(vol||0.10)*0.36,"sine",6);
+  tone(f*0.5,1.9,(vol||0.10)*0.28,"sine",-5);
+}
+function finaleChord(){
+  for(let i=0;i<7;i++) setTimeout(function(){ chime(i,0.085); },i*260);
+}
+
+/* ---------- 预渲染精灵 ---------- */
+function mkSprites(){
+  glowS=document.createElement("canvas"); glowS.width=glowS.height=64;
+  let g=glowS.getContext("2d");
+  let rg=g.createRadialGradient(32,32,0,32,32,32);
+  rg.addColorStop(0,"rgba(255,236,214,1)"); rg.addColorStop(0.4,"rgba(255,208,168,.42)");
+  rg.addColorStop(1,"rgba(255,180,140,0)");
+  g.fillStyle=rg; g.fillRect(0,0,64,64);
+
+  softS=document.createElement("canvas"); softS.width=softS.height=48;
+  g=softS.getContext("2d");
+  rg=g.createRadialGradient(24,24,0,24,24,24);
+  rg.addColorStop(0,"rgba(255,190,178,.85)"); rg.addColorStop(1,"rgba(255,150,140,0)");
+  g.fillStyle=rg; g.fillRect(0,0,48,48);
+
+  grainS=document.createElement("canvas"); grainS.width=grainS.height=72;
+  g=grainS.getContext("2d");
+  for(let i=0;i<520;i++){
+    g.fillStyle=rgba(20,14,12,rnd(0.05,0.20));
+    g.fillRect(Math.random()*72,Math.random()*72,1,1);
+  }
+}
+
+/* ---------- 提示 / 台词 ---------- */
+function setTip(s){ S.tip=s; S.tipT=0; if(EL.tip){ EL.tip.textContent=s; EL.tip.style.opacity="1"; } }
+function clearTip(){ if(EL.tip) EL.tip.style.opacity="0"; S.tip=""; }
+function say(s){ S.line=s; S.lineA=0; S.lineT=0; }
+
+/* ---------- 交互动词 ---------- */
+function topStack(){
+  for(let i=0;i<7;i++) if(S.papers[i].st==="stack") return S.papers[i];
+  return null;
+}
+function putIn(){                       /* 动词①：把一张放进药水 */
+  if(S.tray>=0){                        /* 盘里有片子：轻轻按一按，不是错 */
+    const p=S.papers[S.tray];
+    p.dev=clamp(p.dev+0.05,0,1); S.slosh=Math.min(1,S.slosh+0.5);
+    addRip(0.9); water(0.07,620,0.26);
+    return;
+  }
+  const p=topStack(); if(!p) return;
+  p.st="devel"; p.dev=0; S.tray=p.i;
+  S.slosh=1; addRip(1.2); water(0.13,540,0.5);
+  chime(p.i,0.055);
+  say(SHOTS[p.i].line);
+  for(let i=0;i<7;i++) addBub();
+}
+function agitate(dx,dy){                /* 动词②：晃药盘 */
+  const m=Math.min(1,(Math.abs(dx)+Math.abs(dy))/60);
+  S.slosh=Math.min(1.4,S.slosh+m*0.5);
+  S.agit=Math.min(1,S.agit+m*0.36);
+  if(Math.random()<m*0.7) addBub();
+  if(Math.random()<m*0.13) water(0.035,900,0.2);
+}
+function addBub(){
+  if(S.bub.length>=22) return;
+  S.bub.push({x:rnd(-0.42,0.42),y:rnd(-0.28,0.28),r:rnd(1.4,3.6),a:1,v:rnd(0.10,0.30),ph:rnd(0,6.28)});
+}
+function addRip(s){
+  if(S.rip.length>=12) S.rip.shift();
+  S.rip.push({r:0,a:0.7,s:s||1});
+}
+function addBreath(x,y){
+  if(S.bre.length>=8) S.bre.shift();
+  S.bre.push({x:x,y:y,r:0,a:0.5});
+}
+function addGlint(x,y,n){
+  for(let i=0;i<(n||6);i++){
+    if(S.gl.length>=28) break;
+    S.gl.push({x:x,y:y,vx:rnd(-38,38),vy:rnd(-58,-14),a:1,r:rnd(1.2,2.8)});
+  }
+}
+
+/* ---------- 命中判定：只用实体核心，不吞周围空白 ---------- */
+function hitStack(g,px,py){
+  const rx=g.sw*0.56, ry=g.sh*0.66;
+  const dx=(px-g.sx)/rx, dy=(py-g.sy)/ry;
+  return dx*dx+dy*dy<=1;
+}
+function hitTray(g,px,py){
+  const rx=g.tw*0.50, ry=g.th*0.60;
+  const dx=(px-g.tx)/rx, dy=(py-g.ty)/ry;
+  return dx*dx+dy*dy<=1;
+}
+function zoneAt(px,py){
+  const g=geo();
+  if(hitStack(g,px,py)) return "stack";
+  if(hitTray(g,px,py)) return "tray";
+  return "else";
+}
+
+/* ---------- 主循环 ---------- */
+function update(dt){
+  if(dt>0.05) dt=0.05;
+  S.t+=dt; S.idle+=dt;
+
+  S.slosh=Math.max(0,S.slosh-dt*0.80);
+  S.agit =Math.max(0,S.agit -dt*0.55);
+  S.shake=Math.max(0,S.shake-dt*2.2);
+
+  /* 按住＝等着 */
+  if(pressing){
+    S.press=Math.min(1,S.press+dt*0.7); S.pressT+=dt;
+    if(S.pressT>0.85){
+      S.pressT=0; addBreath(mx,my);
+      if(S.tray<0&&S.hung<7&&Math.random()<0.5) say(WAIT_LINES[(Math.random()*WAIT_LINES.length)|0]);
+    }
+  }else{
+    S.press=Math.max(0,S.press-dt*1.1);
+  }
+
+  /* 显影 */
+  if(S.tray>=0){
+    const p=S.papers[S.tray];
+    const rate=0.112+S.agit*0.30+(pressing?0.055:0);
+    p.dev=clamp(p.dev+rate*dt,0,1);
+    if(Math.random()<dt*(1.2+S.agit*5)) addBub();
+    if(p.dev>=1){ p.st="fly"; p.fly=0; S.tray=-1; water(0.075,880,0.3); }
+  }
+
+  /* 飞上晾绳（系统自动，不清 idle） */
+  const g=geo();
+  for(let i=0;i<7;i++){
+    const p=S.papers[i];
+    if(p.st==="fly"){
+      p.fly+=dt/1.45;
+      if(p.fly>=1){
+        p.st="hang"; p.clip=0; p.shine=1; S.hung++;
+        const sp=slotPos(g,i); addGlint(sp.x,sp.y+g.ph*0.5,7);
+        chime(i,0.10); S.warm=S.hung/7;
+        applyWarm();
+      }
+    }else if(p.st==="hang"){
+      p.clip=Math.min(1,p.clip+dt*2.0);
+      p.shine=Math.max(0,p.shine-dt*0.8);
+      p.sway+=dt*0.7;
+    }
+  }
+
+  /* 终章 */
+  if(S.hung>=7&&!S.finDone){
+    S.fin+=dt;
+    if(S.fin>1.7){ S.finDone=true; finish(); }
+  }
+  if(S.finDone) S.chord=Math.min(1,S.chord+dt*0.35);
+
+  /* 闲置彩蛋：门缝漏进一线光 */
+  if(S.eggCd>0) S.eggCd-=dt;
+  if(!S.egg&&!S.finDone&&S.eggCd<=0&&S.idle>16){ S.egg={t:0}; }
+  if(S.egg){
+    S.egg.t+=dt/6.2;
+    if(S.egg.t>=1){ S.egg=null; S.eggCd=13; S.idle=0; }
+  }
+
+  /* 提示 */
+  if(!S.finDone&&S.idle>7.5&&!S.tip){
+    if(S.hung===0&&S.tray<0) setTip("点桌上的相纸，放一张进药水");
+    else if(S.tray>=0) setTip("手指划过药盘，晃一晃");
+    else setTip("还剩 "+(7-S.hung)+" 张");
+  }
+  if(S.tip){ S.tipT+=dt; if(S.tipT>5.5) clearTip(); }
+
+  /* 台词淡入淡出 */
+  if(S.line){
+    S.lineT+=dt;
+    S.lineA=S.lineT<4.0?Math.min(1,S.lineT/0.6):Math.max(0,1-(S.lineT-4.0)/1.5);
+    if(S.lineA<=0){ S.line=""; }
+  }
+
+  /* 粒子 */
+  for(let i=S.bub.length-1;i>=0;i--){ const b=S.bub[i];
+    b.y-=b.v*dt; b.x+=Math.sin(S.t*1.6+b.ph)*0.02*dt; b.a-=dt*0.34;
+    if(b.a<=0||b.y<-0.30) S.bub.splice(i,1); }
+  for(let i=S.rip.length-1;i>=0;i--){ const r=S.rip[i];
+    r.r+=dt*0.55*r.s; r.a-=dt*0.55; if(r.a<=0) S.rip.splice(i,1); }
+  for(let i=S.bre.length-1;i>=0;i--){ const b=S.bre[i];
+    b.r+=dt*70; b.a-=dt*0.36; if(b.a<=0) S.bre.splice(i,1); }
+  for(let i=S.gl.length-1;i>=0;i--){ const p=S.gl[i];
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=52*dt; p.a-=dt*0.85;
+    if(p.a<=0) S.gl.splice(i,1); }
+  for(let i=0;i<S.mote.length;i++){ const m=S.mote[i];
+    m.y-=m.v*dt*0.5; m.x+=Math.sin(S.t*0.3+m.ph)*0.0006;
+    if(m.y<-0.05){ m.y=1.05; m.x=Math.random(); } }
+}
+
+function applyWarm(){
+  if(EL.red) EL.red.style.opacity=String(0.72-S.warm*0.20);
+  if(EL.warm) EL.warm.style.opacity=String(S.warm*0.30);
+}
+function finish(){
+  if(EL.red) EL.red.style.opacity="0.10";
+  if(EL.warm) EL.warm.style.opacity="0.62";
+  if(EL.open) EL.open.style.opacity="0.55";
+  if(EL.fin) EL.fin.style.opacity="1";
+  clearTip(); finaleChord();
+}
+
+/* ---------- 输入 ---------- */
+function onDown(e){
+  if(!started) return;
+  const now=(typeof performance!=="undefined"&&performance.now)?performance.now():Date.now();
+  if(now-lastDownT<70) return;
+  lastDownT=now;
+  const r=cv.getBoundingClientRect();
+  mx=(e.clientX!=null?e.clientX:0)-r.left; my=(e.clientY!=null?e.clientY:0)-r.top;
+  downX=mx; downY=my; dragging=false;
+  S.idle=0; clearTip();
+  const z=zoneAt(mx,my);
+  pressing=(z==="else");
+  if(pressing){ S.pressT=0.6; addBreath(mx,my); }
+  if(cv.setPointerCapture&&e.pointerId!=null){ try{cv.setPointerCapture(e.pointerId);}catch(err){} }
+}
+function onMove(e){
+  if(!started) return;
+  const r=cv.getBoundingClientRect();
+  const nx=(e.clientX!=null?e.clientX:0)-r.left, ny=(e.clientY!=null?e.clientY:0)-r.top;
+  const pdx=nx-mx, pdy=ny-my; mx=nx; my=ny;
+  if(e.buttons===0&&e.pointerType!=="touch"&&!pressing&&!dragging) return;
+  const md=Math.abs(nx-downX)+Math.abs(ny-downY);
+  if(md>8){
+    if(!dragging){ dragging=true; pressing=false; }
+    S.idle=0;
+    const g=geo();
+    if(hitTray(g,nx,ny)||S.slosh>0.05){ agitate(pdx,pdy); }
+  }
+}
+function onUp(){
+  if(!started) return;
+  if(!dragging){
+    const z=zoneAt(mx,my);
+    if(z==="stack"||z==="tray"){ S.idle=0; putIn(); }
+  }
+  dragging=false; pressing=false;
+}
+function onKey(e){
+  if(!started) return;
+  const k=e.key;
+  if(k===" "||k==="Enter"){ e.preventDefault(); S.idle=0; putIn(); }
+  else if(k==="a"||k==="A"){ S.idle=0; agitate(40,10); }
+  else if(k==="w"||k==="W"){ S.idle=0; S.pressT=1.0; pressing=true; setTimeout(function(){pressing=false;},700); }
+}
+
+/* ---------- 尺寸 / 重启 / 启动 ---------- */
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth||360; H=window.innerHeight||640;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+"px"; cv.style.height=H+"px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+function restart(){
+  S=makeState(); seedMotes();
+  pressing=false; dragging=false;
+  if(EL.fin){ EL.fin.style.transition="none"; EL.fin.style.opacity="0"; }
+  if(EL.red){ EL.red.style.transition="none"; EL.red.style.opacity="0.72"; }
+  if(EL.warm){ EL.warm.style.transition="none"; EL.warm.style.opacity="0"; }
+  if(EL.open){ EL.open.style.transition="none"; EL.open.style.opacity="0"; }
+  clearTip();
+  setTimeout(function(){
+    if(EL.fin) EL.fin.style.transition="opacity 2.4s ease";
+    if(EL.red) EL.red.style.transition="opacity 2s ease";
+    if(EL.warm) EL.warm.style.transition="opacity 2.4s ease";
+    if(EL.open) EL.open.style.transition="opacity 2.6s ease";
+  },40);
+}
+function loop(ts){
+  raf=requestAnimationFrame(loop);
+  const t=(ts||0)/1000; let dt=lastT?t-lastT:0.016; lastT=t;
+  if(dt<0) dt=0.016;
+  update(dt); draw();
+}
+function boot(){
+  cv=document.getElementById("cv"); ctx=cv.getContext("2d");
+  EL.red=document.getElementById("red"); EL.warm=document.getElementById("warm");
+  EL.open=document.getElementById("open"); EL.tip=document.getElementById("tip");
+  EL.fin=document.getElementById("fin"); EL.mask=document.getElementById("mask");
+  mkSprites(); S=makeState(); seedMotes(); resize();
+  window.addEventListener("resize",resize);
+  cv.addEventListener("pointerdown",onDown);
+  window.addEventListener("pointermove",onMove);
+  window.addEventListener("pointerup",onUp);
+  window.addEventListener("pointercancel",onUp);
+  window.addEventListener("keydown",onKey);
+  const bS=document.getElementById("bStart");
+  if(bS) bS.addEventListener("pointerdown",function(){
+    initAudio(); if(AC&&AC.resume) try{AC.resume();}catch(e){}
+    started=true;
+    if(EL.mask){ EL.mask.style.opacity="0"; EL.mask.style.pointerEvents="none";
+      setTimeout(function(){ if(EL.mask) EL.mask.style.display="none"; },1050); }
+    setTimeout(function(){ if(!S.tip&&S.hung===0) setTip("点桌上的相纸"); },2600);
+  });
+  const bSnd=document.getElementById("bSnd");
+  if(bSnd) bSnd.addEventListener("pointerdown",function(){
+    sndOn=!sndOn; bSnd.textContent="声音 "+(sndOn?"开":"关");
+    if(master) master.gain.value=sndOn?0.5:0.0;
+  });
+  const bRst=document.getElementById("bRst");
+  if(bRst) bRst.addEventListener("pointerdown",function(){ restart(); });
+  lastT=0; raf=requestAnimationFrame(loop);
+}
+
+/* ============================================================
+   绘制
+   ============================================================ */
+let bgBack=null,bgFront=null,bgFrontY=0;
+
+function buildBG(){
+  const g=geo();
+  const wide=W>H*1.15;
+  const cY=Math.min(g.ty-g.th*0.80,H*(wide?0.36:0.44));
+  bgFrontY=cY;
+
+  /* --- 后景：墙 + 安全灯 + 晾绳 --- */
+  bgBack=document.createElement("canvas");
+  bgBack.width=Math.max(1,Math.floor(W*DPR)); bgBack.height=Math.max(1,Math.floor(H*DPR));
+  const b=bgBack.getContext("2d"); b.setTransform(DPR,0,0,DPR,0,0);
+  let lg=b.createLinearGradient(0,0,0,H);
+  lg.addColorStop(0,"#241214"); lg.addColorStop(0.42,"#170d0e"); lg.addColorStop(1,"#0d0708");
+  b.fillStyle=lg; b.fillRect(0,0,W,H);
+
+  /* 安全灯：灯罩 + 灯泡 + 光锥 */
+  const lampX=W*(wide?0.845:0.815), lampY=H*0.045, ls=g.u*0.052;
+  let cone=b.createLinearGradient(lampX,lampY,lampX-g.u*0.10,lampY+H*0.42);
+  cone.addColorStop(0,"rgba(255,74,58,.22)"); cone.addColorStop(1,"rgba(220,54,44,0)");
+  b.fillStyle=cone; b.beginPath();
+  b.moveTo(lampX-ls*0.7,lampY+ls*0.5); b.lineTo(lampX+ls*0.7,lampY+ls*0.5);
+  b.lineTo(lampX+ls*2.6,lampY+H*0.40); b.lineTo(lampX-ls*3.4,lampY+H*0.40); b.closePath(); b.fill();
+  let bulb=b.createRadialGradient(lampX,lampY+ls*0.34,0,lampX,lampY+ls*0.34,ls*1.9);
+  bulb.addColorStop(0,"rgba(255,120,92,.85)"); bulb.addColorStop(0.45,"rgba(226,62,50,.34)");
+  bulb.addColorStop(1,"rgba(180,36,30,0)");
+  b.fillStyle=bulb; b.beginPath(); b.arc(lampX,lampY+ls*0.34,ls*1.9,0,6.2832); b.fill();
+  b.fillStyle="#2a1a18"; b.beginPath();
+  b.moveTo(lampX-ls*0.86,lampY+ls*0.42); b.lineTo(lampX+ls*0.86,lampY+ls*0.42);
+  b.lineTo(lampX+ls*0.34,lampY-ls*0.42); b.lineTo(lampX-ls*0.34,lampY-ls*0.42); b.closePath(); b.fill();
+  b.strokeStyle="rgba(60,40,38,.9)"; b.lineWidth=Math.max(1,g.u*0.005);
+  b.beginPath(); b.moveTo(lampX,0); b.lineTo(lampX,lampY-ls*0.4); b.stroke();
+
+  /* 晾绳 */
+  b.strokeStyle="rgba(120,88,80,.62)"; b.lineWidth=Math.max(1,g.u*0.0045);
+  b.beginPath(); b.moveTo(g.lx0,g.lineY);
+  for(let i=1;i<=24;i++){ const t=i/24; b.lineTo(lerp(g.lx0,g.lx1,t),g.lineY+Math.sin(Math.PI*t)*g.sag); }
+  b.stroke();
+  b.fillStyle="rgba(90,64,58,.8)";
+  b.beginPath(); b.arc(g.lx0,g.lineY,g.u*0.008,0,6.2832); b.fill();
+  b.beginPath(); b.arc(g.lx1,g.lineY,g.u*0.008,0,6.2832); b.fill();
+
+  /* --- 前景：台面 --- */
+  const fh=Math.max(2,H-cY);
+  bgFront=document.createElement("canvas");
+  bgFront.width=Math.max(1,Math.floor(W*DPR)); bgFront.height=Math.max(1,Math.floor(fh*DPR));
+  const f=bgFront.getContext("2d"); f.setTransform(DPR,0,0,DPR,0,0);
+  let cg=f.createLinearGradient(0,0,0,fh);
+  cg.addColorStop(0,"#2b1a18"); cg.addColorStop(0.16,"#201312"); cg.addColorStop(1,"#150c0d");
+  f.fillStyle=cg; f.fillRect(0,0,W,fh);
+  f.fillStyle="rgba(150,104,92,.20)"; f.fillRect(0,0,W,Math.max(1,g.u*0.006));
+  f.fillStyle="rgba(0,0,0,.22)"; f.fillRect(0,Math.max(1,g.u*0.006),W,g.u*0.03);
+}
+
+/* ---------- 七张照片里的小画面 ---------- */
+function drawScene(k,x,y,w,h,a){
+  const D=function(al){ return rgba(44,30,26,al*a); };
+  ctx.save(); ctx.beginPath(); ctx.rect(x,y,w,h); ctx.clip();
+  if(k==="group"){
+    ctx.fillStyle=D(0.20); ctx.fillRect(x,y+h*0.60,w,h*0.40);
+    for(let i=0;i<5;i++){
+      const cx=x+w*(0.14+i*0.18), dy=(i===2)?h*0.09:0;
+      ctx.fillStyle=D(0.85); ctx.beginPath();
+      ctx.ellipse(cx,y+h*0.62+dy,w*0.085,h*0.20,0,Math.PI,0); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx,y+h*0.40+dy,w*0.048,0,6.2832); ctx.fill();
+    }
+  }else if(k==="cake"){
+    ctx.fillStyle=D(0.24); ctx.fillRect(x,y+h*0.70,w,h*0.30);
+    ctx.fillStyle=D(0.9); ctx.fillRect(x+w*0.30,y+h*0.50,w*0.40,h*0.22);
+    for(let i=0;i<3;i++){
+      const cx=x+w*(0.38+i*0.12);
+      ctx.fillStyle=D(0.9); ctx.fillRect(cx-w*0.008,y+h*0.40,w*0.016,h*0.11);
+      ctx.fillStyle=rgba(255,206,140,0.85*a);
+      ctx.beginPath(); ctx.ellipse(cx,y+h*0.375,w*0.016,h*0.035,0,0,6.2832); ctx.fill();
+    }
+    ctx.fillStyle=D(0.72); ctx.beginPath();
+    ctx.ellipse(x+w*0.20,y+h*0.64,w*0.13,h*0.26,0,Math.PI,0); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+w*0.20,y+h*0.40,w*0.062,0,6.2832); ctx.fill();
+    ctx.fillStyle=D(0.95); ctx.fillRect(x,y+h*0.30,w*0.13,h*0.70);
+  }else if(k==="train"){
+    ctx.fillStyle=D(0.30); ctx.fillRect(x,y,w,h);
+    ctx.fillStyle=rgba(150,146,140,0.30*a);
+    ctx.beginPath(); ctx.rect(x+w*0.10,y+h*0.16,w*0.66,h*0.60); ctx.fill();
+    ctx.fillStyle=rgba(96,96,98,0.55*a);
+    ctx.beginPath(); ctx.moveTo(x+w*0.10,y+h*0.62);
+    ctx.lineTo(x+w*0.30,y+h*0.34); ctx.lineTo(x+w*0.48,y+h*0.62); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x+w*0.36,y+h*0.62);
+    ctx.lineTo(x+w*0.56,y+h*0.40); ctx.lineTo(x+w*0.76,y+h*0.62); ctx.closePath(); ctx.fill();
+    ctx.fillStyle=D(0.94);
+    ctx.beginPath(); ctx.ellipse(x+w*0.92,y+h*0.52,w*0.17,h*0.30,0,0,6.2832); ctx.fill();
+    ctx.fillStyle=D(0.9); ctx.fillRect(x+w*0.86,y+h*0.72,w*0.30,h*0.30);
+  }else if(k==="table"){
+    ctx.fillStyle=D(0.18); ctx.fillRect(x,y+h*0.30,w,h*0.70);
+    ctx.fillStyle=rgba(176,158,140,0.34*a);
+    ctx.beginPath(); ctx.ellipse(x+w*0.46,y+h*0.68,w*0.36,h*0.22,0,0,6.2832); ctx.fill();
+    for(let i=0;i<4;i++){
+      const an=0.7+i*1.35;
+      ctx.fillStyle=D(0.78); ctx.beginPath();
+      ctx.ellipse(x+w*0.46+Math.cos(an)*w*0.22,y+h*0.68+Math.sin(an)*h*0.12,w*0.05,h*0.035,0,0,6.2832); ctx.fill();
+    }
+    ctx.fillStyle=D(0.9);
+    ctx.fillRect(x+w*0.76,y+h*0.26,w*0.15,h*0.58);
+    ctx.beginPath(); ctx.arc(x+w*0.835,y+h*0.20,w*0.055,0,6.2832); ctx.fill();
+  }else if(k==="desk"){
+    ctx.fillStyle=D(0.34); ctx.fillRect(x,y,w,h);
+    ctx.fillStyle=rgba(178,196,204,0.42*a); ctx.fillRect(x+w*0.24,y+h*0.16,w*0.52,h*0.36);
+    ctx.fillStyle=rgba(150,170,180,0.22*a); ctx.fillRect(x+w*0.20,y+h*0.12,w*0.60,h*0.44);
+    ctx.fillStyle=D(0.96);
+    ctx.beginPath(); ctx.ellipse(x+w*0.50,y+h*0.98,w*0.30,h*0.34,0,Math.PI,0); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+w*0.50,y+h*0.60,w*0.115,0,6.2832); ctx.fill();
+  }else if(k==="blur"){
+    ctx.fillStyle=D(0.16); ctx.fillRect(x,y+h*0.74,w,h*0.26);
+    ctx.strokeStyle=D(0.52); ctx.lineWidth=Math.max(1,w*0.018);
+    for(let i=0;i<3;i++){
+      ctx.beginPath(); ctx.moveTo(x+w*(0.14+i*0.34),y+h*0.78);
+      ctx.quadraticCurveTo(x+w*(0.10+i*0.34),y+h*0.34,x+w*(0.22+i*0.34),y+h*0.06); ctx.stroke();
+    }
+    for(let i=0;i<5;i++){
+      ctx.fillStyle=D(0.20);
+      const ox=x+w*(0.40+i*0.035);
+      ctx.beginPath(); ctx.ellipse(ox,y+h*0.62,w*0.10,h*0.22,0,0,6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(ox,y+h*0.38,w*0.055,0,6.2832); ctx.fill();
+    }
+  }else{ /* foot */
+    ctx.fillStyle=D(0.16); ctx.fillRect(x,y+h*0.52,w,h*0.48);
+    ctx.fillStyle=D(0.26);
+    ctx.beginPath(); ctx.ellipse(x+w*0.52,y+h*0.88,w*0.40,h*0.12,0,0,6.2832); ctx.fill();
+    ctx.fillStyle=D(0.92);
+    ctx.beginPath(); ctx.ellipse(x+w*0.40,y+h*0.80,w*0.15,h*0.075,-0.16,0,6.2832); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x+w*0.62,y+h*0.90,w*0.15,h*0.075,-0.10,0,6.2832); ctx.fill();
+    ctx.fillStyle=D(0.70);
+    ctx.fillRect(x+w*0.35,y+h*0.62,w*0.09,h*0.16);
+    ctx.fillRect(x+w*0.57,y+h*0.72,w*0.09,h*0.16);
+  }
+  ctx.restore();
+}
+
+/* ---------- 一张相纸 ---------- */
+function drawPaper(p,x,y,w,h,rot,dev){
+  ctx.save(); ctx.translate(x,y); if(rot) ctx.rotate(rot);
+  const hw=w*0.5, hh=h*0.5;
+  ctx.fillStyle="rgba(0,0,0,.30)";
+  ctx.fillRect(-hw+w*0.02,-hh+h*0.03,w,h);
+  ctx.fillStyle=rgba(196,176,162,0.96);
+  ctx.fillRect(-hw,-hh,w,h);
+  const ix=-hw+w*0.055, iy=-hh+h*0.065, iw=w*0.89, ih=h*0.87;
+  ctx.fillStyle=rgba(178,158,146,0.55); ctx.fillRect(ix,iy,iw,ih);
+  if(dev>0.02){
+    const a=ease(clamp((dev-0.05)/0.85,0,1));
+    drawScene(SHOTS[p.i].k,ix,iy,iw,ih,a);
+    if(dev<0.96){
+      const bl=Math.sin(dev*Math.PI);
+      ctx.fillStyle=rgba(66,46,40,0.20*bl);
+      ctx.beginPath(); ctx.ellipse(ix+iw*0.30,iy+ih*0.42,iw*0.34,ih*0.32,0.4,0,6.2832); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(ix+iw*0.72,iy+ih*0.66,iw*0.28,ih*0.26,-0.3,0,6.2832); ctx.fill();
+    }
+  }
+  if(grainS){
+    ctx.globalAlpha=0.20+0.22*(1-dev);
+    ctx.drawImage(grainS,ix,iy,iw,ih); ctx.globalAlpha=1;
+  }
+  ctx.strokeStyle=rgba(120,98,88,0.55); ctx.lineWidth=1;
+  ctx.strokeRect(-hw,-hh,w,h);
+  ctx.restore();
+}
+
+/* ---------- 主绘制 ---------- */
+function draw(){
+  const g=geo(), wide=W>H*1.15;
+  if(!bgBack||bgBack.width!==Math.floor(W*DPR)||bgBack.height!==Math.floor(H*DPR)) buildBG();
+  ctx.drawImage(bgBack,0,0,W,H);          /* 硬清屏由不透明背景承担 */
+
+  /* 浮尘 */
+  for(let i=0;i<S.mote.length;i++){
+    const m=S.mote[i];
+    ctx.fillStyle=rgba(236,150,126,m.a*(0.35+0.3*Math.sin(S.t*0.8+m.ph)));
+    ctx.beginPath(); ctx.arc(m.x*W,m.y*H,m.r,0,6.2832); ctx.fill();
+  }
+
+  /* 闲置彩蛋：门缝漏进一线光 */
+  if(S.egg){
+    const k=S.egg.t, a=Math.sin(Math.PI*k)*0.5;
+    const yy=H*(wide?0.80:0.86), sx=lerp(-W*0.1,W*1.1,k);
+    ctx.save(); ctx.globalCompositeOperation="lighter";
+    ctx.globalAlpha=a;
+    ctx.drawImage(glowS,sx-g.u*0.28,yy-g.u*0.14,g.u*0.56,g.u*0.28);
+    ctx.globalAlpha=1; ctx.restore();
+  }
+
+  /* 晾绳上的照片 */
+  for(let i=0;i<7;i++){
+    const p=S.papers[i]; if(p.st!=="hang"&&p.st!=="fly") continue;
+    const sp=slotPos(g,i);
+    let x,y,w,h,rot;
+    if(p.st==="fly"){
+      const k=ease(p.fly);
+      const fx=g.tx, fy=g.ty;
+      x=lerp(fx,sp.x,k); y=lerp(fy,sp.y+g.ph*0.5+g.u*0.016,k);
+      w=lerp(g.inW,g.pw,k); h=w*0.74; rot=lerp(0.0,0.0,k);
+    }else{
+      const sw2=Math.sin(S.t*0.9+p.sway)*0.022*(0.4+0.6*ease(p.clip));
+      x=sp.x; y=sp.y+g.ph*0.5+g.u*0.016; w=g.pw; h=g.ph; rot=sw2;
+    }
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot||0);
+    ctx.translate(-x,-y);
+    drawPaper(p,x,y,w,h,0,1);
+    if(p.st==="hang"){
+      ctx.fillStyle="rgba(72,50,46,.92)";
+      ctx.fillRect(x-w*0.055,y-h*0.5-g.u*0.022,w*0.11,g.u*0.030);
+    }
+    ctx.restore();
+    if(p.shine>0.01){
+      ctx.save(); ctx.globalCompositeOperation="lighter"; ctx.globalAlpha=p.shine*0.6;
+      ctx.drawImage(glowS,x-w*0.9,y-h*0.9,w*1.8,h*1.8);
+      ctx.globalAlpha=1; ctx.restore();
+    }
+  }
+
+  /* 台面（遮住照片下缘，形成前后关系） */
+  if(bgFront) ctx.drawImage(bgFront,0,bgFrontY,W,H-bgFrontY);
+
+  /* 药盘 */
+  drawTray(g);
+
+  /* 相纸堆 */
+  drawStack(g);
+
+  /* 呼吸圈 */
+  for(let i=0;i<S.bre.length;i++){ const b=S.bre[i];
+    ctx.strokeStyle=rgba(244,186,170,b.a*0.5); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,6.2832); ctx.stroke(); }
+
+  /* 光屑 */
+  ctx.save(); ctx.globalCompositeOperation="lighter";
+  for(let i=0;i<S.gl.length;i++){ const p=S.gl[i];
+    ctx.globalAlpha=p.a*0.8;
+    ctx.drawImage(glowS,p.x-p.r*5,p.y-p.r*5,p.r*10,p.r*10); }
+  ctx.globalAlpha=1; ctx.restore();
+
+  /* 台词 */
+  drawLine(g,wide);
+}
+
+function drawTray(g){
+  const rx=g.tw*0.5, ry=g.th*0.5;
+  /* 盘身 */
+  ctx.fillStyle="rgba(18,11,11,.85)";
+  ctx.beginPath(); ctx.ellipse(g.tx,g.ty+g.th*0.06,rx*1.03,ry*1.05,0,0,6.2832); ctx.fill();
+  ctx.strokeStyle="rgba(122,86,78,.55)"; ctx.lineWidth=Math.max(1.5,g.u*0.008);
+  ctx.beginPath(); ctx.ellipse(g.tx,g.ty,rx,ry,0,0,6.2832); ctx.stroke();
+  /* 药水 */
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(g.tx,g.ty,rx*0.955,ry*0.94,0,0,6.2832); ctx.clip();
+  ctx.fillStyle="rgba(38,22,20,.92)"; ctx.fillRect(g.tx-rx,g.ty-ry,rx*2,ry*2);
+  /* 盘里的相纸 */
+  if(S.tray>=0){
+    const p=S.papers[S.tray];
+    const wob=Math.sin(S.t*3.4)*g.u*0.006*S.slosh;
+    const w=g.inW, h=w*0.74;
+    drawPaper(p,g.tx+wob,g.ty+Math.cos(S.t*2.7)*g.u*0.004*S.slosh,w,h,Math.sin(S.t*1.7)*0.012*S.slosh,p.dev);
+    ctx.fillStyle=rgba(30,18,16,0.30); ctx.fillRect(g.tx-w*0.5,g.ty-h*0.5,w,h);
+  }
+  /* 液面波纹 */
+  const amp=g.u*0.008*(0.25+S.slosh);
+  ctx.strokeStyle=rgba(226,150,128,0.14+0.16*S.slosh); ctx.lineWidth=1.1;
+  for(let r=0;r<3;r++){
+    ctx.beginPath();
+    const yy=g.ty+(r-1)*ry*0.45;
+    for(let i=0;i<=22;i++){
+      const t=i/22, xx=g.tx-rx+t*rx*2;
+      const y2=yy+Math.sin(t*7.5+S.t*(1.6+r*0.4)+r)*amp;
+      if(i===0) ctx.moveTo(xx,y2); else ctx.lineTo(xx,y2);
+    }
+    ctx.stroke();
+  }
+  /* 涟漪 */
+  for(let i=0;i<S.rip.length;i++){ const r=S.rip[i];
+    ctx.strokeStyle=rgba(248,186,162,r.a*0.5); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.ellipse(g.tx,g.ty,rx*r.r,ry*r.r,0,0,6.2832); ctx.stroke(); }
+  /* 气泡 */
+  for(let i=0;i<S.bub.length;i++){ const b=S.bub[i];
+    ctx.strokeStyle=rgba(250,204,182,b.a*0.55); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.arc(g.tx+b.x*g.tw,g.ty+b.y*g.th,b.r,0,6.2832); ctx.stroke(); }
+  ctx.restore();
+  /* 盘沿高光 */
+  ctx.strokeStyle=rgba(238,158,134,0.20+0.14*S.slosh); ctx.lineWidth=1;
+  ctx.beginPath(); ctx.ellipse(g.tx,g.ty,rx*0.96,ry*0.95,0,0,6.2832); ctx.stroke();
+}
+
+function drawStack(g){
+  let left=0;
+  for(let i=0;i<7;i++) if(S.papers[i].st==="stack") left++;
+  if(left<=0) return;
+  const n=Math.min(4,left);
+  const br=(pressing||S.press>0.02)?Math.sin(S.t*4)*g.u*0.003*S.press:0;
+  for(let i=n-1;i>=0;i--){
+    const ox=i*g.u*0.005, oy=-i*g.u*0.004;
+    ctx.save(); ctx.translate(g.sx+ox,g.sy+oy+br);
+    ctx.rotate((i%2?1:-1)*0.012*i);
+    ctx.fillStyle="rgba(0,0,0,.34)";
+    ctx.fillRect(-g.sw*0.5+g.u*0.005,-g.sh*0.5+g.u*0.006,g.sw,g.sh);
+    ctx.fillStyle=rgba(188,168,154,0.95);
+    ctx.fillRect(-g.sw*0.5,-g.sh*0.5,g.sw,g.sh);
+    ctx.strokeStyle=rgba(116,94,86,0.5); ctx.lineWidth=1;
+    ctx.strokeRect(-g.sw*0.5,-g.sh*0.5,g.sw,g.sh);
+    ctx.restore();
+  }
+  /* 未显影：空白 + 一点颗粒 */
+  if(grainS){
+    ctx.globalAlpha=0.22;
+    ctx.drawImage(grainS,g.sx-g.sw*0.5,g.sy-g.sh*0.5,g.sw,g.sh);
+    ctx.globalAlpha=1;
+  }
+}
+
+function drawLine(g,wide){
+  if(!S.line||S.lineA<=0.01) return;
+  const fs=clamp(g.u*0.038,12.5,18.5);
+  const y=wide?Math.min(H*0.90,g.ty+g.th*0.5+g.u*0.115)
+              :Math.max(H*0.28,g.ty-g.th*0.5-g.u*0.10);
+  ctx.save();
+  ctx.font="300 "+fs.toFixed(1)+"px 'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif";
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillStyle=rgba(246,214,200,S.lineA*0.86);
+  ctx.fillText(S.line,W*0.5,y);
+  ctx.restore();
+}
+
+/* ---------- 测试探针（实时 getter，restart 后仍有效） ---------- */
+if(typeof window!=="undefined"){
+  window.__G={
+    get S(){ return S; },
+    get W(){ return W; }, get H(){ return H; },
+    get pressing(){ return pressing; },
+    geo:geo, slotPos:slotPos, zoneAt:zoneAt, update:update, draw:draw,
+    putIn:putIn, agitate:agitate, restart:restart, resize:resize,
+    setStarted:function(v){ started=v; },
+    setPressing:function(v){ pressing=v; },
+    SHOTS:SHOTS
+  };
+}
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot);
+else boot();
+</script>
+</body>
+</html>

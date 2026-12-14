@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>定格 · 卡准绿区</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #070a16; }
+  body { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-tap-highlight-color: transparent; }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+  .overlay {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    color: #eaf0ff; padding: 24px; gap: 14px;
+    background: radial-gradient(120% 90% at 50% 40%, rgba(16,26,51,0.82), rgba(7,10,22,0.94));
+    backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+    transition: opacity .25s ease; z-index: 5;
+  }
+  .overlay.hidden { opacity: 0; pointer-events: none; }
+  .title { font-size: clamp(26px, 7vw, 44px); font-weight: 800; letter-spacing: 2px; }
+  .title .accent { color: #57e08c; }
+  .sub { font-size: clamp(13px, 3.6vw, 16px); color: #9fb0e0; max-width: 520px; line-height: 1.7; }
+  .hint {
+    margin-top: 6px; font-size: clamp(15px, 4.4vw, 19px); font-weight: 700; color: #fff6a8;
+    padding: 10px 22px; border-radius: 999px; border: 1px solid rgba(255,246,168,0.4);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.05); opacity: 1; } }
+  .stats { display: flex; gap: 26px; margin-top: 4px; }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat .k { font-size: 12px; color: #8fa3d8; }
+  .stat .v { font-size: clamp(22px, 6vw, 32px); font-weight: 800; color: #fff; }
+  .stat .v.gold { color: #fff6a8; }
+  .newbest { color: #57e08c; font-weight: 800; font-size: 15px; }
+
+  #muteBtn {
+    position: fixed; top: 12px; right: 12px; z-index: 8;
+    width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(20,30,55,0.6); color: #cdd8ff; font-size: 18px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; user-select: none;
+  }
+  #muteBtn:active { transform: scale(0.94); }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game"></canvas>
+  </div>
+
+  <div id="startScreen" class="overlay">
+    <div class="title">定格 · <span class="accent">卡准绿区</span></div>
+    <div class="sub">一条光带在眼前滑来滑去，中间有一段绿区。看准了——在指针滑进绿区的那一刻，点一下屏幕（或按空格）定格它。<br/>越往后绿区越窄、指针越快，越卡越上头。卡进正中的白心是 PERFECT，得分翻倍加成。</div>
+    <div class="hint">点一下 / 空格 开始</div>
+  </div>
+
+  <div id="overScreen" class="overlay hidden">
+    <div class="title">这局定格了</div>
+    <div id="newBest" class="newbest" style="display:none;">★ 新纪录！</div>
+    <div class="stats">
+      <div class="stat"><span class="k">本局得分</span><span class="v" id="ovScore">0</span></div>
+      <div class="stat"><span class="k">最高连击</span><span class="v gold" id="ovStreak">0</span></div>
+      <div class="stat"><span class="k">历史最佳</span><span class="v" id="ovBest">0</span></div>
+    </div>
+    <div class="hint">点一下 / 空格 再来一局</div>
+  </div>
+
+  <button id="muteBtn" title="静音">🔊</button>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var startScreen = document.getElementById('startScreen');
+  var overScreen = document.getElementById('overScreen');
+  var ovScore = document.getElementById('ovScore');
+  var ovStreak = document.getElementById('ovStreak');
+  var ovBest = document.getElementById('ovBest');
+  var newBestEl = document.getElementById('newBest');
+  var muteBtn = document.getElementById('muteBtn');
+
+  var W = 0, H = 0;
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    var rect = canvas.getBoundingClientRect();
+    W = Math.max(1, rect.width); H = Math.max(1, rect.height);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  var game = window.StopCore.createGame();
+  window.__STOPZONE = game; // 测试钩子
+
+  // ---------- 音频 ----------
+  var actx = null, muted = false;
+  function ensureAudio() {
+    if (!actx) {
+      try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; }
+    }
+    if (actx && actx.state === 'suspended') actx.resume();
+  }
+  function blip(freq, dur, type, vol) {
+    if (muted || !actx) return;
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(vol || 0.18, actx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur + 0.02);
+  }
+  function playHit(streak, perfect) {
+    var base = 440 + Math.min(streak, 16) * 28;
+    if (perfect) { blip(base * 1.5, 0.16, 'triangle', 0.22); blip(base * 2, 0.12, 'sine', 0.12); }
+    else { blip(base, 0.13, 'sine', 0.18); }
+  }
+  function playMiss() { blip(120, 0.32, 'sawtooth', 0.2); blip(80, 0.4, 'sine', 0.16); }
+  function playStart() { blip(523, 0.12, 'sine', 0.14); }
+
+  muteBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    muted = !muted;
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+  });
+
+  // ---------- 输入 ----------
+  function handleTap() {
+    ensureAudio();
+    var ph = game.state.phase;
+    if (ph === 'ready') { startScreen.classList.add('hidden'); game.onTap(); playStart(); return; }
+    if (ph === 'over') { overScreen.classList.add('hidden'); game.onTap(); playStart(); return; }
+    // sweeping
+    game.onTap();
+    if (game.state.phase === 'over') {
+      ovScore.textContent = game.state.score;
+      ovStreak.textContent = game.state.best.streak;
+      ovBest.textContent = game.state.best.score;
+      newBestEl.style.display = game.state.newBest ? 'block' : 'none';
+      overScreen.classList.remove('hidden');
+      playMiss();
+    } else if (game.state.lastResult === 'perfect' || game.state.lastResult === 'good') {
+      playHit(game.state.streak, game.state.lastResult === 'perfect');
+    }
+  }
+
+  canvas.addEventListener('pointerdown', function (e) { e.preventDefault(); handleTap(); });
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); handleTap(); }
+  });
+
+  // ---------- 主循环 ----------
+  var last = performance.now();
+  function frame(now) {
+    var dt = (now - last) / 1000; last = now;
+    if (dt < 0) dt = 0; if (dt > 0.05) dt = 0.05;
+    game.update(dt);
+    ctx.clearRect(0, 0, W, H);
+    window.StopRender.draw(ctx, game.state, W, H);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

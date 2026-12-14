@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>引光</title>
+<style>
+  html,body{margin:0;height:100%;background:#0c0d12;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#d8d2c6;}
+  #c{display:block;touch-action:none;}
+  .hint{position:fixed;left:0;right:0;top:26px;text-align:center;font-size:13px;
+    letter-spacing:3px;opacity:.5;pointer-events:none;transition:opacity 2.4s;z-index:4;}
+  .ending{position:fixed;left:0;right:0;bottom:74px;text-align:center;font-size:15px;
+    letter-spacing:4px;color:#f0e3c8;opacity:0;pointer-events:none;
+    transition:opacity 2s;z-index:4;text-shadow:0 2px 16px rgba(0,0,0,.5);}
+  .ending.show{opacity:.92;}
+  .topr{position:fixed;right:16px;top:18px;display:flex;gap:10px;z-index:5;}
+  .topr button{width:40px;height:40px;border-radius:12px;font-size:16px;
+    background:rgba(22,24,30,.5);border:1px solid rgba(190,182,168,.18);color:#b8b2a6;
+    cursor:pointer;backdrop-filter:blur(6px);transition:.25s;}
+  .topr button:hover{border-color:rgba(190,182,168,.45);}
+  .topr button.on{border-color:rgba(255,214,150,.7);color:#ffd6a0;}
+  .reset{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
+    background:rgba(22,24,30,.5);color:#9a948a;border:1px solid rgba(190,182,168,.18);
+    border-radius:999px;padding:7px 18px;font-size:12px;letter-spacing:2px;cursor:pointer;
+    backdrop-filter:blur(6px);z-index:5;}
+  .reset:hover{border-color:rgba(190,182,168,.45);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hint" id="hint">夜里有光落下来。两片薄玻璃，斜斜地悬着。</div>
+<div class="ending" id="ending">光落到了。花，自己开了。</div>
+<div class="topr">
+  <button id="sound" title="声音">♪</button>
+</div>
+<button class="reset" id="reset">重新悬起</button>
+<script>
+(function(){
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  let W=0,H=0,dpr=1;
+  let S={x:0,y:0}, T={x:0,y:0};
+  let mirrors=[];
+  let won=false, bloomT=0, prox=0;
+  let motes=[];
+  const hintEl=document.getElementById('hint');
+  const endingEl=document.getElementById('ending');
+
+  function resize(){
+    dpr=Math.min(window.devicePixelRatio||1,2);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=W*dpr; cv.height=H*dpr;
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    layout();
+  }
+  function layout(){
+    var ow=W, oh=H;
+    const cx=W*0.5;
+    S={x:cx, y:H*0.15};
+    T={x:W*0.74, y:H*0.80};
+    const L=Math.min(W,H)*0.11;
+    if(mirrors.length===0){
+      mirrors=[
+        {cx:cx,     cy:H*0.46, ang:8*Math.PI/180,   L:L, init:8*Math.PI/180},
+        {cx:W*0.74, cy:H*0.46, ang:112*Math.PI/180, L:L, init:112*Math.PI/180}
+      ];
+    } else {
+      mirrors[0].cx=cx;     mirrors[0].cy=H*0.46; mirrors[0].L=L;
+      mirrors[1].cx=W*0.74; mirrors[1].cy=H*0.46; mirrors[1].L=L;
+    }
+    if(motes.length===0){
+      for(let i=0;i<48;i++) motes.push({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.6+0.5,s:Math.random()*0.16+0.04,a:Math.random()*0.45+0.12});
+    } else if(ow>0&&oh>0){
+      const rx=W/ow, ry=H/oh;
+      for(const m of motes){ m.x*=rx; m.y*=ry; }
+    }
+  }
+
+  // —— 几何 ——
+  function reflect(d,n){ const dot=d.x*n.x+d.y*n.y; return {x:d.x-2*dot*n.x, y:d.y-2*dot*n.y}; }
+  function segIntersect(O,D,A,E){
+    const denom=D.y*E.x-D.x*E.y;
+    if(Math.abs(denom)<1e-9) return null;
+    const ax=O.x-A.x, ay=O.y-A.y;
+    const t=(ax*E.y-ay*E.x)/denom;
+    const s=(ax*D.y-ay*D.x)/denom;
+    if(t>1e-3 && s>=-1e-6 && s<=1+1e-6) return {t:t,s:s};
+    return null;
+  }
+  function distPointSeg(P,A,B){
+    const dx=B.x-A.x, dy=B.y-A.y, l2=dx*dx+dy*dy;
+    if(l2<1e-9) return Math.hypot(P.x-A.x,P.y-A.y);
+    let t=((P.x-A.x)*dx+(P.y-A.y)*dy)/l2; t=Math.max(0,Math.min(1,t));
+    return Math.hypot(P.x-(A.x+t*dx), P.y-(A.y+t*dy));
+  }
+  function trace(){
+    const pts=[{x:S.x,y:S.y}];
+    let O={x:S.x,y:S.y}, D={x:0,y:1}, minDist=1e9;
+    for(let b=0;b<14;b++){
+      let best=null, bestM=null;
+      for(const m of mirrors){
+        const dx=Math.cos(m.ang), dy=Math.sin(m.ang);
+        const A={x:m.cx-dx*m.L, y:m.cy-dy*m.L};
+        const E={x:dx*2*m.L, y:dy*2*m.L};
+        const hit=segIntersect(O,D,A,E);
+        if(hit && (!best || hit.t<best.t)){ best=hit; bestM=m; }
+      }
+      if(!best){ pts.push({x:O.x+D.x*3000, y:O.y+D.y*3000}); break; }
+      const hp={x:O.x+D.x*best.t, y:O.y+D.y*best.t};
+      pts.push(hp);
+      minDist=Math.min(minDist, distPointSeg(T,O,hp));
+      const n={x:-Math.sin(bestM.ang), y:Math.cos(bestM.ang)};
+      D=reflect(D,n);
+      O={x:hp.x+D.x*0.6, y:hp.y+D.y*0.6};
+    }
+    const a=pts[pts.length-2], b=pts[pts.length-1];
+    minDist=Math.min(minDist, distPointSeg(T,a,b));
+    return {pts, minDist};
+  }
+
+  // —— 声音 ——
+  let actx=null, soundOn=false;
+  function chime(){
+    if(!soundOn) return;
+    try{
+      actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+      const t0=actx.currentTime;
+      const o=actx.createOscillator(), g=actx.createGain();
+      o.type='sine'; o.frequency.value=523.25;
+      g.gain.setValueAtTime(0.0001,t0);
+      g.gain.exponentialRampToValueAtTime(0.16,t0+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,t0+1.6);
+      o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0+1.7);
+      const o2=actx.createOscillator(), g2=actx.createGain();
+      o2.type='sine'; o2.frequency.value=783.99;
+      g2.gain.setValueAtTime(0.0001,t0+0.14);
+      g2.gain.exponentialRampToValueAtTime(0.11,t0+0.18);
+      g2.gain.exponentialRampToValueAtTime(0.0001,t0+2.0);
+      o2.connect(g2); g2.connect(actx.destination); o2.start(t0+0.14); o2.stop(t0+2.1);
+    }catch(e){}
+  }
+
+  // —— 绘制 ——
+  function drawBackground(t){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#10131c'); g.addColorStop(1,'#0a0b10');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    for(const m of motes){
+      m.y-=m.s; if(m.y<-4){ m.y=H+4; m.x=Math.random()*W; }
+      const tw=m.a*(0.6+0.4*Math.sin(t*1.4+m.x));
+      ctx.fillStyle=`rgba(220,225,235,${tw})`;
+      ctx.beginPath(); ctx.arc(m.x,m.y,m.r,0,7); ctx.fill();
+    }
+  }
+  function drawSource(t){
+    const pr=30+2*Math.sin(t*1.6);
+    const g=ctx.createRadialGradient(S.x,S.y,0,S.x,S.y,pr);
+    g.addColorStop(0,'rgba(255,228,165,0.95)'); g.addColorStop(1,'rgba(255,228,165,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(S.x,S.y,pr,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,242,205,0.95)';
+    ctx.beginPath(); ctx.arc(S.x,S.y,4.2,0,7); ctx.fill();
+  }
+  function drawMirror(m){
+    const dx=Math.cos(m.ang), dy=Math.sin(m.ang);
+    const x1=m.cx-dx*m.L, y1=m.cy-dy*m.L, x2=m.cx+dx*m.L, y2=m.cy+dy*m.L;
+    ctx.save(); ctx.lineCap='round';
+    ctx.strokeStyle='rgba(190,212,232,0.5)'; ctx.lineWidth=7;
+    ctx.shadowColor='rgba(170,205,230,0.5)'; ctx.shadowBlur=12;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    ctx.shadowBlur=0;
+    ctx.strokeStyle='rgba(255,255,255,0.82)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    ctx.restore();
+  }
+  function drawBud(t){
+    const glow=0.22+0.45*bloomT+0.25*prox;
+    const gr=ctx.createRadialGradient(T.x,T.y,0,T.x,T.y,64);
+    gr.addColorStop(0,`rgba(255,226,170,${glow})`);
+    gr.addColorStop(1,'rgba(255,226,170,0)');
+    ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(T.x,T.y,64,0,7); ctx.fill();
+    const n=6;
+    for(let i=0;i<n;i++){
+      const a=Math.PI*2*i/n - Math.PI/2 + Math.sin(t*0.6)*0.02;
+      const open=6+bloomT*32, len=13+bloomT*26;
+      ctx.save(); ctx.translate(T.x,T.y); ctx.rotate(a);
+      ctx.fillStyle=`rgba(255,${202+bloomT*28},${172+bloomT*18},${0.45+0.5*bloomT})`;
+      ctx.beginPath(); ctx.ellipse(0,-open,6.5,len*0.5,0,0,7); ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle=`rgba(255,242,202,${0.65+0.35*bloomT})`;
+    ctx.beginPath(); ctx.arc(T.x,T.y,4.5+bloomT*4,0,7); ctx.fill();
+  }
+  function drawBeam(tr,t){
+    const pts=tr.pts;
+    if(pts.length<2) return;
+    // 微弱底层
+    ctx.save();
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.strokeStyle='rgba(255,210,140,0.22)'; ctx.lineWidth=3.4;
+    ctx.beginPath(); pts.forEach((p,i)=> i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.stroke();
+    // 流动的暖光
+    ctx.strokeStyle='rgba(255,221,160,0.95)'; ctx.lineWidth=2.2;
+    ctx.shadowColor='rgba(255,200,120,0.85)'; ctx.shadowBlur=16;
+    ctx.setLineDash([3,15]); ctx.lineDashOffset=-t*34;
+    ctx.beginPath(); pts.forEach((p,i)=> i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.stroke();
+    ctx.setLineDash([]); ctx.shadowBlur=0;
+    ctx.restore();
+  }
+
+  // —— 主循环 ——
+  let last=performance.now();
+  function frame(now){
+    const dt=Math.min((now-last)/1000,0.05); last=now;
+    const t=now/1000;
+    const tr=trace();
+    prox=Math.max(0, 1-tr.minDist/300);
+    if(!won){
+      for(let i=1;i<tr.pts.length;i++){
+        if(distPointSeg(T,tr.pts[i-1],tr.pts[i])<20){ won=true; chime(); endingEl.classList.add('show'); break; }
+      }
+    }
+    if(won && bloomT<1) bloomT=Math.min(1,bloomT+dt*0.55);
+    drawBackground(t);
+    drawBeam(tr,t);
+    drawSource(t);
+    for(const m of mirrors) drawMirror(m);
+    drawBud(t);
+    requestAnimationFrame(frame);
+  }
+
+  // —— 交互 ——
+  let dragM=null;
+  function pos(e){ const r=cv.getBoundingClientRect(); const p=e.touches?e.touches[0]:e; return {x:p.clientX-r.left,y:p.clientY-r.top}; }
+  function down(e){
+    const p=pos(e);
+    for(const m of mirrors){
+      if(Math.hypot(p.x-m.cx,p.y-m.cy) < m.L+26){ dragM=m; move(e); e.preventDefault(); return; }
+    }
+  }
+  function move(e){
+    if(!dragM) return;
+    const p=pos(e);
+    dragM.ang=Math.atan2(p.y-dragM.cy, p.x-dragM.cx);
+    e.preventDefault();
+  }
+  function up(){ dragM=null; }
+  cv.addEventListener('mousedown',down);
+  window.addEventListener('mousemove',move);
+  window.addEventListener('mouseup',up);
+  cv.addEventListener('touchstart',down,{passive:false});
+  window.addEventListener('touchmove',move,{passive:false});
+  window.addEventListener('touchend',up);
+
+  document.getElementById('sound').addEventListener('click',function(){
+    soundOn=!soundOn; this.classList.toggle('on',soundOn);
+    if(soundOn && !actx){ try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+  });
+  document.getElementById('reset').addEventListener('click',function(){
+    mirrors.forEach(m=>{ m.ang=m.init; });
+    won=false; bloomT=0; prox=0; endingEl.classList.remove('show');
+  });
+
+  setTimeout(()=>{ hintEl.style.opacity=0; }, 6500);
+  window.addEventListener('resize',resize);
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

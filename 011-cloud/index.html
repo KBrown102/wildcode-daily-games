@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>云 · 心事飘过</title>
+<style>
+  html,body{margin:0;height:100%;background:#eef0ee;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#6b6a72;}
+  #c{display:block;touch-action:none;}
+  .title{position:fixed;left:18px;top:16px;font-size:13px;letter-spacing:3px;
+    opacity:.34;pointer-events:none;z-index:4;}
+  .hint{position:fixed;left:0;right:0;top:20px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.42;pointer-events:none;transition:opacity 1.6s;z-index:4;}
+  .hint.fade{opacity:0;}
+  .counter{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
+    font-size:12px;letter-spacing:2px;opacity:.5;pointer-events:none;z-index:4;}
+  .sound{position:fixed;right:16px;top:16px;
+    background:rgba(255,255,255,.5);color:#7a7882;border:1px solid rgba(120,118,130,.22);
+    border-radius:999px;padding:8px 15px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(6px);z-index:5;transition:.25s;}
+  .sound:hover{border-color:rgba(120,118,130,.45);}
+  .sound.on{border-color:rgba(214,176,120,.85);
+    box-shadow:0 0 0 1px rgba(214,176,120,.5),0 0 14px rgba(214,176,120,.3);
+    color:#9a7a3e;background:rgba(255,250,240,.6);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="title">云 · 心事飘过</div>
+<div class="hint" id="hint">心事来了，像云，飘过就好 — 轻点天空唤一朵，轻点云，轻轻接住它</div>
+<div class="counter" id="counter">今日陪你飘过的云 · 0</div>
+<button class="sound" id="sound">♪</button>
+
+<script>
+(function(){
+  "use strict";
+
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const hintEl = document.getElementById('hint');
+  const counterEl = document.getElementById('counter');
+  const soundBtn = document.getElementById('sound');
+
+  let W = 0, H = 0, dpr = 1;
+  const clouds = [];
+  const ripples = [];
+  const MAXC = 7;
+  let calm = 0;            // 0..1 越久越静，微风越轻
+  let passedCount = 0;     // 今日陪你飘过的云
+  let lastTS = 0, lastSpawn = 0;
+  const SPAWN_EVERY = 5200;
+
+  const CHIME_SUMMON = 659.25; // E5
+  const CHIME_ACK = 523.25;    // C5
+
+  let actx = null, master = null, windGain = null;
+  let soundOn = false;
+
+  /* ---------- 工具 ---------- */
+  function lerp(a, b, t){ return a + (b - a) * t; }
+  function lerpColor(a, b, t){
+    return [Math.round(lerp(a[0],b[0],t)), Math.round(lerp(a[1],b[1],t)), Math.round(lerp(a[2],b[2],t))];
+  }
+  function clamp(v, lo, hi){ return v < lo ? lo : (v > hi ? hi : v); }
+
+  /* ---------- 布局 ---------- */
+  function layout(){
+    var ow = W, oh = H;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = innerWidth; H = innerHeight;
+    cv.width = Math.floor(W * dpr);
+    cv.height = Math.floor(H * dpr);
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var rx = ow > 0 ? W / ow : 1, ry = oh > 0 ? H / oh : 1;
+    for (const cd of clouds){
+      cd.x = clamp(cd.x * rx, 0, W);
+      cd.y = clamp(cd.y * ry, 0, H);
+    }
+  }
+
+  /* ---------- 云朵精灵（预渲染） ---------- */
+  function buildPuffs(R){
+    const n = 5 + (Math.random() * 3 | 0);
+    const puffs = [];
+    const span = R * 1.9;
+    for (let i = 0; i < n; i++){
+      const t = (n === 1) ? 0.5 : i / (n - 1);
+      const dx = (t - 0.5) * span;
+      const dy = -Math.sin(t * Math.PI) * R * 0.5 + (Math.random() - 0.5) * R * 0.2;
+      const r = R * (0.55 + Math.random() * 0.4) * (1 - Math.abs(t - 0.5) * 0.4);
+      puffs.push({ dx: dx, dy: dy, r: r });
+    }
+    return puffs;
+  }
+  function makeSprite(puffs, R, pad){
+    const s = document.createElement('canvas');
+    const sw = Math.ceil((2 * (R + pad)) * dpr);
+    const sh = Math.ceil((2 * (R + pad)) * dpr);
+    s.width = sw; s.height = sh;
+    const c = s.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cx = R + pad, cy = R + pad;
+    // 柔和的下缘阴影，增加体积感
+    for (const p of puffs){
+      const gx = cx + p.dx, gy = cy + p.dy + p.r * 0.2;
+      const g = c.createRadialGradient(gx, gy, 0, gx, gy, p.r);
+      g.addColorStop(0, 'rgba(176,188,205,0.28)');
+      g.addColorStop(1, 'rgba(176,188,205,0)');
+      c.fillStyle = g;
+      c.beginPath(); c.arc(gx, gy, p.r, 0, Math.PI * 2); c.fill();
+    }
+    // 白色绒团
+    for (const p of puffs){
+      const gx = cx + p.dx, gy = cy + p.dy;
+      const g = c.createRadialGradient(gx, gy, 0, gx, gy, p.r);
+      g.addColorStop(0, 'rgba(255,255,255,0.96)');
+      g.addColorStop(0.6, 'rgba(255,255,255,0.86)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g;
+      c.beginPath(); c.arc(gx, gy, p.r, 0, Math.PI * 2); c.fill();
+    }
+    return { canvas: s, w: 2 * (R + pad), h: 2 * (R + pad) };
+  }
+
+  /* ---------- 生成云 ---------- */
+  function mkCloud(x, y, R, sprite, vx, life){
+    return {
+      x: x, y: y, R: R, sprite: sprite,
+      baseVx: vx, vx: vx,
+      alpha: 1, scale: 0, age: 0,
+      state: 'live', held: 0, heldT: 0,
+      bobPhase: Math.random() * 6.28,
+      bobSpeed: 0.4 + Math.random() * 0.5,
+      bobAmp: 6 + Math.random() * 8,
+      life: life, fading: false, dead: false
+    };
+  }
+  function spawnCloud(x, y, byUser){
+    if (clouds.length >= MAXC) return;
+    const R = 30 + Math.random() * 22;
+    const puffs = buildPuffs(R);
+    const sprite = makeSprite(puffs, R, R * 0.7);
+    if (byUser){
+      const cx = clamp(x, R * 1.5, W - R * 1.5);
+      const cy = clamp(y, R * 1.5, H * 0.72);
+      const vx = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 10);
+      clouds.push(mkCloud(cx, cy, R, sprite, vx, 16000 + Math.random() * 12000));
+      tone(CHIME_SUMMON, 0.10, 1.0);
+    } else {
+      const fromLeft = Math.random() < 0.5;
+      const cx = fromLeft ? -R * 2 : W + R * 2;
+      const cy = R * 1.5 + Math.random() * H * 0.5;
+      const vx = fromLeft ? (10 + Math.random() * 12) : -(10 + Math.random() * 12);
+      clouds.push(mkCloud(cx, cy, R, sprite, vx, 22000 + Math.random() * 16000));
+    }
+  }
+
+  /* ---------- 轻轻接住 ---------- */
+  function acknowledge(cd, x, y){
+    if (cd.state === 'held') return;
+    cd.state = 'held';
+    cd.heldT = 1100;
+    cd.vx *= 0.12;
+    calm = Math.min(1, calm + 0.07);
+    ripples.push({ x: x, y: y, t: 0, life: 900 });
+    tone(CHIME_ACK, 0.12, 1.2);
+  }
+
+  /* ---------- 更新 ---------- */
+  function update(dt){
+    const windFactor = 1 - 0.45 * calm;
+    const bobFactor = 1 - 0.4 * calm;
+    for (const cd of clouds){
+      if (cd.scale < 1) cd.scale = Math.min(1, cd.scale + dt / 1800);
+      if (cd.state === 'held'){
+        cd.held = Math.min(1, cd.held + dt / 300);
+        cd.heldT -= dt;
+        if (cd.heldT <= 0){ cd.state = 'live'; cd.vx = cd.baseVx; }
+      } else {
+        cd.held = Math.max(0, cd.held - dt / 600);
+      }
+      cd.x += cd.vx * windFactor * dt / 1000;
+      cd.age += dt;
+      cd.bobPhase += dt / 1000 * cd.bobSpeed;
+      cd.y += Math.sin(cd.bobPhase) * cd.bobAmp * bobFactor * dt / 1000;
+      if (!cd.fading){
+        if (cd.age > cd.life || cd.x < -cd.R * 3 || cd.x > W + cd.R * 3){
+          cd.fading = true;
+        }
+      }
+      if (cd.fading){
+        cd.alpha -= dt / 2500;
+        if (cd.alpha <= 0){ cd.dead = true; passedCount++; }
+      }
+    }
+    for (let i = clouds.length - 1; i >= 0; i--){
+      if (clouds[i].dead) clouds.splice(i, 1);
+    }
+    for (const r of ripples){ r.t += dt; }
+    for (let i = ripples.length - 1; i >= 0; i--){
+      if (ripples[i].t >= ripples[i].life) ripples.splice(i, 1);
+    }
+    calm = Math.max(0, calm - dt / 60000);
+    counterEl.textContent = '今日陪你飘过的云 · ' + passedCount;
+  }
+
+  /* ---------- 绘制 ---------- */
+  function drawSky(){
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#f6efe4');
+    g.addColorStop(0.45, '#ece4ec');
+    const bC = lerpColor([223, 230, 234], [240, 228, 214], calm);
+    g.addColorStop(1, 'rgb(' + bC[0] + ',' + bC[1] + ',' + bC[2] + ')');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+  function drawSun(){
+    const sx = W * 0.82, sy = H * 0.2;
+    const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, Math.max(W, H) * 0.32);
+    sg.addColorStop(0, 'rgba(255,247,224,0.5)');
+    sg.addColorStop(1, 'rgba(255,247,224,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, W, H);
+  }
+  function drawCalm(){
+    const cg = ctx.createRadialGradient(W / 2, H * 0.92, 0, W / 2, H * 0.92, Math.max(W, H) * 0.6);
+    cg.addColorStop(0, 'rgba(255,228,190,' + (0.04 + 0.14 * calm) + ')');
+    cg.addColorStop(1, 'rgba(255,228,190,0)');
+    ctx.fillStyle = cg;
+    ctx.fillRect(0, 0, W, H);
+  }
+  function drawCloud(cd){
+    const sp = cd.sprite;
+    const scale = cd.scale * (1 + 0.02 * Math.sin(cd.bobPhase));
+    ctx.save();
+    ctx.globalAlpha = cd.alpha;
+    if (cd.held > 0){
+      const hr = sp.w * 0.95;
+      const hg = ctx.createRadialGradient(cd.x, cd.y, 0, cd.x, cd.y, hr);
+      hg.addColorStop(0, 'rgba(255,226,186,' + (0.22 * cd.held) + ')');
+      hg.addColorStop(1, 'rgba(255,226,186,0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.arc(cd.x, cd.y, hr, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.translate(cd.x, cd.y);
+    ctx.scale(scale, scale * 0.72);
+    ctx.drawImage(sp.canvas, -sp.w / 2, -sp.h / 2, sp.w, sp.h);
+    ctx.restore();
+  }
+  function drawRipples(){
+    for (const r of ripples){
+      const p = r.t / r.life;
+      const rad = r.life * 0.05 * (1 + p * 2.2);
+      ctx.save();
+      ctx.globalAlpha = (1 - p) * 0.5;
+      ctx.strokeStyle = 'rgba(255,236,200,1)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  function draw(){
+    drawSky();
+    drawSun();
+    drawCalm();
+    for (const cd of clouds) drawCloud(cd);
+    drawRipples();
+  }
+
+  /* ---------- 音频（懒加载，默认静音） ---------- */
+  function ensureAudio(){
+    if (actx) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC();
+      master = actx.createGain();
+      master.gain.value = 0.9;
+      master.connect(actx.destination);
+      const buf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.5;
+      const windSrc = actx.createBufferSource();
+      windSrc.buffer = buf; windSrc.loop = true;
+      const lp = actx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 480;
+      windGain = actx.createGain(); windGain.gain.value = 0;
+      windSrc.connect(lp); lp.connect(windGain); windGain.connect(master);
+      windSrc.start();
+    } catch (e) { actx = null; }
+  }
+  function tone(freq, vol, dur){
+    if (!actx || !soundOn) return;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = freq;
+    const t = actx.currentTime;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  /* ---------- 交互 ---------- */
+  cv.addEventListener('pointerdown', function(e){
+    ensureAudio();
+    if (actx && actx.state === 'suspended') actx.resume();
+    const x = e.clientX, y = e.clientY;
+    let hit = null;
+    for (let i = clouds.length - 1; i >= 0; i--){
+      const cd = clouds[i];
+      if (cd.scale < 0.5) continue;
+      if (Math.abs(x - cd.x) < cd.R * 1.3 && Math.abs(y - cd.y) < cd.R * 0.95){
+        hit = cd; break;
+      }
+    }
+    if (hit) acknowledge(hit, x, y);
+    else spawnCloud(x, y, true);
+  });
+
+  soundBtn.addEventListener('click', function(){
+    ensureAudio();
+    if (actx && actx.state === 'suspended') actx.resume();
+    soundOn = !soundOn;
+    if (actx) windGain.gain.setTargetAtTime(soundOn ? 0.05 : 0, actx.currentTime, 0.3);
+    soundBtn.classList.toggle('on', soundOn);
+    soundBtn.textContent = soundOn ? '♪ 风' : '♪';
+  });
+
+  window.addEventListener('resize', layout);
+
+  /* ---------- 主循环 ---------- */
+  function loop(ts){
+    const dt = Math.min(50, (ts - lastTS) || 16);
+    lastTS = ts;
+    if (ts - lastSpawn > SPAWN_EVERY && clouds.length < MAXC - 1){
+      spawnCloud(0, 0, false);
+      lastSpawn = ts + (Math.random() * 2500 - 1250);
+    }
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  /* ---------- 启动 ---------- */
+  layout();
+  spawnCloud(0, 0, false);
+  spawnCloud(0, 0, false);
+  lastSpawn = performance.now();
+  setTimeout(function(){ hintEl.classList.add('fade'); }, 9000);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

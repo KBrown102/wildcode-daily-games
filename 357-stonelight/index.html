@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>拂石 · 一暖光</title>
+<style>
+  :root{
+    --paper:#f4ecdc; --ink:#4a4036; --ink-soft:#7a6e5c; --accent:#c4553b;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#e7dcc6;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;
+    color:var(--ink);overflow:hidden;}
+  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;}
+  #cv{touch-action:none;display:block;border-radius:16px;box-shadow:0 22px 70px rgba(80,58,32,.20);}
+  #hud{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;
+    padding:18px 16px;max-width:580px;margin:0 auto;left:0;right:0;}
+  .row{display:flex;align-items:center;gap:10px;}
+  .top{justify-content:space-between;}
+  .title{font-size:18px;font-weight:700;letter-spacing:2px;}
+  .title small{display:block;font-size:11px;font-weight:400;color:var(--ink-soft);letter-spacing:1px;margin-top:2px;}
+  .stat{font-size:12px;color:var(--ink-soft);text-align:right;line-height:1.6;
+    background:rgba(255,255,255,.42);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    padding:6px 11px;border-radius:11px;white-space:nowrap;}
+  .meterwrap{pointer-events:none;padding:0 4px;}
+  .meter{height:9px;border-radius:6px;background:rgba(120,100,80,.18);overflow:hidden;width:100%;}
+  .meter > i{display:block;height:100%;width:0;background:linear-gradient(90deg,#d98a5f,var(--accent));border-radius:6px;transition:width .12s linear;}
+  .meterlabel{font-size:11px;color:var(--ink-soft);margin-top:6px;text-align:center;letter-spacing:1px;}
+  .btns{gap:8px;justify-content:center;pointer-events:none;}
+  button{pointer-events:auto;font-family:inherit;font-size:13px;color:var(--ink);
+    background:rgba(255,255,255,.5);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    border:1px solid rgba(120,100,80,.22);border-radius:12px;padding:9px 15px;cursor:pointer;transition:transform .08s,background .15s;}
+  button:active{transform:scale(.94);}
+  .hint{text-align:center;font-size:12px;color:var(--ink-soft);letter-spacing:2px;opacity:.92;}
+  #overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(40,30,18,.30);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+    pointer-events:auto;z-index:5;}
+  .card{background:rgba(249,243,231,.94);border:1px solid rgba(196,85,59,.32);border-radius:22px;
+    padding:30px 28px;max-width:330px;text-align:center;box-shadow:0 24px 70px rgba(60,40,20,.32);}
+  .card .big{font-size:23px;font-weight:700;letter-spacing:3px;margin-bottom:6px;}
+  .card .name{color:var(--accent);font-size:15px;margin-bottom:16px;letter-spacing:1px;}
+  .card .line{font-size:13px;color:var(--ink-soft);line-height:1.8;margin-bottom:22px;}
+  .card .next{background:var(--accent);color:#fff;border:none;font-size:15px;padding:12px 32px;letter-spacing:2px;}
+  .fadefirst{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    pointer-events:none;font-size:15px;color:var(--ink-soft);letter-spacing:6px;transition:opacity .7s;z-index:4;}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+<div id="hud">
+  <div class="row top">
+    <div class="title">拂石 · 一暖光<small>按住拖动，慢慢把石头磨亮</small></div>
+    <div class="stat" id="stat">已点亮 0 块<br>最佳 0 块</div>
+  </div>
+  <div></div>
+  <div class="meterwrap">
+    <div class="meter"><i id="bar"></i></div>
+    <div class="meterlabel" id="meterlabel">这块石的光 · 0%</div>
+  </div>
+  <div class="row btns">
+    <button id="muteBtn">♪ 声音 开</button>
+    <button id="resetBtn">↺ 重磨</button>
+    <button id="skipBtn">下一块 ›</button>
+  </div>
+  <div class="hint">光不在远处，在你手底下。</div>
+</div>
+<div class="fadefirst" id="firstHint">按 住 · 慢 慢 磨</div>
+<div id="overlay"><div class="card">
+  <div class="big">这块石，亮了</div>
+  <div class="name" id="litName"></div>
+  <div class="line" id="litLine"></div>
+  <button class="next" id="nextBtn">下一块 ›</button>
+</div></div>
+
+<script>
+(function(){
+'use strict';
+
+// ============ 基础配置 ============
+var ST = 440;                 // 石面离屏分辨率（正方形）
+var DPR_CAP = 2.6;
+var ACCENT = '#c4553b';
+var INK = '#4a4036';
+var GW = 44;                  // 打磨进度网格
+var CELL = ST / GW;
+var INTERIOR_R = ST * 0.43;   // 仅统计石内网格
+var BRUSH_ST = ST * 0.105;    // 笔刷半径（石面坐标）
+var BRUSH_AMT = 0.055;        // 每次叠加量
+var LIT_THRESH = 0.80;        // 点亮阈值
+
+// ============ 画布与离屏 ============
+var cv = document.getElementById('cv');
+var ctx = cv.getContext('2d');
+function makeCanvas(w,h){ var c=document.createElement('canvas'); c.width=w; c.height=h; return c; }
+var artC = makeCanvas(ST,ST),  artCtx = artC.getContext('2d');
+var shellC = makeCanvas(ST,ST), shellCtx = shellC.getContext('2d');
+var maskC = makeCanvas(ST,ST), maskCtx = maskC.getContext('2d');
+var revC  = makeCanvas(ST,ST), revCtx  = revC.getContext('2d');
+
+// ============ 状态 ============
+var dpr=1, S=0, R=0, cx=0, cy=0, bgGrad=null, blobPath=null;
+var grid = new Float32Array(GW*GW);
+var interior = [];            // 石内网格索引
+var interiorCount = 0;
+var progress = 0;
+var stoneIndex = 0;
+var lit = false, litGlow = 0, litTimer = 0;
+var sessionLit = 0, bestLit = 0;
+var muted = false;
+var dust = [];
+var pen = {x:0,y:0,down:false}, lastPen = {x:0,y:0}, lastApplied = {x:0,y:0};
+var prevFramePen = {x:0,y:0};
+var firstDone = false;
+
+// ============ 随机（按石种固定） ============
+function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; var t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+
+// ============ 石种定义 ============
+var STONES = [
+  {motif:0, name:'年轮石', line:'石头本就有光，只是被日子一圈圈盖住了。'},
+  {motif:1, name:'萌芽石', line:'慢一点，它就自己冒出来了。'},
+  {motif:2, name:'远山石', line:'山不说话，光替它说了。'},
+  {motif:3, name:'涟漪石', line:'你拂过的地方，水都还记得。'},
+  {motif:4, name:'心华石', line:'心里那点光，原来一直开着。'},
+  {motif:5, name:'星绘石', line:'满天的星，都是被你擦亮的。'}
+];
+
+// ============ 生成隐藏光纹（art） ============
+function drawMotif(g, motif, rnd){
+  var c = ST/2;
+  // 暖纸底
+  var bg = g.createRadialGradient(c,c,ST*0.05, c,c,ST*0.62);
+  bg.addColorStop(0,'#fbf4e6'); bg.addColorStop(0.6,'#f3e7cd'); bg.addColorStop(1,'#e9dabb');
+  g.fillStyle=bg; g.fillRect(0,0,ST,ST);
+
+  if(motif===0){ // 年轮
+    for(var i=0;i<15;i++){
+      var r=(i+1)*c*0.058;
+      g.beginPath(); g.arc(c,c,r,0,Math.PI*2);
+      g.strokeStyle='rgba(74,64,54,'+(0.55-i*0.028)+')'; g.lineWidth=2.4; g.stroke();
+    }
+    var cg=g.createRadialGradient(c,c,0,c,c,c*0.18);
+    cg.addColorStop(0,'rgba(196,85,59,0.95)'); cg.addColorStop(1,'rgba(196,85,59,0)');
+    g.fillStyle=cg; g.beginPath(); g.arc(c,c,c*0.18,0,Math.PI*2); g.fill();
+  }
+  else if(motif===1){ // 萌芽
+    g.lineCap='round'; g.lineJoin='round';
+    g.beginPath(); g.moveTo(c, ST*0.93);
+    g.quadraticCurveTo(c-34, ST*0.6, c-6, ST*0.32); g.strokeStyle=INK; g.lineWidth=6; g.stroke();
+    // 叶
+    function leaf(x,y,ang,s){ g.save(); g.translate(x,y); g.rotate(ang);
+      g.beginPath(); g.ellipse(0,0,s,s*0.42,0,0,Math.PI*2);
+      g.fillStyle='rgba(150,120,86,0.85)'; g.fill();
+      g.strokeStyle='rgba(74,64,54,0.5)'; g.lineWidth=1.4; g.stroke(); g.restore(); }
+    leaf(c-26, ST*0.55, -0.7, 34); leaf(c+18, ST*0.46, 0.6, 30); leaf(c-2, ST*0.34, 0.1, 26);
+    var bg2=g.createRadialGradient(c-2,ST*0.30,0,c-2,ST*0.30,40);
+    bg2.addColorStop(0,'rgba(196,85,59,0.95)'); bg2.addColorStop(1,'rgba(196,85,59,0)');
+    g.fillStyle=bg2; g.beginPath(); g.arc(c-2,ST*0.30,40,0,Math.PI*2); g.fill();
+  }
+  else if(motif===2){ // 远山
+    var layers=[{y:0.78,col:'#cdb999'},{y:0.66,col:'#bda079'},{y:0.55,col:'#a8895f'},{y:0.45,col:'#8f7250'}];
+    // 暖阳
+    var sun=g.createRadialGradient(c,ST*0.40,0,c,ST*0.40,ST*0.16);
+    sun.addColorStop(0,'rgba(196,85,59,0.9)'); sun.addColorStop(1,'rgba(196,85,59,0)');
+    g.fillStyle=sun; g.beginPath(); g.arc(c,ST*0.40,ST*0.16,0,Math.PI*2); g.fill();
+    for(var L=0;L<layers.length;L++){
+      var ly=ST*layers[L].y, amp=ST*0.05*(1+L*0.25);
+      g.beginPath(); g.moveTo(0,ST); g.lineTo(0,ly);
+      for(var x=0;x<=ST;x+=20){
+        var yy=ly - Math.sin(x*0.013 + L*1.3)*amp - Math.sin(x*0.031+L)*amp*0.4;
+        g.lineTo(x,yy);
+      }
+      g.lineTo(ST,ST); g.closePath(); g.fillStyle=layers[L].col; g.fill();
+    }
+  }
+  else if(motif===3){ // 涟漪
+    for(var i=0;i<13;i++){
+      var r=(i+1)*c*0.066;
+      g.beginPath(); g.arc(c,c,r,0,Math.PI*2);
+      g.strokeStyle='rgba(74,64,54,'+(0.5-i*0.03)+')'; g.lineWidth=1.8; g.stroke();
+    }
+    var cg3=g.createRadialGradient(c,c,0,c,c,c*0.22);
+    cg3.addColorStop(0,'rgba(196,85,59,0.92)'); cg3.addColorStop(1,'rgba(196,85,59,0)');
+    g.fillStyle=cg3; g.beginPath(); g.arc(c,c,c*0.22,0,Math.PI*2); g.fill();
+  }
+  else if(motif===4){ // 心华（花）
+    var petals=8;
+    for(var p=0;p<petals;p++){
+      g.save(); g.translate(c,c); g.rotate(p/petals*Math.PI*2);
+      g.beginPath(); g.ellipse(0,-c*0.30,c*0.12,c*0.26,0,0,Math.PI*2);
+      g.fillStyle='rgba(210,180,138,0.85)'; g.fill();
+      g.strokeStyle='rgba(74,64,54,0.4)'; g.lineWidth=1.3; g.stroke(); g.restore();
+    }
+    var cg4=g.createRadialGradient(c,c,0,c,c,c*0.20);
+    cg4.addColorStop(0,'rgba(196,85,59,0.98)'); cg4.addColorStop(1,'rgba(196,85,59,0)');
+    g.fillStyle=cg4; g.beginPath(); g.arc(c,c,c*0.20,0,Math.PI*2); g.fill();
+  }
+  else { // 星绘
+    var pts=[]; var n=15;
+    for(var k=0;k<n;k++){ var a=rnd()*Math.PI*2, rr=ST*0.10 + rnd()*ST*0.34;
+      pts.push([c+Math.cos(a)*rr, c+Math.sin(a)*rr, rnd()]); }
+    g.strokeStyle='rgba(74,64,54,0.28)'; g.lineWidth=1.2;
+    for(var s=0;s<pts.length;s++){ var nx=pts[(s+1)%pts.length];
+      g.beginPath(); g.moveTo(pts[s][0],pts[s][1]); g.lineTo(nx[0],nx[1]); g.stroke(); }
+    for(var q=0;q<pts.length;q++){
+      var big = q===0;
+      g.beginPath(); g.arc(pts[q][0],pts[q][1], big?7:3.2, 0, Math.PI*2);
+      g.fillStyle = big?ACCENT:'rgba(74,64,54,0.8)'; g.fill();
+    }
+    if(pts.length){ var cg5=g.createRadialGradient(pts[0][0],pts[0][1],0,pts[0][0],pts[0][1],26);
+      cg5.addColorStop(0,'rgba(196,85,59,0.85)'); cg5.addColorStop(1,'rgba(196,85,59,0)');
+      g.fillStyle=cg5; g.beginPath(); g.arc(pts[0][0],pts[0][1],26,0,Math.PI*2); g.fill(); }
+  }
+}
+
+// ============ 生成尘壳（shell，不透明） ============
+function drawShell(g, rnd){
+  g.fillStyle='#b6ac9a'; g.fillRect(0,0,ST,ST);
+  // 颗粒噪点
+  for(var i=0;i<ST*ST/22;i++){
+    var x=rnd()*ST, y=rnd()*ST, s=rnd()*2.2+0.4;
+    var v=rnd();
+    g.fillStyle = v<0.5 ? 'rgba(90,80,64,'+(0.05+rnd()*0.10)+')' : 'rgba(232,224,206,'+(0.05+rnd()*0.12)+')';
+    g.fillRect(x,y,s,s);
+  }
+  // 裂纹
+  g.strokeStyle='rgba(70,60,46,0.22)'; g.lineWidth=1.1;
+  for(var c=0;c<5;c++){
+    g.beginPath(); var x0=rnd()*ST, y0=rnd()*ST; g.moveTo(x0,y0);
+    for(var s2=0;s2<6;s2++){ x0+=(rnd()-0.5)*ST*0.3; y0+=(rnd()-0.5)*ST*0.3; g.lineTo(x0,y0); }
+    g.stroke();
+  }
+  // 顶部受光
+  var lg=g.createLinearGradient(0,0,0,ST);
+  lg.addColorStop(0,'rgba(255,250,238,0.30)'); lg.addColorStop(0.45,'rgba(255,250,238,0)');
+  lg.addColorStop(1,'rgba(60,50,36,0.18)');
+  g.fillStyle=lg; g.fillRect(0,0,ST,ST);
+}
+
+// ============ 不规则石形路径 ============
+function buildBlob(ccx,ccy,baseR){
+  var p=new Path2D(), N=56;
+  for(var i=0;i<=N;i++){
+    var t=i/N*Math.PI*2;
+    var rr=baseR*(1 + 0.035*Math.sin(5*t+0.7) + 0.025*Math.sin(3*t+1.9) + 0.018*Math.sin(7*t+3.1));
+    var x=ccx+Math.cos(t)*rr, y=ccy+Math.sin(t)*rr;
+    if(i===0) p.moveTo(x,y); else p.lineTo(x,y);
+  }
+  p.closePath(); return p;
+}
+
+// ============ 载入一块石 ============
+function loadStone(i){
+  var def = STONES[i % STONES.length];
+  var rnd = mulberry32(1000 + i*97);
+  artCtx.clearRect(0,0,ST,ST); drawMotif(artCtx, def.motif, rnd);
+  shellCtx.clearRect(0,0,ST,ST); drawShell(shellCtx, rnd);
+  maskCtx.clearRect(0,0,ST,ST);
+  grid = new Float32Array(GW*GW);
+  progress = 0; lit=false; litGlow=0; litTimer=0; dust.length=0;
+  currentName = def.name; currentLine = def.line;
+  hideOverlay();
+  updateHUD();
+}
+
+// ============ 打磨叠加 ============
+function addPolish(lx, ly, amt){
+  // mask：累加（lighter 饱和到 1）
+  maskCtx.globalCompositeOperation='lighter';
+  var g=maskCtx.createRadialGradient(lx,ly,0,lx,ly,BRUSH_ST);
+  g.addColorStop(0,'rgba(255,255,255,'+amt+')'); g.addColorStop(1,'rgba(255,255,255,0)');
+  maskCtx.fillStyle=g; maskCtx.beginPath(); maskCtx.arc(lx,ly,BRUSH_ST,0,Math.PI*2); maskCtx.fill();
+  maskCtx.globalCompositeOperation='source-over';
+  // grid
+  var minx=Math.max(0,Math.floor((lx-BRUSH_ST)/CELL)), maxx=Math.min(GW-1,Math.floor((lx+BRUSH_ST)/CELL));
+  var miny=Math.max(0,Math.floor((ly-BRUSH_ST)/CELL)), maxy=Math.min(GW-1,Math.floor((ly+BRUSH_ST)/CELL));
+  for(var gy=miny;gy<=maxy;gy++) for(var gx=minx;gx<=maxx;gx++){
+    var idx=gy*GW+gx; if(interior.indexOf(idx)<0) continue;
+    var dx=(gx+0.5)*CELL-lx, dy=(gy+0.5)*CELL-ly, d=Math.sqrt(dx*dx+dy*dy);
+    if(d<=BRUSH_ST){ var f=1-d/BRUSH_ST; grid[idx]=Math.min(1,grid[idx]+amt*f); }
+  }
+}
+function computeProgress(){
+  var s=0; for(var k=0;k<interior.length;k++) s+=grid[interior[k]];
+  return s/interiorCount;
+}
+
+// ============ 金粉粒子 ============
+function spawnDust(lx,ly,n){
+  for(var k=0;k<n;k++){
+    if(dust.length>150) break;
+    dust.push({x:lx,y:ly,vx:(Math.random()-0.5)*1.4,vy:-Math.random()*1.8-0.3,life:1,
+      r:Math.random()*1.8+0.8});
+  }
+}
+function updateDust(){
+  for(var i=dust.length-1;i>=0;i--){
+    var d=dust[i]; d.x+=d.vx; d.y+=d.vy; d.vy+=0.02; d.life-=0.018;
+    if(d.life<=0) dust.splice(i,1);
+  }
+}
+
+// ============ 坐标换算 ============
+function stageToLocal(sx,sy){ return { x:(sx-(cx-R))/(2*R)*ST, y:(sy-(cy-R))/(2*R)*ST }; }
+
+// ============ 音频 ============
+var actx=null, master=null, noiseGain=null, noiseFilter=null, frictionOn=false;
+var PENTA=[392.00,440.00,523.25,587.33,659.25]; // G A C D E
+function initAudio(){
+  if(actx) return;
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
+    actx=new AC();
+    master=actx.createGain(); master.gain.value=muted?0:0.9; master.connect(actx.destination);
+    var len=Math.floor(actx.sampleRate*1.0);
+    var buf=actx.createBuffer(1,len,actx.sampleRate); var dd=buf.getChannelData(0);
+    for(var i=0;i<len;i++) dd[i]=Math.random()*2-1;
+    var src=actx.createBufferSource(); src.buffer=buf; src.loop=true;
+    noiseFilter=actx.createBiquadFilter(); noiseFilter.type='bandpass'; noiseFilter.frequency.value=1050; noiseFilter.Q.value=0.6;
+    noiseGain=actx.createGain(); noiseGain.gain.value=0;
+    src.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(master); src.start();
+  }catch(e){ actx=null; }
+}
+function setFriction(v){
+  if(!actx) return;
+  var g=Math.min(0.07, v*0.07);
+  noiseGain.gain.setTargetAtTime(g, actx.currentTime, 0.04);
+  noiseFilter.frequency.setTargetAtTime(850+v*1400, actx.currentTime, 0.06);
+}
+function tone(freq, t0, dur, vol, type){
+  if(!actx||muted) return;
+  var o=actx.createOscillator(), g=actx.createGain();
+  o.type=type||'sine'; o.frequency.value=freq; o.connect(g); g.connect(master);
+  var t=actx.currentTime+(t0||0);
+  g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(vol||0.16,t+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+  o.start(t); o.stop(t+(dur||0.5)+0.05);
+}
+function litArpeggio(){ for(var i=0;i<PENTA.length;i++) tone(PENTA[i], i*0.11, 0.7, 0.2, 'sine'); tone(PENTA[2]*2, 0.6, 0.9, 0.12, 'triangle'); }
+function milestoneNote(step){ tone(PENTA[step%PENTA.length], 0, 0.4, 0.10, 'sine'); }
+
+// ============ 尺寸 ============
+function resize(){
+  var w=window.innerWidth, h=window.innerHeight;
+  dpr=Math.min(DPR_CAP, window.devicePixelRatio||1);
+  S=Math.floor(Math.min(w, h)*0.86);
+  if(S<280) S=Math.max(220, Math.min(w,h)-40);
+  cv.style.width=S+'px'; cv.style.height=S+'px';
+  cv.width=Math.floor(S*dpr); cv.height=Math.floor(S*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  cx=S/2; cy=S/2; R=S*0.46;
+  bgGrad=ctx.createRadialGradient(cx,cy*0.92,S*0.1, cx,cy,S*0.72);
+  bgGrad.addColorStop(0,'#f7f0e2'); bgGrad.addColorStop(0.7,'#ece1ca'); bgGrad.addColorStop(1,'#e2d6bd');
+  blobPath=buildBlob(cx,cy,R*0.92);
+}
+window.addEventListener('resize', resize);
+
+// ============ 输入 ============
+function getPos(e){
+  var r=cv.getBoundingClientRect();
+  var t = (e.touches&&e.touches[0]) ? e.touches[0] : (e.changedTouches&&e.changedTouches[0]) ? e.changedTouches[0] : e;
+  return {x:t.clientX-r.left, y:t.clientY-r.top};
+}
+function onDown(e){
+  e.preventDefault(); initAudio(); if(actx&&actx.state==='suspended') actx.resume();
+  if(!firstDone){ firstDone=true; var fh=document.getElementById('firstHint'); fh.style.opacity='0'; }
+  var p=getPos(e); pen.x=p.x; pen.y=p.y; pen.down=true; lastApplied.x=p.x; lastApplied.y=p.y; prevFramePen.x=p.x; prevFramePen.y=p.y;
+}
+function onMove(e){ if(!pen.down) return; e.preventDefault(); var p=getPos(e); pen.x=p.x; pen.y=p.y; }
+function onUp(e){ if(!pen.down) return; pen.down=false; setFriction(0); }
+cv.addEventListener('pointerdown', onDown);
+cv.addEventListener('pointermove', onMove);
+window.addEventListener('pointerup', onUp);
+window.addEventListener('pointercancel', onUp);
+
+// ============ HUD ============
+var barEl=document.getElementById('bar'), meterLabel=document.getElementById('meterlabel'),
+    statEl=document.getElementById('stat'), overlay=document.getElementById('overlay'),
+    litName=document.getElementById('litName'), litLine=document.getElementById('litLine');
+var currentName='', currentLine='';
+function updateHUD(){
+  barEl.style.width=Math.round(progress*100)+'%';
+  meterLabel.textContent='这块石的光 · '+Math.round(progress*100)+'%';
+  statEl.innerHTML='已点亮 '+sessionLit+' 块<br>最佳 '+bestLit+' 块';
+}
+function showOverlay(){
+  litName.textContent=currentName; litLine.textContent=currentLine;
+  overlay.style.display='flex';
+}
+function hideOverlay(){ overlay.style.display='none'; }
+
+// ============ 触发点亮 ============
+function triggerLit(){
+  lit=true;
+  // 整块石磨亮
+  maskCtx.globalCompositeOperation='source-over';
+  maskCtx.fillStyle='rgba(255,255,255,1)'; maskCtx.fillRect(0,0,ST,ST);
+  for(var k=0;k<interior.length;k++) grid[interior[k]]=1;
+  progress=1;
+  litArpeggio();
+  // 金粉爆发
+  for(var i=0;i<90;i++){
+    var a=Math.random()*Math.PI*2, sp=Math.random()*3+0.5;
+    dust.push({x:ST/2,y:ST/2,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-0.6,life:1,r:Math.random()*2.4+1});
+  }
+  sessionLit++; if(sessionLit>bestLit){ bestLit=sessionLit; try{localStorage.setItem('stonelight_best',bestLit);}catch(e){} }
+  updateHUD();
+  litTimer=setTimeout(showOverlay, 1150);
+}
+
+// ============ 主循环 ============
+var lastMilestone=0;
+function frame(){
+  // 打磨插值
+  if(pen.down && !lit){
+    var dx=pen.x-lastApplied.x, dy=pen.y-lastApplied.y, dist=Math.sqrt(dx*dx+dy*dy);
+    var sp = Math.sqrt(Math.pow(pen.x-prevFramePen.x,2)+Math.pow(pen.y-prevFramePen.y,2));
+    if(dist>0.5){
+      setFriction(Math.min(1, sp/(S*0.04)));
+      var steps=Math.max(1, Math.ceil(dist/(R*0.045)));
+      for(var s2=1;s2<=steps;s2++){
+        var tx=lastApplied.x+dx*(s2/steps), ty=lastApplied.y+dy*(s2/steps);
+        var loc=stageToLocal(tx,ty);
+        addPolish(loc.x, loc.y, BRUSH_AMT);
+        if(Math.random()<0.5) spawnDust(loc.x, loc.y, 1);
+      }
+      lastApplied.x=pen.x; lastApplied.y=pen.y;
+    } else { setFriction(0); }
+  }
+  prevFramePen.x=pen.x; prevFramePen.y=pen.y;
+
+  if(!lit){
+    var np=computeProgress();
+    if(np>progress+0.0005){
+      var ms=Math.floor(np/0.2);
+      if(ms>lastMilestone){ lastMilestone=ms; milestoneNote(ms); }
+      progress=np;
+      meterLabel.textContent='这块石的光 · '+Math.round(progress*100)+'%';
+      barEl.style.width=Math.round(progress*100)+'%';
+    }
+    if(progress>=LIT_THRESH) triggerLit();
+  } else {
+    litGlow=Math.min(1, litGlow+0.02);
+  }
+
+  updateDust();
+
+  // ===== 绘制 =====
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,S,S);
+  ctx.fillStyle=bgGrad; ctx.fillRect(0,0,S,S);
+
+  // 投影
+  ctx.save();
+  var sh=ctx.createRadialGradient(cx,cy+R*0.5,R*0.2, cx,cy+R*0.62,R*1.1);
+  sh.addColorStop(0,'rgba(60,42,22,0.22)'); sh.addColorStop(1,'rgba(60,42,22,0)');
+  ctx.fillStyle=sh; ctx.beginPath(); ctx.ellipse(cx,cy+R*0.55,R*0.92,R*0.30,0,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+
+  // 石面
+  ctx.save();
+  ctx.clip(blobPath);
+  // 尘壳
+  ctx.drawImage(shellC, cx-R, cy-R, 2*R, 2*R);
+  // 揭示光纹
+  revCtx.clearRect(0,0,ST,ST);
+  revCtx.globalCompositeOperation='source-over';
+  revCtx.drawImage(artC,0,0);
+  revCtx.globalCompositeOperation='destination-in';
+  revCtx.drawImage(maskC,0,0);
+  revCtx.globalCompositeOperation='source-over';
+  ctx.drawImage(revC, cx-R, cy-R, 2*R, 2*R);
+
+  // 点亮暖光晕
+  if(litGlow>0){
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    var gl=ctx.createRadialGradient(cx,cy,R*0.1, cx,cy,R*0.95);
+    gl.addColorStop(0,'rgba(196,85,59,'+(0.35*litGlow)+')');
+    gl.addColorStop(0.5,'rgba(196,85,59,'+(0.16*litGlow)+')');
+    gl.addColorStop(1,'rgba(196,85,59,0)');
+    ctx.fillStyle=gl; ctx.fillRect(cx-R,cy-R,2*R,2*R);
+    ctx.restore();
+  }
+
+  // 笔触湿润高光
+  if(pen.down && !lit){
+    var lp=stageToLocal(pen.x,pen.y);
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    var hl=ctx.createRadialGradient(pen.x,pen.y,0,pen.x,pen.y,R*0.18);
+    hl.addColorStop(0,'rgba(255,246,228,0.18)'); hl.addColorStop(1,'rgba(255,246,228,0)');
+    ctx.fillStyle=hl; ctx.beginPath(); ctx.arc(pen.x,pen.y,R*0.18,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // 金粉
+  for(var i=0;i<dust.length;i++){
+    var d=dust[i];
+    ctx.fillStyle='rgba(214,170,110,'+(d.life*0.85)+')';
+    ctx.beginPath(); ctx.arc(cx-R+(d.x/ST)*2*R, cy-R+(d.y/ST)*2*R, d.r, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+
+  // 石缘
+  ctx.save();
+  ctx.strokeStyle='rgba(74,64,54,0.28)'; ctx.lineWidth=2; ctx.stroke(blobPath);
+  ctx.strokeStyle='rgba(255,250,238,0.35)'; ctx.lineWidth=1; ctx.stroke(blobPath);
+  ctx.restore();
+
+  requestAnimationFrame(frame);
+}
+
+// ============ 控制按钮 ============
+document.getElementById('muteBtn').addEventListener('click', function(){
+  muted=!muted; this.textContent= muted?'♪ 声音 关':'♪ 声音 开';
+  if(master) master.gain.setTargetAtTime(muted?0:0.9, actx.currentTime, 0.05);
+  try{ localStorage.setItem('stonelight_mute', muted?'1':'0'); }catch(e){}
+});
+document.getElementById('resetBtn').addEventListener('click', function(){ loadStone(stoneIndex); lastMilestone=0; });
+document.getElementById('skipBtn').addEventListener('click', function(){ stoneIndex++; loadStone(stoneIndex); lastMilestone=0; });
+document.getElementById('nextBtn').addEventListener('click', function(){ stoneIndex++; loadStone(stoneIndex); lastMilestone=0; });
+
+// ============ 初始化 ============
+function init(){
+  try{ bestLit=parseInt(localStorage.getItem('stonelight_best')||'0',10)||0; }catch(e){ bestLit=0; }
+  try{ muted = localStorage.getItem('stonelight_mute')==='1'; }catch(e){ muted=false; }
+  var mb=document.getElementById('muteBtn'); mb.textContent= muted?'♪ 声音 关':'♪ 声音 开';
+  // 石内网格
+  for(var gy=0;gy<GW;gy++) for(var gx=0;gx<GW;gx++){
+    var dx=(gx+0.5)*CELL-ST/2, dy=(gy+0.5)*CELL-ST/2;
+    if(Math.sqrt(dx*dx+dy*dy)<=INTERIOR_R){ interior.push(gy*GW+gx); }
+  }
+  interiorCount=interior.length;
+  resize();
+  loadStone(0);
+  requestAnimationFrame(frame);
+}
+init();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>近 · 慢慢靠近就好</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#070a14;}
+  *{-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;cursor:pointer;}
+  /* 静态暗角：CSS 合成层，避免每帧整屏重绘 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+       background:radial-gradient(120% 100% at 50% 46%,rgba(0,0,0,0) 38%,rgba(0,0,0,.55) 100%);
+       opacity:.5;transition:opacity .9s ease;}
+  /* 终章浮层 */
+  #fin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 8vw;}
+  #fin .fin-in{color:#ffe7c4;font:300 clamp(18px,4.2vw,30px)/2 "Songti SC","STSong",serif;
+       letter-spacing:.12em;text-shadow:0 0 22px rgba(255,200,140,.45);white-space:pre-line;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        flex-direction:column;gap:22px;background:radial-gradient(120% 120% at 50% 40%,#13111c,#05050b);
+        transition:opacity .9s ease;z-index:5;}
+  #mask h1{margin:0;color:#f3e6d2;font:300 clamp(27px,7vw,50px)/1.3 "Songti SC","STSong",serif;
+        letter-spacing:.18em;text-shadow:0 0 30px rgba(255,200,150,.35);}
+  #mask p{margin:0;max-width:560px;color:#b9b2a8;font:300 clamp(14px,3.4vw,17px)/2 "Songti SC","STSong",serif;
+        letter-spacing:.05em;padding:0 22px;text-align:center;white-space:pre-line;}
+  #bStart{margin-top:6px;padding:13px 40px;border:1px solid rgba(255,210,160,.45);border-radius:40px;
+        background:rgba(255,200,150,.08);color:#ffe7c4;font:300 16px/1 "Songti SC","STSong",serif;
+        letter-spacing:.28em;cursor:pointer;transition:.35s;}
+  #bStart:hover{background:rgba(255,200,150,.18);}
+  /* 顶部控制：仅「重新开始」，fixed 右上角 */
+  #restart{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:4;
+        padding:8px 16px;border:1px solid rgba(255,210,160,.28);border-radius:30px;
+        background:rgba(20,20,30,.35);color:#cdc6ba;font:300 13px/1 "Songti SC","STSong",serif;
+        letter-spacing:.16em;cursor:pointer;backdrop-filter:blur(4px);}
+  #restart:hover{color:#ffe7c4;border-color:rgba(255,210,160,.5);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="fin"><div class="fin-in"></div></div>
+<div id="mask">
+  <h1>近 · 慢慢靠近就好</h1>
+  <p>夜色里有一团温吞的微光，缩着，还没完全信你。\n你不需要一下子扑上去——把指尖轻轻挪近它，停在那儿。\n靠得近、停得久，它就一点点亮起来。\n你动得太急，它会缩一下；别慌，它会自己缓回来。</p>
+  <button id="bStart">轻轻开始</button>
+</div>
+<button id="restart">重新开始</button>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 常量 ---------- */
+const GOAL       = 0.90;   // 信任攒够，触发终章
+const FIN_IDLE   = 3;      // 暖满 + 安静待一会儿
+const EGG_T      = 16;     // 闲置多少秒触发彩蛋
+const EGG_NUDGE  = 0.04;   // 彩蛋：你只是静静在，它多信你一点点
+const MAX_MOTES  = 26;     // 光尘上限
+const WARM_C     = [255,206,150];  // 信任后的暖
+const COOL_C     = [150,170,200];  // 还戒备着的冷
+const CORE_C     = [255,244,224];
+const TRUST_EASE = 0.55;   // 信任缓动（慢 = 慢热）
+const SPEED_T    = 720;    // 多快算「扑太猛」（×s）
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){t=clamp(t,0,1);return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgb(c){return 'rgb('+c[0]+','+c[1]+','+c[2]+')';}
+function rgba(c,a){return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+function lerp(a,b,t){return a+(b-a)*t;}
+
+/* ---------- DOM ---------- */
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const mask = document.getElementById('mask');
+const bStart = document.getElementById('bStart');
+const fin  = document.getElementById('fin');
+const finIn= fin.querySelector('.fin-in');
+const restart = document.getElementById('restart');
+
+let W=0,H=0,DPR=1;
+let S=null;
+let mx=0,my=0;            // 跨 handler 共享指针坐标（防首点 ReferenceError）
+let marginX=0;
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return {
+    started:false,
+    t0:0,
+    trust:0,            // 当前信任 0..1（缓动）
+    fin:{show:false,t:0},
+    finIdle:0,
+    br:Math.random()*7,// 呼吸相位
+    motes:[],
+    rings:[],
+    spawnT:0,
+    idleT:0,
+    pmx:0, pmy:0,       // 上一帧指针位置（算速度）
+    speed:0,
+    startled:0,         // 被扑太猛的轻微退缩反馈（视觉）
+    lastTone:0,
+    pw:0, ph:0,
+    s:1
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零依赖） ---------- */
+let AC=null, master=null;
+function initAudio(){
+  if(AC) return;
+  try{
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if(!Ctor) return;
+    AC = new Ctor();
+    master = AC.createGain();
+    master.gain.value = 0.42;
+    master.connect(AC.destination);
+    if(AC.resume) AC.resume();
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,vol,type){
+  if(!AC) return;
+  try{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    const t=AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.18,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+function chime(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  const sc=[294,330,392,440,523];
+  tone(sc[(Math.random()*sc.length)|0],0.6,0.10,'sine');
+}
+function finTone(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  tone(262,0.8,0.09,'sine');
+  tone(349,1.0,0.05,'sine');
+}
+
+/* ---------- 布局（resize 重算一切） ---------- */
+function layout(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  const ow=S.pw||window.innerWidth, oh=S.ph||window.innerHeight;
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.s = Math.max(0.7, Math.min(W,H)/820);
+  marginX = Math.max(30, W*0.10);
+  if(S.pw && S.ph && S.pw>0){
+    const rx=W/ow, ry=H/oh;
+    for(const m of S.motes){ m.x*=rx; m.y*=ry; }
+    mx*=rx; my*=ry;
+  }
+  S.pw=W; S.ph=H;
+}
+
+/* ---------- 几何（每帧现算，rule 9） ---------- */
+function geo(){
+  const cx=W*0.5;
+  const oy=H*0.46;
+  const r=(20+1.6*Math.sin(S.br*0.8))*S.s;
+  return {cx, oy, r, range:Math.min(W,H)*0.60*S.s};
+}
+
+/* ---------- 元素生成 ---------- */
+function spawnMote(){
+  if(S.motes.length>=MAX_MOTES) return;
+  const g=geo();
+  const ang=Math.random()*7, rad=(30+Math.random()*120)*S.s;
+  S.motes.push({x:g.cx+Math.cos(ang)*rad, y:g.oy+Math.sin(ang)*rad*0.7,
+                vx:(Math.random()-0.5)*5*S.s, vy:(Math.random()-0.5)*5*S.s,
+                r:1.4+Math.random()*2.0, ph:Math.random()*7});
+}
+function addRing(x,y,maxR,col){
+  if(S.rings.length>=18) S.rings.shift();
+  S.rings.push({x:x,y:y,r:4,maxR:maxR,life:1.1,col:col});
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  S.t0 += dt;
+  S.br += dt*1.0;
+
+  if(!S.started){ stepRings(dt); return; }
+
+  const g=geo();
+
+  // 指针速度（每帧由位置差推算）
+  let dx=mx-S.pmx, dy=my-S.pmy;
+  S.speed = Math.hypot(dx,dy)/Math.max(dt,1/120);
+  S.pmx=mx; S.pmy=my;
+  const speedNorm = clamp(S.speed/(SPEED_T*S.s),0,1);
+
+  // 靠近程度：离微光越近越「在场」
+  const dist = Math.hypot(mx-g.cx, my-g.oy);
+  const close = clamp(1 - dist/g.range, 0, 1);
+
+  // 信任的「舒适度」：靠得近、停得稳 → 高；扑太猛 → 缩一下（幅度小，会缓回）
+  let comfort = close*(1 - 0.80*speedNorm) - 0.04;
+  comfort = clamp(comfort, 0, 1);
+  if(comfort < S.trust - 0.02 && speedNorm>0.45){
+    S.startled = Math.min(1, S.startled + dt*2.5);   // 轻微的缩一下
+  } else {
+    S.startled = Math.max(0, S.startled - dt*1.6);
+  }
+
+  // 信任缓动：慢热 —— 攒得慢、退得也慢
+  S.trust += (comfort - S.trust) * Math.min(1, dt*TRUST_EASE);
+
+  // 光尘：信任越高，身边越亮越多（封顶）
+  S.spawnT += dt;
+  const target=Math.floor(S.trust*MAX_MOTES);
+  if(S.motes.length<target && S.spawnT>=0){
+    if(Math.random()<0.04) spawnMote();
+  }
+  for(const m of S.motes){
+    m.x+=m.vx*dt; m.y+=m.vy*dt;
+    if(m.x<marginX){m.x=marginX;m.vx*=-1;}
+    if(m.x>W-marginX){m.x=W-marginX;m.vx*=-1;}
+    if(m.y<H*0.12){m.y=H*0.12;m.vy*=-1;}
+    if(m.y>H*0.90){m.y=H*0.90;m.vy*=-1;}
+  }
+
+  // 终章：信任够 + 你在它身边安静待着（速度低）
+  if(S.started && !S.fin.show){
+    if(S.trust>=GOAL && speedNorm<0.25){
+      S.finIdle += dt;
+      if(S.finIdle>FIN_IDLE){ S.fin.show=true; S.fin.t=0; showFin(); }
+    } else S.finIdle=0;
+  }
+  if(S.fin.show) S.fin.t += dt;
+
+  // 闲置彩蛋：你只是静静在，它也多信你一点点（解耦 idle，离场归零）
+  if(S.idleT!==undefined) S.idleT += dt;
+  if(S.started && !S.fin.show && S.idleT>EGG_T){
+    S.idleT=0;
+    S.trust = clamp(S.trust + EGG_NUDGE, 0, 1);
+    spawnMote();
+  }
+
+  stepRings(dt);
+}
+function stepRings(dt){
+  for(let i=S.rings.length-1;i>=0;i--){
+    const r=S.rings[i];
+    r.r += (r.maxR-r.r)*Math.min(1,dt*3);
+    r.life -= dt;
+    if(r.life<=0) S.rings.splice(i,1);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  const t=S.trust;
+  const g=geo();
+
+  // 背景：戒备的冷夜 ↔ 信任后的微暖夜
+  const top=mix([14,18,34],[40,33,46],t);
+  const bot=mix([7,9,16],[22,17,26],t);
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0, rgb(top));
+  bg.addColorStop(1, rgb(bot));
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);   // 首行硬清屏
+
+  // 中心暖晕：随信任慢慢涨起
+  const breathe=1+0.04*Math.sin(S.br);
+  const R=(18+70*t)*S.s*breathe;
+  if(R>1){
+    const lgrd=ctx.createRadialGradient(g.cx,g.oy,0,g.cx,g.oy,R*3.0);
+    lgrd.addColorStop(0, rgba(WARM_C, 0.10+0.24*t));
+    lgrd.addColorStop(0.5, rgba([255,190,150],0.05*(0.4+0.6*t)));
+    lgrd.addColorStop(1, rgba([255,190,150],0));
+    ctx.fillStyle=lgrd; ctx.beginPath(); ctx.arc(g.cx,g.oy,R*3.0,0,7); ctx.fill();
+  }
+
+  // 微光（那个还没完全信你的）：核心 + 随信任舒展的柔瓣
+  const orbCol=mix(COOL_C,WARM_C,t);
+  const shrink = 1 - 0.10*S.startled;       // 被扑太猛时轻轻缩一下
+  const rr=g.r*shrink;
+  const gg=ctx.createRadialGradient(g.cx,g.oy,0,g.cx,g.oy,rr*3.6);
+  gg.addColorStop(0, rgba(orbCol, 0.55+0.30*t));
+  gg.addColorStop(0.5, rgba(orbCol, 0.18+0.12*t));
+  gg.addColorStop(1, rgba(orbCol,0));
+  ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(g.cx,g.oy,rr*3.6,0,7); ctx.fill();
+  ctx.fillStyle=rgba(CORE_C, 0.55+0.35*t);
+  ctx.beginPath(); ctx.arc(g.cx,g.oy,rr,0,7); ctx.fill();
+
+  // 舒展的柔瓣：信任越高，越多、越长（像慢慢展开）
+  const petals = Math.floor(t*9);
+  if(petals>0){
+    ctx.lineCap='round';
+    ctx.strokeStyle=rgba(orbCol, 0.30+0.25*t);
+    ctx.lineWidth=(2.2+1.4*t)*S.s;
+    for(let i=0;i<petals;i++){
+      const a = (i/petals)*7 + S.br*0.15;
+      const len=(14+40*t)*S.s*breathe;
+      ctx.beginPath();
+      ctx.moveTo(g.cx+Math.cos(a)*rr, g.oy+Math.sin(a)*rr);
+      ctx.lineTo(g.cx+Math.cos(a)*(rr+len), g.oy+Math.sin(a)*(rr+len));
+      ctx.stroke();
+    }
+  }
+
+  // 光尘
+  for(const m of S.motes){
+    const tw=0.5+0.5*Math.sin(S.t0*1.2+m.ph);
+    const rr2=m.r*S.s;
+    const mg=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,rr2*3);
+    mg.addColorStop(0, rgba(WARM_C, 0.25+0.30*tw));
+    mg.addColorStop(1, rgba(WARM_C,0));
+    ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(m.x,m.y,rr2*3,0,7); ctx.fill();
+  }
+
+  // 指尖「自己」：靠近时更亮、被接纳（只有开始后才画）
+  if(S.started){
+    const dg=geo();
+    const pd = Math.hypot(mx-dg.cx,my-dg.oy);
+    const near = clamp(1 - pd/(dg.range*1.4), 0, 1);
+    const selfCol=mix([150,170,200],[255,224,190],near);
+    const ps=ctx.createRadialGradient(mx,my,0,mx,my,16*S.s);
+    ps.addColorStop(0, rgba(selfCol, 0.35+0.35*near));
+    ps.addColorStop(1, rgba(selfCol,0));
+    ctx.fillStyle=ps; ctx.beginPath(); ctx.arc(mx,my,16*S.s,0,7); ctx.fill();
+    ctx.fillStyle=rgba(CORE_C, 0.22+0.30*near);
+    ctx.beginPath(); ctx.arc(mx,my,3.2*S.s,0,7); ctx.fill();
+  }
+
+  // 进度弧：攒了多少信任
+  if(t>0.001){
+    const ar=g.r+12*S.s;
+    ctx.strokeStyle=rgba(CORE_C,0.45);
+    ctx.lineWidth=2.2*S.s;
+    ctx.beginPath();
+    ctx.arc(g.cx,g.oy,ar,-Math.PI/2,-Math.PI/2+Math.PI*2*clamp(t/GOAL,0,1));
+    ctx.stroke();
+  }
+
+  // 落地柔环
+  for(const r of S.rings){
+    ctx.globalAlpha=clamp(r.life/1.1,0,1);
+    ctx.strokeStyle=r.col;
+    ctx.lineWidth=1.6*S.s;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,7); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function frame(ts){
+  if(!last) last=ts;
+  let dt=(ts-last)/1000; last=ts;
+  if(dt>0.05) dt=0.05; if(dt<=0) dt=1/60;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 交互（pointer 单绑定 + 70ms 防抖） ---------- */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  const cx=(e.clientX!=null)?e.clientX:0;
+  const cy=(e.clientY!=null)?e.clientY:0;
+  return {x:cx-r.left, y:cy-r.top};
+}
+function onDown(e){
+  if(!S) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.idleT=0;
+  if(S.fin.show){ S.fin.show=false; hideFin(); S.finIdle=0; return; }
+  if(!S.started) return;
+  // 轻轻靠近 / 说一声「我在这儿」——无惩罚，只有柔和确认
+  chime();
+  const g=geo();
+  addRing(mx,my,(28)*S.s, rgba(WARM_C,0.34));
+  if(e.cancelable) e.preventDefault();
+}
+function onMove(e){
+  if(!S) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.idleT=0;
+  if(e.cancelable) e.preventDefault();
+}
+function onUp(e){
+  if(!S) return;
+  S.idleT=0;
+  if(S.trust>=GOAL) finTone();
+}
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointermove',onMove,{passive:false});
+window.addEventListener('pointerup',onUp,{passive:false});
+window.addEventListener('pointercancel',onUp);
+
+/* ---------- 流程 ---------- */
+function startGame(){
+  if(S.started) return;
+  S.started=true;
+  initAudio();
+}
+function showFin(){
+  finIn.innerHTML='你慢慢靠近，它就慢慢亮。\n信任不用一下子给满。';
+  fin.style.opacity='1';
+}
+function hideFin(){
+  fin.style.transition='none';
+  fin.style.opacity='0';
+  void fin.offsetWidth;        // 强制回流，瞬间清零
+  fin.style.transition='';
+}
+function reset(){
+  const ns=freshState();
+  ns.started=true;
+  S=ns;
+  mx=W*0.5; my=H*0.9;          // 从远处开始，邀请你靠近
+  layout();
+  hideFin();
+}
+
+bStart.addEventListener('click',()=>{
+  mask.style.opacity='0';
+  mask.style.pointerEvents='none';   // 淡出同时立即放开点击
+  startGame();
+});
+restart.addEventListener('click',()=>{ reset(); });
+
+window.addEventListener('resize',()=>{ if(S) layout(); });
+
+/* ---------- 启动 ---------- */
+S=freshState();
+layout();
+mx=W*0.5; my=H*0.9;
+S.pmx=mx; S.pmy=my;
+requestAnimationFrame(frame);
+
+/* ---------- 测试探针（无头冒烟用） ---------- */
+if(typeof globalThis!=='undefined'){
+  globalThis.__G={ get S(){return S;} };
+  globalThis.__api={
+    start:startGame, update, draw, reset, layout,
+    onDown, onMove, onUp, geo, spawnMote, addRing,
+    setPos:(x,y)=>{mx=x;my=y;},
+    state:()=>S
+  };
+}
+
+})();
+</script>
+</body>
+</html>

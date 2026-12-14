@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>递 · 有人接</title>
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0a0e22;}
+#c{display:block;width:100%;height:100%;touch-action:none;cursor:default;}
+.ui{position:fixed;font-family:"Songti SC","STSong","Noto Serif SC",serif;color:#cdc3b8;
+  user-select:none;-webkit-user-select:none;pointer-events:none;}
+#count{top:18px;left:20px;font-size:13px;letter-spacing:2px;opacity:.55;}
+#hint{top:20px;left:0;right:0;text-align:center;font-size:13px;letter-spacing:3px;opacity:0;
+  transition:opacity 2.2s ease;}
+#poem{bottom:52px;left:0;right:0;text-align:center;font-size:15px;letter-spacing:3px;
+  color:#e8d9bd;opacity:0;transition:opacity 4s ease;line-height:2;}
+#snd{top:16px;right:18px;font-size:13px;letter-spacing:1px;opacity:.4;cursor:pointer;
+  pointer-events:auto;padding:6px 10px;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="ui" id="count">递出去的重量 · 0</div>
+<div class="ui" id="hint"></div>
+<div class="ui" id="poem"></div>
+<div class="ui" id="snd">♪ 声</div>
+<script>
+(function(){
+'use strict';
+var cvs=document.getElementById('c'),ctx=cvs.getContext('2d');
+var countEl=document.getElementById('count'),hintEl=document.getElementById('hint'),
+    poemEl=document.getElementById('poem'),sndEl=document.getElementById('snd');
+var W=0,H=0,DPR=1;
+function rgba(r,g,b,a){return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(Math.round(a*1000)/1000)+')';}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function rnd(a,b){return a+Math.random()*(b-a);}
+function dist(x1,y1,x2,y2){var dx=x1-x2,dy=y1-y2;return Math.sqrt(dx*dx+dy*dy);}
+
+/* ---------- state ---------- */
+var you={x:0,y:0,baseY:0,r:26,breath:0};
+var burdens=[];   // {x,y,hx,hy,r,state:'rest'|'drag'|'return'|'fly'|'taken',t,slot}
+var cranes=[];    // {x,y,a,rad,spd,flap,state:'circle'|'dive'|'carry'|'leave',bx,by,burden,cx,cy}
+var ripples=[];   // {x,y,r,max,a}
+var dust=[];      // {x,y,vy,a,r}
+var stars=[];
+var given=0,lighten=0,spawnTimer=4,dragging=null,pointer={x:0,y:0,down:false};
+var hintTimer=0,poemShown=false,elapsed=0;
+var SLOTS=[-1,0,1];
+
+function layout(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth;H=window.innerHeight;
+  cvs.width=W*DPR;cvs.height=H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  you.x=W*0.5;you.baseY=H*0.72;
+  stars.length=0;
+  for(var i=0;i<70;i++)stars.push({x:Math.random()*W,y:Math.random()*H*0.62,
+    r:rnd(0.4,1.3),tw:rnd(0,6.28),sp:rnd(0.3,1.1)});
+}
+window.addEventListener('resize',layout);
+layout();
+
+function spawnBurden(){
+  var used={},i;
+  for(i=0;i<burdens.length;i++)if(burdens[i].state!=='taken')used[burdens[i].slot]=1;
+  var free=[];
+  for(i=0;i<SLOTS.length;i++)if(!used[SLOTS[i]])free.push(SLOTS[i]);
+  if(!free.length)return;
+  var slot=free[Math.floor(Math.random()*free.length)];
+  var r=clamp(15-given*0.7,8,15);
+  burdens.push({slot:slot,x:you.x+slot*46,y:you.baseY+52,hx:0,hy:0,r:r,state:'return',t:0});
+}
+function craneCount(){return 2+Math.min(3,Math.floor(given/2));}
+function spawnCrane(){
+  cranes.push({a:rnd(0,6.28),rad:rnd(W*0.16,W*0.3),spd:rnd(0.14,0.24)*(Math.random()<0.5?1:-1),
+    cx:W*0.5,cy:H*0.3,x:0,y:0,flap:rnd(0,6.28),state:'circle',burden:null,t:0});
+}
+spawnBurden();spawnBurden();
+spawnCrane();spawnCrane();
+
+/* ---------- audio ---------- */
+var actx=null,soundOn=false;
+var PENTA=[523.25,587.33,659.25,783.99,880.0];
+function initAudio(){
+  if(actx)return;
+  try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){actx=null;}
+}
+function ding(){
+  if(!soundOn||!actx)return;
+  var f=PENTA[Math.floor(Math.random()*PENTA.length)];
+  var o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime;
+  o.type='sine';o.frequency.value=f;
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.05,t+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+  o.connect(g);g.connect(actx.destination);o.start(t);o.stop(t+1.5);
+}
+function flapSnd(){
+  if(!soundOn||!actx)return;
+  var len=actx.sampleRate*0.18,buf=actx.createBuffer(1,len,actx.sampleRate),d=buf.getChannelData(0);
+  for(var i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+  var src=actx.createBufferSource(),bp=actx.createBiquadFilter(),g=actx.createGain(),t=actx.currentTime;
+  bp.type='bandpass';bp.frequency.value=420;bp.Q.value=1.2;
+  g.gain.setValueAtTime(0.03,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.2);
+  src.buffer=buf;src.connect(bp);bp.connect(g);g.connect(actx.destination);src.start(t);
+}
+sndEl.addEventListener('click',function(){
+  soundOn=!soundOn;
+  if(soundOn)initAudio();
+  sndEl.textContent=soundOn?'♪ 声·开':'♪ 声';
+});
+
+/* ---------- interaction ---------- */
+function showHint(s){hintEl.textContent=s;hintEl.style.opacity=0.6;hintTimer=4.5;}
+setTimeout(function(){showHint('肩上的担子，可以拖起来，往天上递');},1600);
+
+function pxy(e){var rc=cvs.getBoundingClientRect();return {x:e.clientX-rc.left,y:e.clientY-rc.top};}
+cvs.addEventListener('pointerdown',function(e){
+  var p=pxy(e);pointer.x=p.x;pointer.y=p.y;pointer.down=true;
+  if(soundOn)initAudio();
+  for(var i=0;i<burdens.length;i++){
+    var b=burdens[i];
+    if((b.state==='rest'||b.state==='return')&&dist(p.x,p.y,b.x,b.y)<b.r+22){
+      dragging=b;b.state='drag';
+      ripples.push({x:b.x,y:b.y,r:4,max:36,a:0.35});
+      return;
+    }
+  }
+  ripples.push({x:p.x,y:p.y,r:3,max:26,a:0.2});
+});
+cvs.addEventListener('pointermove',function(e){
+  var p=pxy(e);pointer.x=p.x;pointer.y=p.y;
+  if(dragging){dragging.x=p.x;dragging.y=p.y;}
+});
+function release(){
+  pointer.down=false;
+  if(!dragging)return;
+  var b=dragging;dragging=null;
+  if(b.y<you.baseY-you.r-64){ // 递出去了
+    b.state='fly';b.t=0;
+    var best=null,bd=1e9;
+    for(var i=0;i<cranes.length;i++){
+      var c=cranes[i];
+      if(c.state!=='circle')continue;
+      var d=dist(c.x,c.y,b.x,b.y);
+      if(d<bd){bd=d;best=c;}
+    }
+    if(best){best.state='dive';best.burden=b;best.t=0;}
+    else{b.state='return';showHint('翅膀正忙着，等一下下，会来接的');}
+  }else{
+    b.state='return';
+    showHint('还没递够高也没关系，想递的时候再递');
+    ripples.push({x:b.x,y:b.y,r:4,max:30,a:0.25});
+  }
+}
+cvs.addEventListener('pointerup',release);
+cvs.addEventListener('pointercancel',release);
+
+function onGiven(b){
+  given++;lighten=clamp(given/8,0,1);
+  countEl.textContent='递出去的重量 · '+given;
+  ripples.push({x:you.x,y:you.y,r:6,max:80,a:0.5});
+  for(var i=0;i<8;i++)dust.push({x:you.x+rnd(-30,30),y:you.y+rnd(-10,20),
+    vy:rnd(-14,-6),a:rnd(0.25,0.5),r:rnd(0.8,2.0)});
+  ding();
+  if(given===1)showHint('看，真的有翅膀来接');
+  if(cranes.length<craneCount())spawnCrane();
+  if(given>=7&&!poemShown){
+    poemShown=true;
+    poemEl.innerHTML='你不必一个人扛；<br>你伸手的那一刻，接住你的翅膀就来了。';
+    poemEl.style.opacity=1;
+  }
+  spawnTimer=rnd(5,9);
+}
+
+/* ---------- update ---------- */
+function update(dt){
+  elapsed+=dt;
+  you.breath+=dt;
+  you.y=you.baseY-lighten*H*0.1+Math.sin(you.breath*1.3)*3;
+  you.r=26+lighten*8;
+
+  if(hintTimer>0){hintTimer-=dt;if(hintTimer<=0)hintEl.style.opacity=0;}
+
+  var alive=0,i,b,c;
+  for(i=0;i<burdens.length;i++)if(burdens[i].state!=='taken')alive++;
+  if(alive<2){spawnTimer-=dt;if(spawnTimer<=0){spawnBurden();spawnTimer=rnd(6,10);}}
+
+  for(i=burdens.length-1;i>=0;i--){
+    b=burdens[i];
+    if(b.state==='rest'){
+      b.x=lerp(b.x,you.x+b.slot*46,dt*2);
+      b.y=lerp(b.y,you.y+you.r+26+Math.sin(you.breath*1.3+b.slot)*2,dt*2);
+    }else if(b.state==='return'){
+      var tx=you.x+b.slot*46,ty=you.y+you.r+26;
+      b.x=lerp(b.x,tx,dt*3);b.y=lerp(b.y,ty,dt*3);
+      if(dist(b.x,b.y,tx,ty)<3)b.state='rest';
+    }else if(b.state==='fly'){
+      b.t+=dt; // 等鹤来衔，轻轻悬着
+      b.y+=Math.sin(b.t*3)*0.2-dt*6;
+    }else if(b.state==='taken'){
+      // 跟着鹤
+    }
+  }
+
+  for(i=cranes.length-1;i>=0;i--){
+    c=cranes[i];
+    c.flap+=dt*(c.state==='circle'?4:9);
+    if(c.state==='circle'){
+      c.a+=c.spd*dt;
+      c.cx=lerp(c.cx,W*0.5,dt*0.2);c.cy=lerp(c.cy,H*0.28,dt*0.2);
+      c.x=c.cx+Math.cos(c.a)*c.rad;
+      c.y=c.cy+Math.sin(c.a)*c.rad*0.42+Math.sin(elapsed*0.7+c.rad)*6;
+    }else if(c.state==='dive'){
+      b=c.burden;
+      c.x=lerp(c.x,b.x,dt*2.6);c.y=lerp(c.y,b.y-6,dt*2.6);
+      if(dist(c.x,c.y,b.x,b.y-6)<10){
+        c.state='carry';c.t=0;b.state='taken';flapSnd();
+        ripples.push({x:b.x,y:b.y,r:4,max:44,a:0.4});
+      }
+    }else if(c.state==='carry'){
+      c.t+=dt;
+      c.x+=dt*(c.x<W*0.5?-1:1)*60;
+      c.y-=dt*55;
+      b=c.burden;b.x=c.x;b.y=c.y+12;
+      b.r=lerp(b.r,4,dt*0.8); // 重量在翅膀上慢慢化轻
+      if(c.t>0.8&&!c.gv){c.gv=true;onGiven(b);}
+      if(c.y<-60){
+        var bi=burdens.indexOf(b);if(bi>=0)burdens.splice(bi,1);
+        c.state='circle';c.gv=false;c.burden=null;
+        c.a=rnd(0,6.28);c.rad=rnd(W*0.16,W*0.3);
+        c.x=c.cx+Math.cos(c.a)*c.rad;c.y=-40;
+      }
+    }
+  }
+
+  for(i=ripples.length-1;i>=0;i--){
+    var rp=ripples[i];rp.r+=dt*(rp.max-rp.r)*3;rp.a-=dt*0.5;
+    if(rp.a<=0)ripples.splice(i,1);
+  }
+  for(i=dust.length-1;i>=0;i--){
+    var d=dust[i];d.y+=d.vy*dt;d.a-=dt*0.12;
+    if(d.a<=0)dust.splice(i,1);
+  }
+  if(lighten>0.15&&Math.random()<dt*1.2)
+    dust.push({x:rnd(0,W),y:H*rnd(0.55,0.9),vy:rnd(-10,-4),a:rnd(0.1,0.3),r:rnd(0.6,1.6)});
+}
+
+/* ---------- draw ---------- */
+function drawCrane(c){
+  var fl=Math.sin(c.flap);
+  ctx.save();
+  ctx.translate(c.x,c.y);
+  var g=ctx.createRadialGradient(0,0,2,0,0,34);
+  g.addColorStop(0,rgba(255,240,214,0.16));
+  g.addColorStop(1,rgba(255,240,214,0));
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,34,0,6.2832);ctx.fill();
+  ctx.fillStyle=rgba(244,236,222,0.9);
+  // 身
+  ctx.beginPath();ctx.moveTo(-10,0);ctx.lineTo(0,-4);ctx.lineTo(12,0);ctx.lineTo(0,5);ctx.closePath();ctx.fill();
+  // 颈与头
+  ctx.beginPath();ctx.moveTo(10,-1);ctx.lineTo(18,-8);ctx.lineTo(20,-4);ctx.closePath();ctx.fill();
+  // 双翅（扑动）
+  ctx.fillStyle=rgba(248,242,230,0.85);
+  ctx.beginPath();ctx.moveTo(-2,-2);ctx.lineTo(-6,-14-fl*9);ctx.lineTo(6,-3);ctx.closePath();ctx.fill();
+  ctx.fillStyle=rgba(226,216,200,0.7);
+  ctx.beginPath();ctx.moveTo(-2,2);ctx.lineTo(-6,12+fl*7);ctx.lineTo(6,3);ctx.closePath();ctx.fill();
+  ctx.restore();
+}
+function draw(){
+  // 硬清屏 + 夜色渐暖
+  var t=lighten;
+  var g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,rgba(lerp(9,26,t),lerp(13,20,t),lerp(34,44,t),1));
+  g.addColorStop(0.62,rgba(lerp(16,54,t),lerp(20,34,t),lerp(46,62,t),1));
+  g.addColorStop(1,rgba(lerp(24,86,t),lerp(26,52,t),lerp(52,70,t),1));
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+  var i;
+  for(i=0;i<stars.length;i++){
+    var s=stars[i],a=0.25+0.3*Math.abs(Math.sin(elapsed*s.sp+s.tw));
+    ctx.fillStyle=rgba(220,226,240,a);
+    ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.2832);ctx.fill();
+  }
+  // 远坡剪影
+  ctx.fillStyle=rgba(lerp(6,20,t),lerp(9,14,t),lerp(24,34,t),1);
+  ctx.beginPath();ctx.moveTo(0,H*0.86);
+  ctx.quadraticCurveTo(W*0.3,H*0.80,W*0.55,H*0.85);
+  ctx.quadraticCurveTo(W*0.8,H*0.90,W,H*0.84);
+  ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.closePath();ctx.fill();
+
+  for(i=0;i<dust.length;i++){
+    var d=dust[i];
+    ctx.fillStyle=rgba(255,226,180,d.a);
+    ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,6.2832);ctx.fill();
+  }
+  for(i=0;i<cranes.length;i++)drawCrane(cranes[i]);
+
+  // 担子 + 细绳
+  for(i=0;i<burdens.length;i++){
+    var b=burdens[i];
+    if(b.state==='rest'||b.state==='return'||b.state==='drag'){
+      ctx.strokeStyle=rgba(150,140,130,0.3);
+      ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(you.x,you.y+you.r*0.5);ctx.lineTo(b.x,b.y);ctx.stroke();
+    }
+    var wt=1-clamp((15-b.r)/11,0,1); // 越重越灰
+    var gg=ctx.createRadialGradient(b.x,b.y,1,b.x,b.y,b.r*1.6);
+    gg.addColorStop(0,rgba(lerp(210,120,wt*0.4),lerp(190,116,wt*0.4),lerp(160,112,wt*0.4),0.5));
+    gg.addColorStop(1,rgba(120,116,112,0));
+    ctx.fillStyle=gg;
+    ctx.beginPath();ctx.arc(b.x,b.y,b.r*1.6,0,6.2832);ctx.fill();
+    ctx.fillStyle=b.state==='taken'?rgba(255,226,170,0.8):rgba(142,136,128,0.85);
+    ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,6.2832);ctx.fill();
+    ctx.fillStyle=rgba(190,184,176,0.35);
+    ctx.beginPath();ctx.arc(b.x-b.r*0.3,b.y-b.r*0.3,b.r*0.32,0,6.2832);ctx.fill();
+  }
+
+  // 你（暖光）
+  var yr=you.r,glow=0.34+lighten*0.3+Math.sin(you.breath*1.3)*0.04;
+  var yg=ctx.createRadialGradient(you.x,you.y,2,you.x,you.y,yr*3.4);
+  yg.addColorStop(0,rgba(255,230,180,glow));
+  yg.addColorStop(0.4,rgba(255,206,140,glow*0.4));
+  yg.addColorStop(1,rgba(255,190,120,0));
+  ctx.fillStyle=yg;
+  ctx.beginPath();ctx.arc(you.x,you.y,yr*3.4,0,6.2832);ctx.fill();
+  ctx.fillStyle=rgba(255,238,204,0.9);
+  ctx.beginPath();ctx.arc(you.x,you.y,yr*0.5,0,6.2832);ctx.fill();
+
+  for(i=0;i<ripples.length;i++){
+    var rp=ripples[i];
+    ctx.strokeStyle=rgba(255,222,170,Math.max(rp.a,0));
+    ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.arc(rp.x,rp.y,rp.r,0,6.2832);ctx.stroke();
+  }
+}
+
+/* ---------- loop ---------- */
+var last=performance.now();
+function frame(now){
+  var dt=Math.min((now-last)/1000,0.05);last=now;
+  update(dt);draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

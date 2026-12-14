@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>雪 · 落定</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;background:#0c1228;}
+  #c{display:block;touch-action:none;}
+  .hint{position:fixed;left:0;right:0;top:22px;text-align:center;font-size:13px;
+    letter-spacing:3px;color:rgba(214,226,250,.7);pointer-events:none;
+    text-shadow:0 1px 8px rgba(8,12,28,.7);transition:opacity 1.8s;z-index:4;}
+  .count{position:fixed;left:18px;top:18px;font-size:12px;letter-spacing:1px;
+    color:rgba(214,226,250,.66);text-shadow:0 1px 8px rgba(8,12,28,.7);z-index:4;}
+  .reset{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);
+    background:rgba(40,52,84,.4);color:rgba(220,230,250,.78);
+    border:1px solid rgba(120,140,180,.4);border-radius:999px;padding:7px 18px;
+    font-size:12px;letter-spacing:1px;cursor:pointer;backdrop-filter:blur(6px);z-index:5;}
+  .reset:hover{border-color:rgba(160,180,210,.7);}
+  .sound{position:fixed;right:16px;top:16px;width:42px;height:42px;border-radius:14px;
+    font-size:19px;background:rgba(40,52,84,.4);border:1px solid rgba(120,140,180,.4);
+    color:rgba(220,230,250,.78);cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);z-index:5;transition:.25s;}
+  .sound:hover{border-color:rgba(160,180,210,.7);}
+  .sound.on{border-color:rgba(200,215,245,.9);box-shadow:0 0 14px rgba(190,210,245,.4);}
+  .verse{position:fixed;left:0;right:0;bottom:58px;text-align:center;font-size:12px;
+    letter-spacing:2px;color:rgba(200,214,244,.5);pointer-events:none;
+    text-shadow:0 1px 8px rgba(8,12,28,.7);z-index:4;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hint" id="hint">轻点夜雪，让一片落定</div>
+<div class="count" id="count">今日落定的雪 · 0</div>
+<div class="verse" id="verse">雪不急着化，落到哪都算到了地方</div>
+<button class="reset" id="reset">让雪接着落</button>
+<button class="sound" id="sound" title="落雪声">🔇</button>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const countEl=document.getElementById('count');
+  const verseEl=document.getElementById('verse');
+  const soundBtn=document.getElementById('sound');
+
+  let W,H,dpr;
+  let nowMs=0;
+  const flakes=[];
+  const motes=[];          // 你亲手落定的雪
+  let settledCount=0;
+  let ambientWhite=0;      // 只是看着，世界也会慢慢覆白
+  let whiteness=0;
+  let branch=[], twig=[], perch={x:0,y:0};
+  let moon={x:0,y:0,r:0};
+  let house={x:0,y:0,w:0,h:0};
+  const bird={state:'away', x:0, y:0, sx:0, sy:0, tx:0, ty:0, t:0, fluff:0, bob:0, seed:Math.random()*6.28};
+
+  /* ---------- 工具 ---------- */
+  function lerp(a,b,t){return a+(b-a)*t;}
+  function rgbLerp(c1,c2,t){return [lerp(c1[0],c2[0],t),lerp(c1[1],c2[1],t),lerp(c1[2],c2[2],t)];}
+  function rgba(c,a){return 'rgba('+(c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+','+(a===undefined?1:a)+')';}
+  function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+  function smoothstep(e0,e1,x){const t=clamp((x-e0)/(e1-e0),0,1);return t*t*(3-2*t);}
+
+  /* ---------- 场景布局 ---------- */
+  function layout(){
+    dpr=Math.min(2,window.devicePixelRatio||1);
+    W=cv.width=Math.floor(innerWidth*dpr); H=cv.height=Math.floor(innerHeight*dpr);
+    cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    buildFlakes();
+    buildScene();
+  }
+  function buildFlakes(){
+    flakes.length=0;
+    const n=120;
+    for(let i=0;i<n;i++){
+      flakes.push({
+        x:Math.random()*innerWidth,
+        y:Math.random()*innerHeight,
+        r:1.1+Math.random()*2.0,
+        vy:0.25+Math.random()*0.7,
+        sway:Math.random()*Math.PI*2,
+        swayA:0.3+Math.random()*0.7,
+        a:0.5+Math.random()*0.45
+      });
+    }
+  }
+  function buildScene(){
+    // 月亮
+    moon.x=innerWidth*0.20; moon.y=innerHeight*0.17; moon.r=Math.max(20,innerWidth*0.022);
+    // 远屋（暖窗，是这夜里为你亮着的地方）
+    house.w=Math.max(46,innerWidth*0.085);
+    house.h=house.w*0.66;
+    house.x=innerWidth*0.135;
+    house.y=innerHeight*0.80;
+    // 一枝枯枝，自右上斜下，落雪会在上面积起来
+    branch=[]; twig=[];
+    const sx=innerWidth*0.98, sy=innerHeight*0.03;
+    const ex=innerWidth*0.50, ey=innerHeight*0.32;
+    for(let i=0;i<=22;i++){
+      const t=i/22;
+      const x=lerp(sx,ex,t)+Math.sin(t*3.0)*innerWidth*0.035;
+      const y=lerp(sy,ey,t)+t*t*innerHeight*0.03;
+      branch.push({x:x,y:y});
+    }
+    // 一条小杈，给小鸟歇脚
+    const bp=branch[14];
+    const tx=innerWidth*0.40, ty=innerHeight*0.30;
+    for(let i=0;i<=10;i++){
+      const t=i/10;
+      twig.push({x:lerp(bp.x,tx,t)-Math.sin(t*2.2)*innerWidth*0.01, y:lerp(bp.y,ty,t)});
+    }
+    perch.x=tx; perch.y=ty;
+  }
+
+  /* ---------- 落定一片雪 ---------- */
+  function settleAt(x,y){
+    if(motes.length>240) motes.shift();
+    motes.push({x:x, y:y, t0:nowMs, arr:true, bloom:0, tw:Math.random()*6.28});
+    settledCount++;
+    countEl.textContent='今日落定的雪 · '+settledCount;
+    chime(523.25+[0,87.31,135.92,260.74,356.74][(Math.random()*5)|0]);
+    if(bird.state==='away' && settledCount>=15){ summonBird(); }
+    setHint("落下一处，就多一处安歇的地方。");
+  }
+  function summonBird(){
+    bird.state='coming';
+    bird.sx=innerWidth*0.5; bird.sy=-innerHeight*0.12;
+    bird.tx=perch.x; bird.ty=perch.y-12;
+    bird.t=0;
+  }
+
+  /* ---------- 更新 ---------- */
+  function updateFlake(f,step){
+    f.sway+=0.02*step;
+    f.y+=f.vy*step*(0.7+whiteness*0.4);
+    f.x+=Math.sin(f.sway)*f.swayA*step;
+    if(f.y>H+8){ f.y=-8; f.x=Math.random()*innerWidth; }
+    if(f.x<-8) f.x=innerWidth+8; else if(f.x>innerWidth+8) f.x=-8;
+  }
+  function updateMote(m,dt){
+    const age=(nowMs-m.t0)/1000;
+    if(m.arr){
+      if(age>=0.6){ m.arr=false; m.bloom=1; }
+    } else {
+      m.bloom=Math.max(0,m.bloom-dt*0.85);
+    }
+  }
+  function updateBird(dt){
+    if(bird.state==='coming'){
+      bird.t+=dt;
+      const k=clamp(bird.t/3.2,0,1);
+      const e=1-Math.pow(1-k,3);
+      bird.x=lerp(bird.sx,bird.tx,e);
+      bird.y=lerp(bird.sy,bird.ty,e)+Math.sin(nowMs*0.003+bird.seed)*1.4;
+      if(k>=1){ bird.state='perched'; }
+    } else if(bird.state==='perched'){
+      bird.x=bird.tx; bird.y=bird.ty+Math.sin(nowMs*0.0026+bird.seed)*1.6;
+      bird.bob+=dt;
+      // 偶尔抖一抖雪
+      if(Math.random()<0.004*dt*60) bird.fluff=1;
+      bird.fluff=Math.max(0,bird.fluff-dt*1.6);
+    }
+  }
+
+  /* ---------- 绘制 ---------- */
+  function drawSky(){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,rgba([12,18,40]));
+    g.addColorStop(0.55,rgba([18,26,54]));
+    g.addColorStop(1,rgba([24,34,64]));
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 极淡星点
+    for(let i=0;i<40;i++){
+      const sx=(i*97.3)%W, sy=(i*53.7)% (H*0.5);
+      const tw=0.3+0.3*Math.sin(nowMs*0.0015+i);
+      ctx.fillStyle=rgba([200,214,244],0.10*tw);
+      ctx.beginPath(); ctx.arc(sx,sy,0.9,0,6.283); ctx.fill();
+    }
+  }
+  function drawMoon(){
+    const rg=ctx.createRadialGradient(moon.x,moon.y,2,moon.x,moon.y,moon.r*3.4);
+    rg.addColorStop(0,rgba([224,232,248],0.42));
+    rg.addColorStop(1,rgba([224,232,248],0));
+    ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(moon.x,moon.y,moon.r*3.4,0,6.283); ctx.fill();
+    ctx.fillStyle=rgba([232,238,250],0.82);
+    ctx.beginPath(); ctx.arc(moon.x,moon.y,moon.r,0,6.283); ctx.fill();
+  }
+  function drawHill(){
+    ctx.fillStyle=rgba([16,24,50],0.92);
+    ctx.beginPath(); ctx.moveTo(0,H);
+    ctx.quadraticCurveTo(W*0.30,H*0.80,W*0.55,H*0.87);
+    ctx.quadraticCurveTo(W*0.80,H*0.93,W,H*0.83);
+    ctx.lineTo(W,H); ctx.closePath(); ctx.fill();
+  }
+  function drawHouse(){
+    const x=house.x, y=house.y, w=house.w, h=house.h;
+    // 墙
+    ctx.fillStyle=rgba([20,26,48],0.96);
+    ctx.fillRect(x,y-h,w,h);
+    // 屋顶
+    ctx.beginPath();
+    ctx.moveTo(x-w*0.12,y-h); ctx.lineTo(x+w*0.5,y-h-w*0.34); ctx.lineTo(x+w*1.12,y-h); ctx.closePath();
+    ctx.fillStyle=rgba([14,20,40],0.98); ctx.fill();
+    // 暖窗
+    const wx=x+w*0.30, wy=y-h*0.72, ww=w*0.40, wh=h*0.5;
+    const rg=ctx.createRadialGradient(wx+ww/2,wy+wh/2,1,wx+ww/2,wy+wh/2,w*0.9);
+    rg.addColorStop(0,rgba([255,212,142],0.4));
+    rg.addColorStop(1,rgba([255,212,142],0));
+    ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(wx+ww/2,wy+wh/2,w*0.9,0,6.283); ctx.fill();
+    ctx.fillStyle=rgba([255,214,150],0.82);
+    ctx.fillRect(wx,wy,ww,wh);
+    ctx.strokeStyle=rgba([120,90,50],0.7); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(wx+ww/2,wy); ctx.lineTo(wx+ww/2,wy+wh);
+    ctx.moveTo(wx,wy+wh/2); ctx.lineTo(wx+ww,wy+wh/2); ctx.stroke();
+  }
+  function drawBranch(){
+    // 主枝
+    ctx.strokeStyle=rgba([26,30,48],0.95); ctx.lineWidth=Math.max(3,innerWidth*0.004);
+    ctx.lineCap='round'; ctx.beginPath();
+    branch.forEach((p,i)=> i===0?ctx.moveTo(p.x,p.y):ctx.lineTo(p.x,p.y));
+    ctx.stroke();
+    // 小杈
+    ctx.lineWidth=Math.max(2,innerWidth*0.0025); ctx.beginPath();
+    twig.forEach((p,i)=> i===0?ctx.moveTo(p.x,p.y):ctx.lineTo(p.x,p.y));
+    ctx.stroke();
+    // 枝上积雪：随 whiteness 渐厚
+    if(whiteness>0.02){
+      const dens=Math.floor(branch.length*whiteness);
+      for(let i=0;i<dens;i+=2){
+        const p=branch[i];
+        const cap=2+whiteness*4;
+        ctx.fillStyle=rgba([226,234,250],0.55+0.3*whiteness);
+        ctx.beginPath(); ctx.ellipse(p.x,p.y-cap*0.4,cap*1.4,cap,0,0,6.283); ctx.fill();
+      }
+      for(let i=0;i<twig.length;i+=2){
+        const p=twig[i];
+        ctx.fillStyle=rgba([226,234,250],0.6);
+        ctx.beginPath(); ctx.arc(p.x,p.y-1.5,1.8+whiteness*2,0,6.283); ctx.fill();
+      }
+    }
+  }
+  function drawSnowBand(){
+    const bh=H*0.015+whiteness*H*0.11;
+    const g=ctx.createLinearGradient(0,H-bh,0,H);
+    g.addColorStop(0,rgba([200,212,240],0));
+    g.addColorStop(0.5,rgba([214,224,246],0.5*whiteness+0.1));
+    g.addColorStop(1,rgba([230,238,252],0.8*whiteness+0.25));
+    ctx.fillStyle=g; ctx.fillRect(0,H-bh,W,bh);
+  }
+  function drawFlake(f){
+    ctx.fillStyle=rgba([226,234,250],f.a);
+    ctx.beginPath(); ctx.arc(f.x,f.y,f.r,0,6.283); ctx.fill();
+  }
+  function drawFlakes(){
+    for(const f of flakes) drawFlake(f);
+  }
+  function drawMotes(){
+    for(const m of motes){
+      const age=(nowMs-m.t0)/1000;
+      if(m.arr){
+        const k=clamp(age/0.6,0,1), e=1-Math.pow(1-k,3);
+        const fy=m.y-(1-e)*30, fx=m.x+Math.sin(age*6)*2.2;
+        drawFlake({x:fx,y:fy,r:2.5,a:0.92});
+      }
+      if(m.bloom>0){
+        const rg=ctx.createRadialGradient(m.x,m.y,1,m.x,m.y,28);
+        rg.addColorStop(0,rgba([220,232,255],0.5*m.bloom));
+        rg.addColorStop(1,rgba([220,232,255],0));
+        ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(m.x,m.y,28,0,6.283); ctx.fill();
+      }
+      const tw=0.5+0.5*Math.sin(nowMs*0.002+m.tw);
+      ctx.fillStyle=rgba([214,226,250],0.15+0.07*tw);
+      ctx.beginPath(); ctx.arc(m.x,m.y,2.3,0,6.283); ctx.fill();
+    }
+  }
+  function drawBird(){
+    if(bird.state==='away') return;
+    const x=bird.x, y=bird.y;
+    const sc=1+bird.fluff*0.12;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(sc,sc);
+    // 身体
+    ctx.fillStyle=rgba([34,40,62],0.96);
+    ctx.beginPath(); ctx.ellipse(0,0,9,6,0,0,6.283); ctx.fill();
+    // 头
+    ctx.beginPath(); ctx.arc(7,-4,4,0,6.283); ctx.fill();
+    // 喙
+    ctx.fillStyle=rgba([180,150,90],0.95);
+    ctx.beginPath(); ctx.moveTo(10,-4); ctx.lineTo(15,-3); ctx.lineTo(10,-2); ctx.closePath(); ctx.fill();
+    // 尾
+    ctx.fillStyle=rgba([34,40,62],0.96);
+    ctx.beginPath(); ctx.moveTo(-8,0); ctx.lineTo(-17,-3); ctx.lineTo(-15,2); ctx.closePath(); ctx.fill();
+    // 翅
+    ctx.beginPath(); ctx.ellipse(-1,0,5,3,-0.5,0,6.283); ctx.fill();
+    // 小爪抓枝
+    ctx.strokeStyle=rgba([120,130,150],0.8); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(-1,5); ctx.lineTo(-1,9); ctx.moveTo(2,5); ctx.lineTo(2,9); ctx.stroke();
+    ctx.restore();
+  }
+
+  /* ---------- 主循环 ---------- */
+  let lastNow=performance.now(), startT=lastNow;
+  function frame(){
+    const now=performance.now();
+    nowMs=now;
+    let dt=now-lastNow; lastNow=now;
+    const step=Math.min(2.5, dt/16.67);
+    const elapsed=(now-startT)/1000;
+    ambientWhite=Math.min(0.5, elapsed*0.0024);
+    const settleW=1-Math.pow(0.965,settledCount);
+    whiteness=clamp(ambientWhite*0.6+settleW,0,1);
+
+    drawSky();
+    drawMoon();
+    drawHill();
+    drawHouse();
+    drawBranch();
+    drawSnowBand();
+    for(const f of flakes) updateFlake(f,step);
+    drawFlakes();
+    for(let i=motes.length-1;i>=0;i--){ updateMote(motes[i],dt/1000); }
+    drawMotes();
+    updateBird(dt/1000);
+    drawBird();
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- 交互 ---------- */
+  function pos(e){ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+  let pointerDown=false, lastDropT=0;
+  cv.addEventListener('pointerdown',e=>{
+    e.preventDefault();
+    pointerDown=true; lastDropT=nowMs;
+    const p=pos(e); settleAt(p.x,p.y);
+  });
+  cv.addEventListener('pointermove',e=>{
+    if(!pointerDown) return;
+    if(nowMs-lastDropT<110) return;
+    lastDropT=nowMs;
+    const p=pos(e); settleAt(p.x,p.y);
+  });
+  function release(){ pointerDown=false; }
+  cv.addEventListener('pointerup',release);
+  cv.addEventListener('pointerleave',release);
+  cv.addEventListener('pointercancel',release);
+
+  /* ---------- 提示 ---------- */
+  let hintTimer=null;
+  function setHint(t){ hint.textContent=t; hint.style.opacity=.7;
+    clearTimeout(hintTimer); hintTimer=setTimeout(()=>hint.style.opacity=0,5000); }
+
+  /* ---------- 声音（懒加载，默认静音）---------- */
+  let actx=null, soundOn=false, snowNode=null, snowGain=null;
+  function ensureAudio(){
+    if(actx) return;
+    try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; }
+  }
+  function chime(freq){
+    if(!soundOn||!actx) return;
+    const t=actx.currentTime;
+    const o=actx.createOscillator(), g=actx.createGain(), lp=actx.createBiquadFilter();
+    o.type='sine'; o.frequency.value=freq;
+    lp.type='lowpass'; lp.frequency.value=1500;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.14,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.0);
+    o.connect(lp); lp.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t+1.1);
+  }
+  function startSnow(){
+    if(!actx||snowNode) return;
+    const buf=actx.createBuffer(1,actx.sampleRate*2,actx.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*0.5;
+    snowNode=actx.createBufferSource(); snowNode.buffer=buf; snowNode.loop=true;
+    const bp=actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=560; bp.Q.value=0.6;
+    snowGain=actx.createGain(); snowGain.gain.value=0.045;
+    snowNode.connect(bp); bp.connect(snowGain); snowGain.connect(actx.destination);
+    snowNode.start();
+  }
+  function stopSnow(){
+    if(snowNode){ try{snowNode.stop();}catch(e){} snowNode=null; snowGain=null; }
+  }
+  function toggleSound(){
+    ensureAudio();
+    if(actx && actx.state==='suspended') actx.resume();
+    soundOn=!soundOn;
+    soundBtn.textContent=soundOn?'🔊':'🔇';
+    soundBtn.classList.toggle('on',soundOn);
+    if(soundOn) startSnow(); else stopSnow();
+  }
+  soundBtn.addEventListener('click',toggleSound);
+
+  /* ---------- 重置 ---------- */
+  document.getElementById('reset').onclick=()=>{
+    motes.length=0; settledCount=0; bird.state='away'; bird.fluff=0;
+    countEl.textContent='今日落定的雪 · 0';
+    setHint("雪还在落，你随时可以再落定一片。");
+  };
+
+  /* ---------- 启动 ---------- */
+  addEventListener('resize',layout);
+  layout();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body></html>

@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>错过 · 那班船不为谁停</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#10131f;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;user-select:none;touch-action:none;}
+  #stage{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;}
+  /* CSS 合成层：调色 / 压暗，避免每帧整屏 canvas 填充 */
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:5;
+    background:radial-gradient(120% 90% at 50% 38%,rgba(0,0,0,0) 52%,rgba(6,8,16,.55) 100%);}
+  #warm{position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;
+    mix-blend-mode:soft-light;transition:opacity 1.4s ease;
+    background:radial-gradient(80% 70% at 50% 70%,rgba(255,196,130,.9),rgba(255,150,90,0) 70%);}
+  #open{position:fixed;inset:0;pointer-events:none;z-index:6;opacity:0;
+    mix-blend-mode:screen;transition:opacity 2.6s ease;
+    background:radial-gradient(90% 60% at 50% 30%,rgba(255,210,160,.55),rgba(180,170,255,0) 65%);}
+  #line{position:fixed;left:0;right:0;top:30%;z-index:7;pointer-events:none;
+    text-align:center;color:#f4e7cc;font-size:clamp(15px,4.2vw,22px);letter-spacing:.04em;
+    opacity:0;transition:opacity .9s ease;padding:0 8vw;text-shadow:0 1px 10px rgba(0,0,0,.5);}
+  #hint{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));z-index:7;
+    pointer-events:none;text-align:center;color:rgba(244,231,204,.42);
+    font-size:clamp(12px,3.4vw,14px);letter-spacing:.06em;transition:opacity 1s ease;}
+  #fin{position:fixed;inset:0;z-index:8;pointer-events:none;opacity:0;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:clamp(10px,2.4vh,18px);text-align:center;padding:0 8vw;
+    color:#f6ead0;transition:opacity 2.6s ease;}
+  #fin .l{font-size:clamp(16px,4.6vw,24px);letter-spacing:.05em;line-height:1.6;
+    text-shadow:0 2px 18px rgba(0,0,0,.55);}
+  #mask{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(80% 70% at 50% 40%,rgba(22,26,42,.92),rgba(8,10,18,.97));
+    transition:opacity 1s ease;}
+  #mask .box{text-align:center;padding:24px;}
+  #mask .t{font-size:clamp(34px,11vw,60px);color:#f4e7cc;letter-spacing:.22em;margin-bottom:10px;
+    text-shadow:0 2px 24px rgba(0,0,0,.5);}
+  #mask .s{font-size:clamp(14px,4vw,18px);color:rgba(244,231,204,.66);letter-spacing:.1em;margin-bottom:22px;}
+  #mask .d{font-size:clamp(13px,3.6vw,15px);color:rgba(244,231,204,.5);line-height:1.9;margin-bottom:30px;}
+  #bStart{appearance:none;border:1px solid rgba(244,231,204,.4);background:rgba(244,231,204,.06);
+    color:#f4e7cc;font-size:clamp(15px,4.2vw,17px);letter-spacing:.3em;padding:13px 40px;border-radius:40px;
+    cursor:pointer;transition:all .4s ease;}
+  #bStart:hover{background:rgba(244,231,204,.14);border-color:rgba(244,231,204,.7);}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+<div id="vig"></div>
+<div id="warm"></div>
+<div id="open"></div>
+<div id="line"></div>
+<div id="hint">点一艘驶过的船，轻轻送它走</div>
+<div id="fin"></div>
+<div id="mask"><div class="box">
+  <div class="t">错 过</div>
+  <div class="s">那班船，不为谁多停</div>
+  <div class="d">黄昏的河上，漂着几艘小船。<br>每一艘都载着一个「要是当时……」。<br>点一下，就轻轻送它走。</div>
+  <button id="bStart">开 始</button>
+</div></div>
+<script>
+"use strict";
+(function(){
+const cv=document.getElementById('cv');
+const ctx=cv.getContext('2d');
+const elWarm=document.getElementById('warm');
+const elOpen=document.getElementById('open');
+const elVig=document.getElementById('vig');
+const elLine=document.getElementById('line');
+const elHint=document.getElementById('hint');
+const elFin=document.getElementById('fin');
+const elMask=document.getElementById('mask');
+const bStart=document.getElementById('bStart');
+
+/* ---------- 配置 ---------- */
+const TONE6=[261.63,293.66,329.63,392.00,440.00,523.25]; // 宫商角徵羽·清宫
+const BOATS=[
+  {tone:0,word:'那条没回的消息，不回也行'},
+  {tone:1,word:'那班车，本来就不为谁多停'},
+  {tone:2,word:'那句没说出口的，就留在那年'},
+  {tone:3,word:'那份没投的，错过的也不止你'},
+  {tone:4,word:'那场聚会，你不去也不缺人'},
+  {tone:5,word:'那个人，没留住，留也未必留得住'},
+];
+const FIN_LINES=[
+  '你没赶上的那些，不是因为你不好',
+  '挥手送它们走，也送走了那点「要是当时」',
+  '错过，从来不怪你',
+];
+
+let W=0,H=0,DPR=1;
+let g=null;            // 每帧现算的布局
+let S=null;            // 游戏状态（restart 会重赋，探针用 getter 捕获）
+let audio=null;        // WebAudio 上下文
+let started=false;
+
+/* ---------- 颜色工具：杜绝 NaN / 科学计数法 alpha ---------- */
+function rgba(r,gg,b,a){ if(a<1e-4)a=0; a=+a.toFixed(4); return 'rgba('+r+','+gg+','+b+','+a+')'; }
+const HSLA=window.HSL||null;
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function rr(c,x,y,w,h,r){
+  if(c.roundRect){ c.beginPath(); c.roundRect(x,y,w,h,r); return; }
+  r=Math.min(r,w/2,h/2);
+  c.beginPath();
+  c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r);
+  c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath();
+}
+
+/* ---------- 预渲染精灵 ---------- */
+let glowS=null, softS=null;
+function mkSprites(){
+  const a=document.createElement('canvas'); a.width=a.height=64;
+  const ac=a.getContext('2d');
+  const gr=ac.createRadialGradient(32,32,0,32,32,32);
+  gr.addColorStop(0,'rgba(255,222,168,1)');
+  gr.addColorStop(0.35,'rgba(255,196,120,0.55)');
+  gr.addColorStop(1,'rgba(255,170,90,0)');
+  ac.fillStyle=gr; ac.fillRect(0,0,64,64);
+  glowS=a;
+  const b=document.createElement('canvas'); b.width=b.height=48;
+  const bc=b.getContext('2d');
+  const gr2=bc.createRadialGradient(24,24,0,24,24,24);
+  gr2.addColorStop(0,'rgba(255,240,210,0.9)');
+  gr2.addColorStop(1,'rgba(255,220,170,0)');
+  bc.fillStyle=gr2; bc.fillRect(0,0,48,48);
+  softS=b;
+}
+
+/* ---------- 音频 ---------- */
+function initAudio(){
+  if(audio) return;
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    audio=new AC();
+  }catch(e){ audio=null; }
+}
+function tone(freq,dur,type,gain,when){
+  if(!audio) return;
+  const t0=audio.currentTime+(when||0);
+  const o=audio.createOscillator(); o.type=type||'sine'; o.frequency.value=freq;
+  const gn=audio.createGain();
+  gn.gain.setValueAtTime(0,t0);
+  gn.gain.linearRampToValueAtTime(gain||0.18,t0+0.02);
+  gn.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  o.connect(gn); gn.connect(audio.destination);
+  o.start(t0); o.stop(t0+dur+0.05);
+}
+function chime(freq,dur){ tone(freq,dur||1.4,'sine',0.16); tone(freq*2.001,dur||1.4,'sine',0.05); }
+function noise(dur,gain,fc){
+  if(!audio) return;
+  const t0=audio.currentTime;
+  const n=Math.floor(audio.sampleRate*dur);
+  const buf=audio.createBuffer(1,n,audio.sampleRate);
+  const d=buf.getChannelData(0);
+  for(let i=0;i<n;i++){ d[i]=(Math.random()*2-1)*(1-i/n); }
+  const src=audio.createBufferSource(); src.buffer=buf;
+  const f=audio.createBiquadFilter(); f.type='bandpass'; f.frequency.value=fc||900; f.Q.value=0.8;
+  const gn=audio.createGain(); gn.gain.value=gain||0.06;
+  src.connect(f); f.connect(gn); gn.connect(audio.destination);
+  src.start(t0);
+}
+function padDrone(){
+  if(!audio) return;
+  const t0=audio.currentTime;
+  [98,146.83].forEach((f,i)=>{
+    const o=audio.createOscillator(); o.type='sine'; o.frequency.value=f;
+    const gn=audio.createGain(); gn.gain.value=0;
+    gn.gain.linearRampToValueAtTime(0.035,t0+2);
+    gn.gain.linearRampToValueAtTime(0.0,t0+9);
+    const lfo=audio.createOscillator(); lfo.frequency.value=0.07+i*0.03;
+    const lg=audio.createGain(); lg.gain.value=0.012;
+    lfo.connect(lg); lg.connect(gn.gain);
+    o.connect(gn); gn.connect(audio.destination);
+    o.start(t0); lfo.start(t0); o.stop(t0+9.2); lfo.stop(t0+9.2);
+  });
+}
+
+/* ---------- 布局（每帧现算） ---------- */
+function geo(){
+  const hor=H*0.34;        // 地平线
+  const waterBot=H*0.61;   // 水面下沿 / 近岸
+  const railY=H*0.585;     // 栏杆灯笼所在高度
+  const dockY=H*0.74;      // 坐着的人
+  const slots=[];
+  const n=BOATS.length;
+  for(let i=0;i<n;i++){ slots.push({x:W*(0.14+0.72*i/(n-1)), y:railY}); }
+  return {hor,waterBot,railY,dockY,slots};
+}
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  g=geo();
+}
+window.addEventListener('resize',resize);
+
+/* 暴露探针（getter 捕获 restart 后的新 S） */
+Object.defineProperty(window,'__G',{get:function(){ return S; },configurable:true});
+
+/* ---------- 状态 ---------- */
+function newState(){
+  const boats=[];
+  for(let i=0;i<BOATS.length;i++){
+    boats.push({
+      n:i, tone:BOATS[i].tone, word:BOATS[i].word,
+      x:0.2+0.78*i/BOATS.length + Math.random()*0.06,
+      depth:0.3+Math.random()*0.7,
+      spd:0.018+Math.random()*0.012,
+      released:false, rel:0, drawn:true,
+      shimmer:0, lantern:0
+    });
+  }
+  return {
+    boats, done:0,
+    breath:0, swish:0,
+    idle:0, fin:false, finT:0, warm:0,
+    firefly:{active:false,x:0,y:0,life:0},
+    rip:Array.from({length:12},()=>({on:false,x:0,y:0,r:0,max:0,a:0})),
+    warm_burst:Array.from({length:64},()=>({on:false,x:0,y:0,r:0,a:0,vr:0})),
+    breath_r:Array.from({length:8},()=>({on:false,r:0,a:0})),
+    motes:Array.from({length:46},()=>({x:Math.random(),y:0.36+Math.random()*0.24,
+      s:0.2+Math.random()*0.8, ph:Math.random()*6.28})),
+    eggShown:false
+  };
+}
+
+/* ---------- 粒子辅助 ---------- */
+function spawnRip(x,y,max){
+  for(const r of S.rip){ if(!r.on){ r.on=true; r.x=x; r.y=y; r.r=4; r.max=max||40; r.a=0.5; return; } }
+}
+function spawnWarm(x,y){
+  for(const w of S.warm_burst){ if(!w.on){ w.on=true; w.x=x; w.y=y; w.r=6; w.a=0.7; w.vr=22+Math.random()*14; return; } }
+}
+function spawnBreath(){
+  for(const b of S.breath_r){ if(!b.on){ b.on=true; b.r=8; b.a=0.4; return; } }
+}
+
+/* ---------- 交互 ---------- */
+let downX=0,downY=0,downT=0,downBoat=-1,moved=false,holding=false,holdT=0;
+function boatAt(px,py){
+  if(!g) return -1;
+  for(const b of S.boats){
+    if(b.released||!b.drawn) continue;
+    const sx=b.x*W;
+    const sy=lerp(g.hor+18,g.waterBot-10,b.depth);
+    const sc=lerp(0.55,1.15,b.depth);
+    const rx=26*sc, ry=16*sc;
+    const dx=(px-sx)/rx, dy=(py-sy)/ry;
+    if(dx*dx+dy*dy<=1) return b.n;
+  }
+  return -1;
+}
+function onDown(px,py){
+  if(!started||S.fin) return;
+  downX=px; downY=py; downT=performance.now(); moved=false; holding=false; holdT=0;
+  downBoat=boatAt(px,py);
+  S.idle=0;
+}
+function onMove(px,py){
+  if(!started||S.fin) return;
+  const dx=px-downX, dy=py-downY;
+  if(!moved && (dx*dx+dy*dy)>(8*8)){ moved=true; }
+  if(moved){
+    // 划过水面：让河流得更快，泛起涟漪
+    S.swish=Math.min(1,S.swish+0.06);
+    const wy=lerp(g.hor+20,g.waterBot-8,0.5);
+    if(Math.random()<0.3) spawnRip(px, wy+ (Math.random()*20-10), 26);
+    S.idle=0;
+  }
+}
+function onUp(px,py){
+  if(!started||S.fin) return;
+  const dt=performance.now()-downT;
+  if(!moved && downBoat>=0){
+    releaseBoat(downBoat);
+  } else if(!moved && dt>260){
+    // 长按空处：坐着看河、呼吸
+    S.breath=Math.min(1,S.breath+0.5); spawnBreath();
+  }
+  S.idle=0;
+}
+function releaseBoat(n){
+  const b=S.boats[n];
+  if(!b||b.released) return;
+  b.released=true; b.rel=0; S.done++;
+  const sx=b.x*W, sy=lerp(g.hor+18,g.waterBot-10,b.depth);
+  spawnWarm(sx,sy); spawnRip(sx,sy,46);
+  chime(TONE6[b.tone],1.5);
+  noise(0.5,0.05,700);
+  // 浮现一句大白话
+  elLine.textContent=b.word;
+  elLine.style.opacity='1';
+  clearTimeout(releaseBoat._t);
+  releaseBoat._t=setTimeout(()=>{ elLine.style.opacity='0'; },2400);
+  S.idle=0;
+}
+
+/* 指针绑定（只绑 pointerdown；down/move/up 共享，防双击变双击） */
+cv.addEventListener('pointerdown',e=>{ e.preventDefault(); onDown(e.clientX,e.clientY); });
+window.addEventListener('pointermove',e=>{ onMove(e.clientX,e.clientY); });
+window.addEventListener('pointerup',e=>{ onUp(e.clientX,e.clientY); });
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!started) return;
+  dt=Math.min(dt,0.05);
+  S.idle+=dt; // 仅自动累积；手动行为在 onX 里清零
+
+  // 船
+  for(const b of S.boats){
+    if(b.released){
+      b.rel=Math.min(1,b.rel+dt*0.42);
+      b.x-=(b.spd+0.5)*dt*1.7*(1+S.swish*1.5);
+      if(b.rel>=1) b.drawn=false;
+    }else{
+      b.x-=b.spd*dt*(1+S.swish*2.2+b.depth*0.25);
+      if(b.x<-0.16){ b.x=1.16; b.depth=0.3+Math.random()*0.7; }
+      // 提示：呼吸或闲置时轻轻晃
+      const prompt=(S.breath>0.05)||(S.idle>7);
+      b.shimmer = prompt ? (0.5+0.5*Math.sin(performance.now()*0.004+b.n)) : 0;
+    }
+  }
+
+  // swish / breath 衰减
+  S.swish=Math.max(0,S.swish-dt*0.9);
+  S.breath=Math.max(0,S.breath-dt*0.5);
+
+  // 涟漪
+  for(const r of S.rip){ if(r.on){ r.r+=dt*60; r.a-=dt*0.7; if(r.a<=0||r.r>=r.max) r.on=false; } }
+  // 暖屑
+  for(const w of S.warm_burst){ if(w.on){ w.r+=w.vr*dt; w.a-=dt*1.1; if(w.a<=0) w.on=false; } }
+  // 呼吸圈
+  for(const br of S.breath_r){ if(br.on){ br.r+=dt*42; br.a-=dt*0.5; if(br.a<=0) br.on=false; } }
+  // 浮尘微光
+  for(const m of S.motes){ m.y-=dt*0.004*m.s; m.ph+=dt*0.6; if(m.y<0.34) m.y=0.60; }
+
+  // 闲置彩蛋：约 16s 一只萤火虫掠过水面
+  if(S.idle>16 && !S.fin && !S.firefly.active){
+    S.firefly.active=true; S.firefly.x=-0.06; S.firefly.y=lerp(g.hor+30,g.waterBot-20,0.4+Math.random()*0.4);
+    S.firefly.life=0; S.idle=0; // 离场后归零，防连刷
+  }
+  if(S.firefly.active){
+    S.firefly.x+=dt*0.13; S.firefly.life+=dt;
+    S.firefly.y+=Math.sin(S.firefly.life*2.2)*dt*8;
+    if(S.firefly.x>1.06) S.firefly.active=false;
+  }
+
+  // 暖度（驱动 CSS 合成层）
+  let target=0.18 + S.done*0.10 + S.breath*0.12;
+  if(S.fin) target=1;
+  S.warm=lerp(S.warm,target,dt*1.2);
+  elWarm.style.opacity=(S.warm*0.55).toFixed(3);
+  elOpen.style.opacity=S.fin?'1':'0';
+
+  // 终章
+  if(S.done>=S.boats.length && !S.fin){
+    S.fin=true; S.finT=0;
+    elHint.style.opacity='0';
+    showFin();
+    finishChime();
+  }
+  if(S.fin){ S.finT+=dt; }
+}
+
+/* ---------- 绘制 ---------- */
+function drawBoat(b){
+  const sc=lerp(0.55,1.15,b.depth);
+  const sx=b.x*W;
+  const sy=lerp(g.hor+18,g.waterBot-10,b.depth);
+  const w=46*sc, h=18*sc;
+  let a=1;
+  if(b.released) a=clamp(1-b.rel,0,1);
+  // 水面倒影微光
+  ctx.save();
+  ctx.globalAlpha=0.22*a;
+  ctx.fillStyle=rgba(120,150,200,0.5);
+  ctx.beginPath(); ctx.ellipse(sx,sy+h*0.5,w*0.7,h*0.5,0,0,6.28); ctx.fill();
+  ctx.restore();
+  // 船身（小舟剪影）
+  ctx.save();
+  ctx.globalAlpha=a;
+  ctx.fillStyle='#0d1320';
+  ctx.beginPath();
+  ctx.moveTo(sx-w*0.5,sy);
+  ctx.quadraticCurveTo(sx,sy+h*1.1,sx+w*0.5,sy);
+  ctx.quadraticCurveTo(sx,sy+h*0.45,sx-w*0.5,sy);
+  ctx.closePath(); ctx.fill();
+  // 暖边
+  ctx.strokeStyle=rgba(255,200,140,0.25*a); ctx.lineWidth=1.2; ctx.stroke();
+  ctx.restore();
+  // 灯笼（暖光）
+  const lx=sx, ly=sy-h*0.9;
+  const lit=b.released? (0.7+0.3*Math.sin(performance.now()*0.006)) : (0.5+0.5*b.shimmer);
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  const gs=sc*(b.released?1.5:1.1);
+  ctx.globalAlpha=clamp(0.5*lit*a,0,1);
+  ctx.drawImage(glowS,lx-32*gs,ly-32*gs,64*gs,64*gs);
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha=a;
+  ctx.fillStyle=rgba(255,224,170, b.released?0.95:0.8);
+  ctx.beginPath(); ctx.arc(lx,ly,2.6*sc,0,6.28); ctx.fill();
+  ctx.restore();
+  // 提示微环
+  if(!b.released && b.shimmer>0.05){
+    ctx.save();
+    ctx.globalAlpha=b.shimmer*0.4;
+    ctx.strokeStyle=rgba(255,210,150,1);
+    ctx.lineWidth=1; ctx.beginPath();
+    ctx.ellipse(sx,sy,w*0.62,h*0.7,0,0,6.28); ctx.stroke();
+    ctx.restore();
+  }
+}
+function draw(){
+  if(!g) return;
+  // 天空
+  const sky=ctx.createLinearGradient(0,0,0,g.hor);
+  sky.addColorStop(0,'#161d33');
+  sky.addColorStop(0.6,'#2b2c46');
+  sky.addColorStop(1,'#5a4256');
+  ctx.fillStyle=sky; ctx.fillRect(0,0,W,g.hor);
+  // 天际暖光
+  const glow=ctx.createRadialGradient(W*0.5,g.hor,0,W*0.5,g.hor,W*0.5);
+  glow.addColorStop(0,rgba(255,180,130,0.5));
+  glow.addColorStop(1,rgba(255,180,130,0));
+  ctx.fillStyle=glow; ctx.fillRect(0,0,W,g.hor);
+  // 水面
+  const water=ctx.createLinearGradient(0,g.hor,0,g.waterBot);
+  water.addColorStop(0,'#3a3354');
+  water.addColorStop(0.5,'#222a44');
+  water.addColorStop(1,'#1a2138');
+  ctx.fillStyle=water; ctx.fillRect(0,g.hor,W,g.waterBot-g.hor);
+  // 水面天光倒影
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  const ref=ctx.createLinearGradient(0,g.hor,0,g.hor+(g.waterBot-g.hor)*0.5);
+  ref.addColorStop(0,rgba(255,170,120,0.18*S.warm));
+  ref.addColorStop(1,rgba(255,170,120,0));
+  ctx.fillStyle=ref; ctx.fillRect(0,g.hor,W,(g.waterBot-g.hor)*0.5);
+  ctx.restore();
+  // 近岸 / 码头
+  ctx.fillStyle='#10131f';
+  ctx.fillRect(0,g.waterBot,W,H-g.waterBot);
+  // 草丛暗示
+  ctx.fillStyle=rgba(20,28,30,0.9);
+  for(let i=0;i<14;i++){
+    const gx=W*(0.04+0.07*i);
+    const gh=10+((i*53)%9);
+    ctx.fillRect(gx,g.waterBot-gh,2,gh);
+  }
+  // 栏杆 + 灯笼槽
+  ctx.strokeStyle=rgba(120,130,150,0.35); ctx.lineWidth=1.4;
+  ctx.beginPath(); ctx.moveTo(0,g.railY); ctx.lineTo(W,g.railY); ctx.stroke();
+  for(let i=0;i<g.slots.length;i++){
+    const s=g.slots[i];
+    const lit=S.boats[i].released;
+    ctx.strokeStyle=rgba(120,130,150,0.3); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(s.x,g.railY); ctx.lineTo(s.x,g.railY+14); ctx.stroke();
+    if(lit){
+      ctx.save(); ctx.globalCompositeOperation='lighter';
+      ctx.globalAlpha=0.8; ctx.drawImage(glowS,s.x-22,s.y-22,44,44); ctx.restore();
+      ctx.fillStyle=rgba(255,226,170,0.95);
+    }else{
+      ctx.fillStyle=rgba(150,160,180,0.35);
+    }
+    ctx.beginPath(); ctx.arc(s.x,s.y,3.2,0,6.28); ctx.fill();
+  }
+  // 坐着的人（剪影，靠右一点，不占正中）
+  const px=W*0.5, py=g.dockY;
+  ctx.save();
+  ctx.fillStyle=rgba(8,10,18,0.92);
+  ctx.beginPath(); ctx.ellipse(px,py,26,16,0,0,6.28); ctx.fill();      // 膝
+  ctx.beginPath(); ctx.arc(px,py-20,11,0,6.28); ctx.fill();            // 头
+  ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  ctx.globalAlpha=0.18+0.12*Math.sin(performance.now()*0.001);
+  ctx.fillStyle=rgba(255,190,130,1);
+  ctx.beginPath(); ctx.arc(px,py-20,16,0,6.28); ctx.fill();
+  ctx.restore();
+
+  // 船
+  for(const b of S.boats){ if(b.drawn) drawBoat(b); }
+
+  // 涟漪
+  for(const r of S.rip){ if(r.on){
+    ctx.save(); ctx.globalAlpha=clamp(r.a,0,1);
+    ctx.strokeStyle=rgba(180,200,230,1); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.ellipse(r.x,r.y,r.r,r.r*0.4,0,0,6.28); ctx.stroke();
+    ctx.restore();
+  }}
+  // 暖屑
+  for(const w of S.warm_burst){ if(w.on){
+    ctx.save(); ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=clamp(w.a,0,1);
+    ctx.drawImage(softS,w.x-w.r,w.y-w.r,w.r*2,w.r*2); ctx.restore();
+  }}
+  // 浮尘微光
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  for(const m of S.motes){
+    const mx=m.x*W, my=m.y*H;
+    const tw=0.25+0.25*Math.sin(m.ph);
+    ctx.globalAlpha=clamp(tw*0.5,0,1);
+    ctx.fillStyle=rgba(200,220,255,1);
+    ctx.beginPath(); ctx.arc(mx,my,1.1,0,6.28); ctx.fill();
+  }
+  ctx.restore();
+  // 呼吸圈
+  for(const br of S.breath_r){ if(br.on){
+    ctx.save(); ctx.globalAlpha=clamp(br.a,0,1);
+    ctx.strokeStyle=rgba(255,210,160,1); ctx.lineWidth=1.4;
+    ctx.beginPath(); ctx.arc(px,py,br.r,0,6.28); ctx.stroke();
+    ctx.restore();
+  }}
+  // 萤火虫
+  if(S.firefly.active){
+    const fx=S.firefly.x*W, fy=S.firefly.y;
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    ctx.globalAlpha=0.9; ctx.drawImage(glowS,fx-18,fy-18,36,36);
+    ctx.restore();
+    ctx.fillStyle=rgba(255,245,200,0.95);
+    ctx.beginPath(); ctx.arc(fx,fy,2,0,6.28); ctx.fill();
+  }
+}
+
+/* ---------- 终章 ---------- */
+function showFin(){
+  elFin.innerHTML=FIN_LINES.map(t=>'<div class="l">'+t+'</div>').join('');
+  elFin.style.opacity='1';
+}
+function finishChime(){
+  for(let i=0;i<BOATS.length;i++){
+    setTimeout(()=>{ chime(TONE6[BOATS[i].tone],1.8); }, i*220);
+  }
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function loop(ts){
+  const dt=last? (ts-last)/1000 : 0.016; last=ts;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- 启动 / 重来 ---------- */
+function restart(){
+  S=newState();
+  elWarm.style.transition='none'; elWarm.style.opacity='0';
+  elOpen.style.transition='none'; elOpen.style.opacity='0';
+  elFin.style.transition='none'; elFin.style.opacity='0';
+  elHint.style.transition='none'; elHint.style.opacity=''; elHint.textContent='点一艘驶过的船，轻轻送它走';
+  elLine.style.opacity='0';
+  elWarm.style.transition='opacity 1.4s ease';
+  elOpen.style.transition='opacity 2.6s ease';
+  elFin.style.transition='opacity 2.6s ease';
+  elHint.style.transition='opacity 1s ease';
+}
+bStart.addEventListener('click',()=>{
+  initAudio();
+  if(audio&&audio.state==='suspended') audio.resume();
+  started=true;
+  elMask.style.opacity='0';
+  elMask.style.pointerEvents='none';
+  setTimeout(()=>{ elMask.style.display='none'; },1000);
+  padDrone();
+});
+
+resize();
+mkSprites();
+S=newState();
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>

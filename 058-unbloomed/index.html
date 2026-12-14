@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>荫 · 没开成花的</title>
+<style>
+  html,body{margin:0;padding:0;background:#131323;overflow:hidden;height:100%;}
+  canvas{display:block;touch-action:none;cursor:pointer;}
+  #sndBtn{
+    position:fixed;right:14px;top:calc(14px + env(safe-area-inset-top));z-index:9;
+    width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,235,200,.18);
+    background:rgba(30,28,48,.55);color:rgba(255,235,200,.65);font-size:16px;line-height:36px;
+    text-align:center;user-select:none;-webkit-user-select:none;cursor:pointer;
+    backdrop-filter:blur(4px);transition:opacity .4s;
+  }
+  #sndBtn:hover{opacity:.9}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="sndBtn" title="声音（默认静音）">♪</div>
+<script>
+'use strict';
+/* ============ 荫 · 没开成花的 ============
+   母题：与「求而不得」和解——没能开成花的，正在长成一棵树。
+   无分数、无失败；浇水=可操作动词；即时柔和反馈；缓慢变化弧线。 */
+
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1,groundY=0,baseX=0,MIN=0;
+
+function rgba(r,g,b,a){
+  if(!(a>=0))a=0; if(a>1)a=1;
+  return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a.toFixed(3))+')';
+}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function ease(t){return t<0?0:t>1?1:t*t*(3-2*t);}
+function mulberry32(s){return function(){s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+/* ---------- 状态 ---------- */
+const state={
+  t:0, startAt:0,
+  growth:0,            // 0~1 生长
+  frozen:false,        // 鼓苞期间生长暂歇
+  careN:0,             // 照料（落进土里的水）
+  budsFailed:0,        // 没开成的苞
+  budStage:0,          // 已触发到第几个苞
+  budActive:null,
+  warmth:0,            // 视觉暖意（跟随 growth 平滑）
+  seated:false, poemA:0,
+  eggOn:false, eggA:0, eggCare0:0, eggT0:0,
+  soundOn:false,
+};
+const drops=[], splashes=[], ripples=[], dusts=[], floats=[], patches=[];
+const fireflies=[];
+let bird=null, figure=null;
+const whispered={};
+
+/* ---------- 树（确定性程序化骨架） ---------- */
+let segs=[], leaves=[], tips=[];
+function buildTree(){
+  segs=[];leaves=[];tips=[];
+  const rnd=mulberry32(20260727);
+  const L0=H*0.155;
+  function branch(x,y,ang,len,w,depth,birth){
+    const x1=x+Math.cos(ang)*len, y1=y+Math.sin(ang)*len;
+    const span=0.055+depth*0.012;
+    segs.push({x0:x,y0:y,x1:x1,y1:y1,w0:w,w1:w*0.64,depth:depth,birth:birth,span:span});
+    const end=birth+span;
+    if(depth>=5||len<H*0.028){
+      tips.push({x:x1,y:y1,birth:end,depth:depth});
+      const n=2+(rnd()*3|0);
+      for(let i=0;i<n;i++){
+        const a=rnd()*Math.PI*2, r=H*(0.012+rnd()*0.03);
+        leaves.push({x:x1+Math.cos(a)*r,y:y1+Math.sin(a)*r*0.8,
+          r:H*(0.008+rnd()*0.009), birth:end+rnd()*0.05, ph:rnd()*Math.PI*2, hue:rnd()});
+      }
+      return;
+    }
+    const n=depth<2?2:(rnd()<0.72?2:3);
+    for(let i=0;i<n;i++){
+      const spread=(i-(n-1)/2)*(0.5+rnd()*0.35)+(rnd()-0.5)*0.22;
+      branch(x1,y1,ang+spread,len*(0.68+rnd()*0.12),w*0.62,depth+1,end);
+    }
+  }
+  branch(0,0,-Math.PI/2+0.03,L0,H*0.02,0,0.10);
+  // 归一化 birth 到 [0.10, 0.90]
+  let mx=0;
+  for(const s of segs)mx=Math.max(mx,s.birth+s.span);
+  for(const l of leaves)mx=Math.max(mx,l.birth);
+  const k=0.80/(mx-0.10||1);
+  const remap=v=>0.10+(v-0.10)*k;
+  for(const s of segs){const e=remap(s.birth+s.span);s.birth=remap(s.birth);s.span=Math.max(0.02,e-s.birth);}
+  for(const l of leaves)l.birth=remap(l.birth);
+  for(const tp of tips)tp.birth=remap(tp.birth);
+  tips.sort((a,b)=>a.y-b.y); // 最高的在前
+}
+
+/* 鼓苞点：三个中层枝梢 + 触发生长值 */
+const BUD_TRIGGERS=[0.34,0.52,0.72];
+function budTipFor(i){
+  const idx=Math.min(tips.length-1, 3+i*4);
+  return tips[idx]||tips[0];
+}
+const BUD_FAIL_TEXTS=[
+  '鼓了个苞。……这次没开。没关系。',
+  '又没开。可你看，枝子粗了一点。',
+  '它大概，不打算开成花了。它在长成别的什么。',
+];
+const POEM='花没有开。水没有白浇。\n树荫落下来的时候，风也停了一停。';
+
+/* ---------- 声音（默认静音） ---------- */
+let AC=null;
+const PENTA=[523.25,587.33,659.25,783.99,880.0];
+function ding(fq,vol,dur){
+  if(!state.soundOn)return;
+  try{
+    if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();
+    if(AC.state==='suspended')AC.resume();
+    const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;
+    o.type='sine';o.frequency.value=fq;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+dur+0.05);
+  }catch(e){}
+}
+let lastPlip=0;
+function plip(){
+  if(state.t-lastPlip<0.16)return;lastPlip=state.t;
+  ding(PENTA[(Math.random()*5)|0]*2,0.018,0.5);
+}
+const sndBtn=document.getElementById('sndBtn');
+sndBtn.addEventListener('click',e=>{
+  e.stopPropagation();
+  state.soundOn=!state.soundOn;
+  sndBtn.style.color=state.soundOn?'rgba(255,220,150,.95)':'rgba(255,235,200,.65)';
+  sndBtn.textContent=state.soundOn?'♫':'♪';
+  if(state.soundOn)ding(PENTA[2],0.03,0.8);
+});
+
+/* ---------- 浮字 ---------- */
+function whisper(key,text,x,y,big){
+  if(key&&whispered[key])return;
+  if(key)whispered[key]=1;
+  if(floats.length>5)floats.shift();
+  floats.push({text:text,x:x,y:y,t0:state.t,life:big?7:5.2,big:!!big});
+  ding(PENTA[(Math.random()*5)|0],0.03,1.2);
+}
+
+/* ---------- 交互：浇水 ---------- */
+let lastDrop=0, pDown=false, lastDownT=0;
+function pour(x,y){
+  if(state.t-lastDrop<0.09)return;
+  lastDrop=state.t;
+  if(drops.length>40)drops.shift();
+  drops.push({x:x+(Math.random()-0.5)*8,y:y,vy:H*0.12,vx:(Math.random()-0.5)*H*0.02});
+}
+function evPos(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+cv.addEventListener('pointerdown',e=>{
+  const now=performance.now();
+  if(now-lastDownT<70)return;
+  lastDownT=now;pDown=true;
+  const p=evPos(e);pour(p.x,p.y);
+  try{cv.setPointerCapture(e.pointerId);}catch(_){}
+});
+cv.addEventListener('pointermove',e=>{
+  if(!pDown)return;
+  const p=evPos(e);pour(p.x,p.y);
+});
+addEventListener('pointerup',()=>{pDown=false;});
+addEventListener('pointercancel',()=>{pDown=false;});
+
+/* ---------- 布局 ---------- */
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=innerWidth;H=innerHeight;MIN=Math.min(W,H);
+  cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  groundY=H*0.82; baseX=W*0.5;
+  buildTree();
+}
+addEventListener('resize',resize);
+resize();
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  state.t+=dt;
+  const g=state.growth;
+
+  // 生长：极缓自然生长；鼓苞时暂歇
+  if(!state.frozen) state.growth=clamp(g+0.0006*dt,0,1);
+  state.warmth=lerp(state.warmth,state.growth,1-Math.pow(0.001,dt));
+
+  // 鼓苞事件（3 次都不开）
+  if(!state.budActive&&state.budStage<3&&state.growth>=BUD_TRIGGERS[state.budStage]){
+    const tp=budTipFor(state.budStage);
+    state.budActive={tip:tp,t0:state.t,phase:0};
+    state.frozen=true;
+    whisper('bud'+state.budStage+'a','枝头，鼓起了一个小小的苞。',baseX+tp.x,groundY+tp.y-H*0.05);
+  }
+  if(state.budActive){
+    const b=state.budActive, el=state.t-b.t0;
+    if(el>7.5){
+      // 温柔地不开：化作一片新叶
+      const bx=baseX+b.tip.x, by=groundY+b.tip.y;
+      for(let i=0;i<10;i++){
+        if(dusts.length>200)dusts.shift();
+        const a=Math.random()*Math.PI*2;
+        dusts.push({x:bx,y:by,vx:Math.cos(a)*18,vy:Math.sin(a)*14-16,t0:state.t,life:2.2,g:1});
+      }
+      whisper('bud'+state.budStage+'b',BUD_FAIL_TEXTS[state.budStage],bx,by-H*0.06);
+      state.budsFailed++;state.budStage++;
+      state.budActive=null;state.frozen=false;
+    }
+  }
+
+  // 水滴
+  for(let i=drops.length-1;i>=0;i--){
+    const d=drops[i];
+    d.vy+=H*0.9*dt; d.y+=d.vy*dt; d.x+=d.vx*dt;
+    if(d.y>=groundY){
+      drops.splice(i,1);
+      const near=Math.abs(d.x-baseX)<H*0.34;
+      if(splashes.length>24)splashes.shift();
+      splashes.push({x:d.x,y:groundY,t0:state.t});
+      if(patches.length>18)patches.shift();
+      patches.push({x:d.x,t0:state.t});
+      plip();
+      state.careN++;
+      if(near){
+        if(!state.frozen)state.growth=clamp(state.growth+0.0012,0,1);
+        if(dusts.length<=200)dusts.push({x:d.x,y:groundY-4,vx:(Math.random()-0.5)*10,vy:-14-Math.random()*10,t0:state.t,life:1.6,g:0});
+      }else{
+        whisper('aside','水落在别处，也润了别的草。',d.x,groundY-H*0.04);
+      }
+    }
+  }
+
+  // 低语节点
+  if(state.growth>0.12)whisper('sprout','出芽了。',baseX,groundY-H*0.09);
+  if(state.growth>0.24)whisper('others','别处的花早开了。你的这株慢一些——慢，不是错。',baseX,groundY-H*0.16);
+  if(state.growth>0.44)whisper('branch','不是花的方向。先别急。',baseX,groundY-H*0.3);
+
+  // 萤火
+  if(state.growth>0.6&&fireflies.length<7&&Math.floor(state.t*0.4)%3===0&&Math.random()<dt*0.5){
+    fireflies.push({a:Math.random()*Math.PI*2,r:H*(0.1+Math.random()*0.14),cy:groundY-H*0.36,sp:0.3+Math.random()*0.4,ph:Math.random()*Math.PI*2});
+  }
+  for(const f of fireflies){f.a+=f.sp*dt;}
+
+  // 小鸟
+  if(!bird&&state.growth>=0.78){
+    const tp=tips[Math.min(tips.length-1,6)];
+    bird={tx:baseX+tp.x,ty:groundY+tp.y-H*0.01,x:W+40,y:groundY-H*0.6,t0:state.t,landed:false,bob:0};
+    whisper('bird','有小鸟来了。它不在乎这棵树开不开花。',baseX,groundY-H*0.42);
+  }
+  if(bird&&!bird.landed){
+    const k=ease(clamp((state.t-bird.t0)/4,0,1));
+    bird.x=lerp(W+40,bird.tx,k);
+    bird.y=lerp(groundY-H*0.6,bird.ty,k)-Math.sin(k*Math.PI)*H*0.08;
+    if(k>=1){bird.landed=true;ding(PENTA[4]*2,0.02,0.4);}
+  }
+  if(bird&&bird.landed)bird.bob=Math.sin(state.t*1.1)*1.5;
+
+  // 树下的人
+  if(!figure&&state.growth>=0.92&&state.budsFailed>=3){
+    figure={x:-H*0.06,t0:state.t,phase:'walk'};
+  }
+  if(figure&&figure.phase==='walk'){
+    const tx=baseX-H*0.085;
+    figure.x=lerp(-H*0.06,tx,ease(clamp((state.t-figure.t0)/6,0,1)));
+    if(state.t-figure.t0>=6){
+      figure.phase='sit';figure.sitT=state.t;state.seated=true;
+      state.eggCare0=state.careN;state.eggT0=state.t;
+      whisper('sit','它没开成花，却长成了可以靠着的树。',baseX,groundY-H*0.5,true);
+      setTimeout(()=>{state.poemA=1;},2600);
+    }
+  }
+
+  // 彩蛋：坐下后继续陪伴，顶枝开出一朵很小的花
+  if(state.seated&&!state.eggOn&&(state.careN-state.eggCare0>=30||state.t-state.eggT0>=45)){
+    state.eggOn=true;state.eggT=state.t;
+    const tp=tips[0];
+    whisper('egg','它记得你盼过。它只是想等自己准备好。',baseX+tp.x,groundY+tp.y-H*0.07,true);
+  }
+  if(state.eggOn)state.eggA=clamp(state.eggA+dt*0.25,0,1);
+
+  // 粒子清理
+  for(let i=dusts.length-1;i>=0;i--)if(state.t-dusts[i].t0>dusts[i].life)dusts.splice(i,1);
+  for(const d of dusts){d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy-=6*dt;}
+  for(let i=splashes.length-1;i>=0;i--)if(state.t-splashes[i].t0>1.4)splashes.splice(i,1);
+  for(let i=patches.length-1;i>=0;i--)if(state.t-patches[i].t0>10)patches.splice(i,1);
+  for(let i=floats.length-1;i>=0;i--)if(state.t-floats[i].t0>floats[i].life)floats.splice(i,1);
+}
+
+/* ---------- 绘制 ---------- */
+function skyCol(y){ // y 0(顶)~1(地平)
+  const w=state.warmth;
+  const r=lerp(lerp(16,24,y),lerp(30,88,y),w);
+  const g2=lerp(lerp(17,26,y),lerp(26,54,y),w);
+  const b=lerp(lerp(38,52,y),lerp(50,64,y),w);
+  return [r,g2,b];
+}
+function draw(){
+  ctx.fillStyle='#131323';ctx.fillRect(0,0,W,H); // 硬清屏（铁律1）
+  const w=state.warmth, t=state.t;
+
+  // 天空
+  const sky=ctx.createLinearGradient(0,0,0,groundY);
+  let c=skyCol(0);sky.addColorStop(0,rgba(c[0],c[1],c[2],1));
+  c=skyCol(0.6);sky.addColorStop(0.6,rgba(c[0],c[1],c[2],1));
+  c=skyCol(1);sky.addColorStop(1,rgba(c[0],c[1],c[2],1));
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,groundY+2);
+
+  // 星
+  const rndS=mulberry32(77);
+  for(let i=0;i<46;i++){
+    const sx=rndS()*W, sy=rndS()*groundY*0.72, tw=0.5+0.5*Math.sin(t*(0.4+rndS()*0.7)+i);
+    ctx.fillStyle=rgba(220,225,255,(0.05+rndS()*0.14)*tw*(1-w*0.55));
+    ctx.fillRect(sx,sy,1.4,1.4);
+  }
+  // 月
+  ctx.beginPath();ctx.arc(W*0.82,H*0.15,MIN*0.045,0,Math.PI*2);
+  ctx.fillStyle=rgba(235,232,215,0.5+w*0.2);ctx.fill();
+  ctx.beginPath();ctx.arc(W*0.82,H*0.15,MIN*0.09,0,Math.PI*2);
+  ctx.fillStyle=rgba(235,232,215,0.05);ctx.fill();
+
+  // 远山
+  ctx.beginPath();ctx.moveTo(0,groundY);
+  for(let x=0;x<=W;x+=W/24){ctx.lineTo(x,groundY-H*0.06-Math.sin(x*0.004+1.7)*H*0.035);}
+  ctx.lineTo(W,groundY);ctx.closePath();
+  ctx.fillStyle=rgba(20+w*24,20+w*14,40+w*8,0.85);ctx.fill();
+
+  // 地面
+  const gr=ctx.createLinearGradient(0,groundY,0,H);
+  gr.addColorStop(0,rgba(26+w*26,22+w*18,36+w*6,1));
+  gr.addColorStop(1,rgba(14+w*10,12+w*8,24,1));
+  ctx.fillStyle=gr;ctx.fillRect(0,groundY,W,H-groundY);
+
+  // 湿润光斑
+  for(const p of patches){
+    const a=(1-(t-p.t0)/10)*0.16;
+    ctx.beginPath();ctx.ellipse(p.x,groundY+3,H*0.03,H*0.008,0,0,Math.PI*2);
+    ctx.fillStyle=rgba(110,160,200,a);ctx.fill();
+  }
+
+  // 别人开好的花（远处，淡淡的）
+  drawNeighborFlower(W*0.13,groundY,0.9,t);
+  drawNeighborFlower(W*0.88,groundY,0.75,t+2);
+
+  // 树荫（成树后）
+  const shadeA=clamp((state.growth-0.72)/0.28,0,1);
+  if(shadeA>0){
+    ctx.beginPath();ctx.ellipse(baseX,groundY+H*0.015,H*0.3*shadeA,H*0.035*shadeA,0,0,Math.PI*2);
+    ctx.fillStyle=rgba(10,12,20,0.35*shadeA);ctx.fill();
+  }
+
+  // 树
+  drawTree(t);
+
+  // 萤火
+  for(const f of fireflies){
+    const fx=baseX+Math.cos(f.a)*f.r, fy=f.cy+Math.sin(f.a*0.8+f.ph)*f.r*0.4;
+    const tw=0.4+0.6*(0.5+0.5*Math.sin(t*2.2+f.ph));
+    ctx.beginPath();ctx.arc(fx,fy,1.8,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,235,150,0.75*tw);ctx.fill();
+    ctx.beginPath();ctx.arc(fx,fy,6,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,225,130,0.1*tw);ctx.fill();
+  }
+
+  // 小鸟
+  if(bird)drawBird();
+
+  // 树下的人
+  if(figure)drawFigure(t);
+
+  // 水滴
+  ctx.fillStyle=rgba(150,195,235,0.85);
+  for(const d of drops){
+    ctx.beginPath();ctx.ellipse(d.x,d.y,1.8,3.4,0,0,Math.PI*2);ctx.fill();
+  }
+  // 溅落涟漪
+  for(const s of splashes){
+    const p=(t-s.t0)/1.4;
+    ctx.beginPath();ctx.ellipse(s.x,s.y,H*0.02*(0.3+p),H*0.005*(0.3+p),0,0,Math.PI*2);
+    ctx.strokeStyle=rgba(160,200,235,0.4*(1-p));ctx.lineWidth=1;ctx.stroke();
+  }
+  // 光尘
+  for(const d of dusts){
+    const p=(t-d.t0)/d.life, a=(1-p)*0.7;
+    ctx.beginPath();ctx.arc(d.x,d.y,1.6,0,Math.PI*2);
+    ctx.fillStyle=d.g?rgba(170,230,160,a):rgba(255,225,170,a);ctx.fill();
+  }
+
+  // 浮字
+  for(const f of floats){
+    const el=t-f.t0, a=Math.min(1,el/0.8)*Math.min(1,(f.life-el)/1.2);
+    ctx.font=(f.big?15:13)+'px "Microsoft YaHei",sans-serif';
+    ctx.textAlign='center';
+    ctx.fillStyle=rgba(240,228,205,0.85*a);
+    ctx.fillText(f.text,clamp(f.x,90,W-90),clamp(f.y-el*6,40,H-40));
+  }
+
+  // HUD
+  ctx.font='12px "Microsoft YaHei",sans-serif';ctx.textAlign='left';
+  ctx.fillStyle=rgba(235,225,205,0.4);
+  const secs=Math.floor(t), mm=String(Math.floor(secs/60)).padStart(2,'0'), ss=String(secs%60).padStart(2,'0');
+  ctx.fillText('浇下的水 · '+state.careN,16,26);
+  ctx.fillText('陪它长 · '+mm+':'+ss,16,44);
+  ctx.fillStyle=rgba(235,225,205,0.24);
+  ctx.fillText('点/拖 = 给它一点水',16,H-18);
+
+  // 诗
+  if(state.poemA>0){
+    const lines=POEM.split('\n');
+    ctx.font='15px "Microsoft YaHei",sans-serif';ctx.textAlign='center';
+    for(let i=0;i<lines.length;i++){
+      ctx.fillStyle=rgba(245,232,205,0.8*state.poemA);
+      ctx.fillText(lines[i],W/2,H-H*0.09+i*24);
+    }
+  }
+}
+
+function drawTree(t){
+  const g=state.growth, w=state.warmth;
+  const wind=Math.sin(t*0.5)*1.4+Math.sin(t*0.23+1)*0.8;
+  ctx.lineCap='round';
+  for(const s of segs){
+    const p=ease(clamp((g-s.birth)/s.span,0,1));
+    if(p<=0)continue;
+    const sw=wind*s.depth*0.5;
+    const x1=baseX+s.x0+sw*0.5, y1=groundY+s.y0;
+    const x2=baseX+lerp(s.x0,s.x1,p)+sw, y2=groundY+lerp(s.y0,s.y1,p);
+    // 枝随成树略变粗
+    const thick=lerp(s.w0*0.5,s.w0,clamp(g*1.2,0,1));
+    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);
+    ctx.strokeStyle=rgba(58+w*26,44+w*18,40+w*10,0.95);
+    ctx.lineWidth=Math.max(0.8,thick*(1-s.depth*0.08));
+    ctx.stroke();
+  }
+  // 叶
+  for(const l of leaves){
+    const p=ease(clamp((g-l.birth)/0.06,0,1));
+    if(p<=0)continue;
+    const sway=Math.sin(t*0.8+l.ph)*1.6;
+    const lx=baseX+l.x+sway+wind*2, ly=groundY+l.y+Math.cos(t*0.6+l.ph)*1.0;
+    const r=l.r*p;
+    const cr=lerp(70,96+l.hue*40,w), cg2=lerp(105,150,w)+l.hue*24, cb=lerp(88,74,w);
+    ctx.beginPath();ctx.arc(lx,ly,r,0,Math.PI*2);
+    ctx.fillStyle=rgba(cr,cg2,cb,0.5+0.25*p);ctx.fill();
+  }
+  // 鼓着的苞（不会开）
+  if(state.budActive){
+    const b=state.budActive, el=t-b.t0;
+    const bx=baseX+b.tip.x+wind*2, by=groundY+b.tip.y;
+    const sc=ease(clamp(el/5,0,1))*(1+0.08*Math.sin(t*3));
+    const fade=el>6.5?clamp(1-(el-6.5)/1,0,1):1;
+    const r=H*0.011*sc;
+    ctx.beginPath();ctx.arc(bx,by,r*2.6,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,170,190,0.12*fade);ctx.fill();
+    ctx.beginPath();ctx.ellipse(bx,by,r*0.8,r,0,0,Math.PI*2);
+    ctx.fillStyle=rgba(232,150,168,0.85*fade);ctx.fill();
+    ctx.beginPath();ctx.ellipse(bx,by+r*0.6,r*0.5,r*0.4,0,0,Math.PI*2);
+    ctx.fillStyle=rgba(120,150,100,0.8*fade);ctx.fill();
+  }
+  // 彩蛋小花（最高枝头）
+  if(state.eggOn&&tips.length){
+    const tp=tips[0], a=state.eggA;
+    const fx=baseX+tp.x+wind*2, fy=groundY+tp.y;
+    const r=H*0.009*ease(a);
+    ctx.beginPath();ctx.arc(fx,fy,r*4,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,205,215,0.14*a);ctx.fill();
+    for(let i=0;i<5;i++){
+      const an=i/5*Math.PI*2-Math.PI/2+Math.sin(t*0.7)*0.05;
+      ctx.beginPath();
+      ctx.ellipse(fx+Math.cos(an)*r*1.1,fy+Math.sin(an)*r*1.1,r*0.9,r*0.55,an,0,Math.PI*2);
+      ctx.fillStyle=rgba(250,190,205,0.85*a);ctx.fill();
+    }
+    ctx.beginPath();ctx.arc(fx,fy,r*0.55,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,235,170,0.9*a);ctx.fill();
+  }
+}
+
+function drawNeighborFlower(x,gy,s,t){
+  const sway=Math.sin(t*0.6)*1.5;
+  ctx.strokeStyle=rgba(70,92,72,0.7);ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(x,gy);ctx.quadraticCurveTo(x+sway,gy-H*0.03*s,x+sway,gy-H*0.055*s);ctx.stroke();
+  const fx=x+sway, fy=gy-H*0.055*s, r=H*0.007*s;
+  for(let i=0;i<5;i++){
+    const a=i/5*Math.PI*2;
+    ctx.beginPath();ctx.ellipse(fx+Math.cos(a)*r,fy+Math.sin(a)*r,r*0.9,r*0.55,a,0,Math.PI*2);
+    ctx.fillStyle=rgba(215,170,200,0.5);ctx.fill();
+  }
+  ctx.beginPath();ctx.arc(fx,fy,r*0.5,0,Math.PI*2);
+  ctx.fillStyle=rgba(240,220,160,0.6);ctx.fill();
+}
+
+function drawBird(){
+  const bx=bird.x, by=bird.y+(bird.landed?bird.bob:0);
+  ctx.fillStyle=rgba(225,215,200,0.9);
+  ctx.beginPath();ctx.ellipse(bx,by,5.5,4,0,0,Math.PI*2);ctx.fill(); // 身
+  ctx.beginPath();ctx.arc(bx+4.5,by-3.5,2.6,0,Math.PI*2);ctx.fill(); // 头
+  ctx.fillStyle=rgba(240,180,90,0.9);
+  ctx.beginPath();ctx.moveTo(bx+7,by-3.8);ctx.lineTo(bx+10,by-3);ctx.lineTo(bx+7,by-2.2);ctx.closePath();ctx.fill(); // 喙
+  if(!bird.landed){ // 翅
+    const fl=Math.sin(state.t*14)*4;
+    ctx.strokeStyle=rgba(225,215,200,0.8);ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(bx-2,by);ctx.quadraticCurveTo(bx-6,by-6-fl,bx-10,by-2-fl);ctx.stroke();
+  }
+}
+
+function drawFigure(t){
+  const fx=figure.x, sit=figure.phase==='sit';
+  const breathe=Math.sin(t*0.9)*1.2;
+  ctx.fillStyle=rgba(46+state.warmth*30,40+state.warmth*20,58,0.95);
+  if(!sit){
+    const step=Math.sin(t*6)*2;
+    ctx.beginPath();ctx.ellipse(fx,groundY-H*0.028+Math.abs(step)*0.3,H*0.012,H*0.026,0,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(fx,groundY-H*0.062+Math.abs(step)*0.3,H*0.011,0,Math.PI*2);ctx.fill();
+  }else{
+    // 靠着树坐下
+    ctx.beginPath();ctx.ellipse(fx,groundY-H*0.02,H*0.017,H*0.019+breathe*0.2,-0.12,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(fx+H*0.004,groundY-H*0.045+breathe*0.15,H*0.010,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.ellipse(fx+H*0.012,groundY-H*0.006,H*0.014,H*0.006,0,0,Math.PI*2);ctx.fill();
+    // 身边一点暖
+    ctx.beginPath();ctx.arc(fx,groundY-H*0.03,H*0.05,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,215,160,0.05+0.02*Math.sin(t*0.9));ctx.fill();
+  }
+}
+
+/* ---------- 主循环 ---------- */
+let lastT=performance.now();
+document.addEventListener('visibilitychange',()=>{lastT=performance.now();});
+function frame(now){
+  let dt=(now-lastT)/1000;lastT=now;
+  if(dt>0.1)dt=0.1;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* 供无头验证 */
+globalThis.__G={state:state,drops:drops,segs:()=>segs,leaves:()=>leaves,tips:()=>tips,
+  fireflies:fireflies,floats:floats,update:update,draw:draw,pour:pour,
+  bird:()=>bird,figure:()=>figure};
+</script>
+</body>
+</html>

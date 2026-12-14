@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>噬星流光 · Star Serpent</title>
+<style>
+  :root{
+    --cyan:#5ef2ff; --mag:#ff5edb; --gold:#ffd86b; --ink:#070a18;
+    --glass: rgba(20,28,54,0.46); --glass-bd: rgba(140,180,255,0.22);
+    --txt:#eaf2ff; --dim:#9fb2d8;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; background:var(--ink); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    overflow:hidden; user-select:none; -webkit-user-select:none; touch-action:none; }
+  #app{ position:fixed; inset:0; display:flex; }
+  #stage-wrap{ position:absolute; inset:0; }
+  #game{ display:block; width:100%; height:100%; }
+  /* scanline + vignette */
+  #app::after{ content:""; position:absolute; inset:0; pointer-events:none;
+    background:
+      radial-gradient(120% 120% at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%),
+      repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0px, rgba(255,255,255,0.025) 1px, rgba(0,0,0,0) 2px, rgba(0,0,0,0) 3px);
+    mix-blend-mode:overlay; }
+
+  /* HUD */
+  #hud{ position:absolute; inset:0; pointer-events:none; }
+  .top{ position:absolute; top:max(10px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    display:flex; gap:8px; padding:8px 10px; max-width:96vw; flex-wrap:wrap; justify-content:center;
+    background:var(--glass); border:1px solid var(--glass-bd); border-radius:14px;
+    backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); box-shadow:0 4px 24px rgba(0,0,0,0.35); }
+  .stat{ display:flex; flex-direction:column; align-items:center; min-width:52px; padding:2px 8px; }
+  .stat .lbl{ font-size:10px; letter-spacing:1px; color:var(--dim); }
+  .stat .val{ font-size:18px; font-weight:700; font-variant-numeric:tabular-nums;
+    text-shadow:0 0 10px rgba(94,242,255,0.5); }
+  #combo.val{ color:var(--gold); text-shadow:0 0 10px rgba(255,216,107,0.6); }
+  .shield{ display:flex; align-items:center; padding:4px 10px; border-radius:10px; font-size:12px;
+    background:rgba(0,0,0,0.2); color:var(--dim); border:1px solid transparent; }
+  .shield.on{ color:var(--cyan); border-color:rgba(94,242,255,0.6); box-shadow:0 0 14px rgba(94,242,255,0.35);
+    text-shadow:0 0 8px rgba(94,242,255,0.7); }
+
+  /* bottom controls */
+  #controls{ position:absolute; bottom:max(12px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    display:flex; gap:10px; pointer-events:auto; }
+  #controls button{ pointer-events:auto; cursor:pointer; font-size:13px; color:var(--txt);
+    background:var(--glass); border:1px solid var(--glass-bd); border-radius:12px; padding:9px 14px;
+    backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); transition:transform .12s, background .2s; }
+  #controls button:active{ transform:scale(0.94); }
+  #controls button.act{ color:var(--cyan); border-color:rgba(94,242,255,0.5); }
+
+  /* overlays */
+  .overlay{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(120% 120% at 50% 40%, rgba(10,14,34,0.55), rgba(4,6,16,0.86));
+    backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); z-index:5; }
+  .overlay.hidden{ display:none; }
+  .card{ width:min(86vw,380px); padding:26px 24px; text-align:center;
+    background:linear-gradient(180deg, rgba(26,34,64,0.7), rgba(14,18,38,0.72));
+    border:1px solid var(--glass-bd); border-radius:20px;
+    box-shadow:0 10px 50px rgba(0,0,0,0.5), inset 0 0 30px rgba(94,242,255,0.06); }
+  .card h1{ margin:0 0 4px; font-size:30px; letter-spacing:2px;
+    background:linear-gradient(90deg,var(--cyan),var(--mag)); -webkit-background-clip:text; background-clip:text; color:transparent;
+    text-shadow:0 0 24px rgba(94,242,255,0.25); }
+  .card .sub{ margin:0 0 14px; font-size:13px; letter-spacing:3px; color:var(--dim); text-transform:uppercase; }
+  .card .desc{ font-size:13.5px; line-height:1.7; color:#cfe0ff; margin:0 0 18px; }
+  .card h2{ margin:0 0 10px; font-size:24px; color:var(--gold); text-shadow:0 0 18px rgba(255,216,107,0.3); }
+  .card p{ font-size:14px; color:#dce8ff; margin:6px 0; }
+  .card .hint{ font-size:11.5px; color:var(--dim); margin-top:14px; line-height:1.6; }
+  .card .best{ font-size:12px; color:var(--dim); margin-top:8px; }
+  .card button{ cursor:pointer; margin-top:8px; font-size:15px; font-weight:700; color:#04111a;
+    background:linear-gradient(90deg,var(--cyan),#9b8bff); border:none; border-radius:12px; padding:12px 26px;
+    box-shadow:0 6px 22px rgba(94,242,255,0.35); transition:transform .12s; }
+  .card button:active{ transform:scale(0.95); }
+  .share-row{ display:flex; gap:8px; justify-content:center; margin-top:12px; }
+  .share-row button{ font-size:12px; font-weight:600; color:var(--txt); background:rgba(255,255,255,0.06);
+    border:1px solid var(--glass-bd); border-radius:10px; padding:9px 14px; box-shadow:none; }
+
+  /* toast */
+  #toast{ position:absolute; top:18%; left:50%; transform:translateX(-50%) translateY(-8px);
+    background:rgba(10,16,36,0.7); border:1px solid rgba(255,216,107,0.4); color:var(--gold);
+    padding:8px 16px; border-radius:20px; font-size:13px; opacity:0; transition:opacity .35s, transform .35s;
+    pointer-events:none; z-index:6; box-shadow:0 0 20px rgba(255,216,107,0.2); }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  html.autoshot .overlay{ display:none !important; }
+  @media (max-width:520px){ .stat{ min-width:42px; padding:2px 5px; } .stat .val{ font-size:16px; } }
+
+  .grain{ position:absolute; inset:0; pointer-events:none; opacity:0.5;
+    background:radial-gradient(1px 1px at 20% 30%, rgba(255,255,255,0.5), transparent),
+               radial-gradient(1px 1px at 70% 60%, rgba(255,255,255,0.4), transparent),
+               radial-gradient(1px 1px at 40% 80%, rgba(255,255,255,0.35), transparent); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage-wrap"><canvas id="game"></canvas></div>
+  <div class="grain"></div>
+
+  <div id="hud">
+    <div class="top">
+      <div class="stat"><span class="lbl">分数</span><span class="val" id="score">0</span></div>
+      <div class="stat"><span class="lbl">最佳</span><span class="val" id="best">0</span></div>
+      <div class="stat"><span class="lbl">连击</span><span class="val" id="combo">x1.0</span></div>
+      <div class="stat"><span class="lbl">长度</span><span class="val" id="len">4</span></div>
+      <div class="shield" id="shield">护盾</div>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button id="btnPause">暂停</button>
+    <button id="btnMute">静音</button>
+    <button id="btnRestart">重开</button>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="menu" class="overlay">
+    <div class="card">
+      <h1>噬星流光</h1>
+      <p class="sub">Star Serpent</p>
+      <p class="desc">操控光蛇在星海里游动，吞食星辰成长，<br>躲避陨石与自身。连击越长得分越高，<br>金色星辰会赐你一层护盾。</p>
+      <button id="btnStart">开始游戏</button>
+      <p class="hint">方向键 / WASD · 滑动屏幕转向 · P 暂停 · M 静音</p>
+      <p class="best">历史最佳：<span id="menuBest">0</span></p>
+    </div>
+  </div>
+
+  <div id="over" class="overlay hidden">
+    <div class="card">
+      <h2>星河尽头</h2>
+      <p>本局分数 <span id="finalScore">0</span></p>
+      <p>最佳 <span id="finalBest">0</span> · 长度 <span id="finalLen">0</span></p>
+      <button id="btnRetry">再来一局</button>
+      <div class="share-row">
+        <button id="btnCopy">复制成绩</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay hidden">
+    <div class="card">
+      <h2>已暂停</h2>
+      <button id="btnResume">继续</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---------- config ----------
+  var COLS = 28, ROWS = 28;
+  var BASE_STEP = 140, MIN_STEP = 64;
+  var COMBO_WINDOW = 2600;     // ms
+  var INVULN = 1200;           // ms after shield pop
+  var MAX_OBS = 22;
+  var GOLD_CHANCE = 0.12;      // chance a food is golden (shield)
+  var LS_BEST = "starserpent_best_v1";
+  var LS_MUTE = "starserpent_mute_v1";
+
+  var HEAD = [94,242,255], TAIL = [255,94,219], GOLD = [255,216,107];
+  function lerpC(a,b,t){ return [Math.round(a[0]+(b[0]-a[0])*t), Math.round(a[1]+(b[1]-a[1])*t), Math.round(a[2]+(b[2]-a[2])*t)]; }
+  function rgb(c,al){ return al==null ? "rgb("+c[0]+","+c[1]+","+c[2]+")" : "rgba("+c[0]+","+c[1]+","+c[2]+","+al+")"; }
+
+  // ---------- dom ----------
+  var wrap = document.getElementById("stage-wrap");
+  var canvas = document.getElementById("game");
+  var ctx = canvas.getContext("2d");
+  var elScore = document.getElementById("score");
+  var elBest = document.getElementById("best");
+  var elCombo = document.getElementById("combo");
+  var elLen = document.getElementById("len");
+  var elShield = document.getElementById("shield");
+  var elMenu = document.getElementById("menu");
+  var elOver = document.getElementById("over");
+  var elPause = document.getElementById("pause");
+  var elMenuBest = document.getElementById("menuBest");
+  var elFinalScore = document.getElementById("finalScore");
+  var elFinalBest = document.getElementById("finalBest");
+  var elFinalLen = document.getElementById("finalLen");
+  var elToast = document.getElementById("toast");
+  var btnMute = document.getElementById("btnMute");
+
+  var DPR = 1, cssW = 0, cssH = 0, cell = 20, ox = 0, oy = 0;
+
+  // ---------- state ----------
+  var game = null;
+  var best = 0;
+  var muted = false;
+  var auto = /[?&]auto=1/.test(location.search);
+  var last = 0, acc = 0, rafId = 0;
+
+  function emptyState(){
+    var cx = (COLS/2)|0, cy = (ROWS/2)|0;
+    var s = [];
+    for (var i=0;i<4;i++) s.push({x:cx-i, y:cy});
+    return {
+      phase:"menu",       // menu | play | pause | over
+      alive:false,
+      snake:s,            // head first
+      prev:s.map(function(p){return {x:p.x,y:p.y};}),
+      dir:{x:1,y:0},
+      nextDir:{x:1,y:0},
+      food:null,
+      gold:false,
+      obstacles:{},        // "x,y" -> true
+      score:0,
+      combo:0,
+      lastEat:0,
+      bestCombo:0,
+      shield:false,
+      invuln:0,
+      stepMs:BASE_STEP,
+      t0:0,
+      eaten:0,
+      particles:[],
+      shake:0,
+      milestones:{},
+      toastT:0
+    };
+  }
+
+  function key(x,y){ return x+","+y; }
+  function inBounds(x,y){ return x>=0 && y>=0 && x<COLS && y<ROWS; }
+  function cellFree(x,y){
+    if (!inBounds(x,y)) return false;
+    if (game.obstacles[key(x,y)]) return false;
+    for (var i=0;i<game.snake.length;i++) if (game.snake[i].x===x && game.snake[i].y===y) return false;
+    if (game.food && game.food.x===x && game.food.y===y) return false;
+    return true;
+  }
+  function randFree(){
+    for (var k=0;k<400;k++){
+      var x=(Math.random()*COLS)|0, y=(Math.random()*ROWS)|0;
+      if (cellFree(x,y)) return {x:x,y:y};
+    }
+    // fallback scan
+    for (var yy=0;yy<ROWS;yy++) for (var xx=0;xx<COLS;xx++) if (cellFree(xx,yy)) return {x:xx,y:yy};
+    return null;
+  }
+
+  function spawnFood(){
+    var p = randFree();
+    if (!p) return;
+    game.food = p;
+    game.gold = Math.random() < GOLD_CHANCE;
+  }
+
+  function recalcStep(){
+    var L = game.snake.length;
+    game.stepMs = Math.max(MIN_STEP, BASE_STEP - (L-4)*3 - Math.floor(game.score/600)*4);
+  }
+
+  function startGame(){
+    var wasMuted = muted;
+    game = emptyState();
+    muted = wasMuted;
+    game.phase = "play";
+    game.alive = true;
+    game.t0 = performance.now();
+    recalcStep();
+    spawnFood();
+    hideOverlays();
+    updateHUD();
+    ensureAudio();
+    playStart();
+  }
+
+  // ---------- input ----------
+  function setDir(dx,dy){
+    if (!game || game.phase!=="play") return;
+    // no 180 reversal
+    if (dx === -game.dir.x && dy === -game.dir.y) return;
+    game.nextDir = {x:dx,y:dy};
+  }
+
+  var keys = {
+    "ArrowUp":[0,-1],"ArrowDown":[0,1],"ArrowLeft":[-1,0],"ArrowRight":[1,0],
+    "w":[0,-1],"s":[0,1],"a":[-1,0],"d":[1,0],"W":[0,-1],"S":[0,1],"A":[-1,0],"D":[1,0]
+  };
+  window.addEventListener("keydown", function(e){
+    if (keys[e.key]){ setDir(keys[e.key][0], keys[e.key][1]); e.preventDefault(); return; }
+    if (e.key==="p"||e.key==="P"){ togglePause(); }
+    else if (e.key==="m"||e.key==="M"){ toggleMute(); }
+    else if (e.key===" "||e.key==="Enter"){
+      if (game && (game.phase==="menu")) startGame();
+      else if (game && game.phase==="over") startGame();
+    }
+  });
+
+  // touch swipe
+  var tStartX=0, tStartY=0, tStartT=0, swiped=false;
+  canvas.addEventListener("touchstart", function(e){
+    if (game && game.phase==="menu"){ startGame(); return; }
+    var t=e.changedTouches[0]; tStartX=t.clientX; tStartY=t.clientY; tStartT=performance.now(); swiped=false;
+  }, {passive:true});
+  canvas.addEventListener("touchmove", function(e){
+    if (!game || game.phase!=="play" || swiped) return;
+    var t=e.changedTouches[0];
+    var dx=t.clientX-tStartX, dy=t.clientY-tStartY;
+    if (Math.abs(dx)<18 && Math.abs(dy)<18) return;
+    if (Math.abs(dx)>Math.abs(dy)) setDir(dx>0?1:-1,0); else setDir(0,dy>0?1:-1);
+    swiped=true;
+  }, {passive:true});
+  canvas.addEventListener("touchend", function(){ swiped=false; }, {passive:true});
+
+  // mouse drag (desktop) for turning
+  var mDown=false, mX=0,mY=0;
+  canvas.addEventListener("mousedown", function(e){ if (game && game.phase==="menu"){ startGame(); return; } mDown=true; mX=e.clientX; mY=e.clientY; });
+  window.addEventListener("mouseup", function(){ mDown=false; });
+  canvas.addEventListener("mousemove", function(e){
+    if (!mDown || !game || game.phase!=="play") return;
+    var dx=e.clientX-mX, dy=e.clientY-mY;
+    if (Math.abs(dx)<14 && Math.abs(dy)<14) return;
+    if (Math.abs(dx)>Math.abs(dy)) setDir(dx>0?1:-1,0); else setDir(0,dy>0?1:-1);
+    mX=e.clientX; mY=e.clientY;
+  });
+
+  // buttons
+  document.getElementById("btnStart").addEventListener("click", startGame);
+  document.getElementById("btnRetry").addEventListener("click", startGame);
+  document.getElementById("btnResume").addEventListener("click", togglePause);
+  document.getElementById("btnPause").addEventListener("click", togglePause);
+  document.getElementById("btnRestart").addEventListener("click", startGame);
+  btnMute.addEventListener("click", toggleMute);
+  document.getElementById("btnCopy").addEventListener("click", copyScore);
+
+  function togglePause(){
+    if (!game) return;
+    if (game.phase==="play"){ game.phase="pause"; show(elPause); }
+    else if (game.phase==="pause"){ game.phase="play"; hide(elPause); game.t0=performance.now()-0; }
+  }
+  function toggleMute(){
+    muted = !muted;
+    try{ localStorage.setItem(LS_MUTE, muted?"1":"0"); }catch(e){}
+    btnMute.textContent = muted?"取消静音":"静音";
+    btnMute.classList.toggle("act", !muted);
+    if (!muted) ensureAudio();
+  }
+  function copyScore(){
+    var txt = "我在《噬星流光》拿到 "+game.score+" 分，光蛇长度 "+game.snake.length+"！来挑战我？";
+    try{
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt);
+      showToast("成绩已复制");
+    }catch(e){ showToast("复制失败"); }
+  }
+
+  // ---------- core tick ----------
+  function tick(){
+    if (!game || game.phase!=="play") return;
+    game.dir = game.nextDir;
+    var head = game.snake[0];
+    var nh = {x:head.x+game.dir.x, y:head.y+game.dir.y};
+
+    // determine lethal
+    var reason = null;
+    if (!inBounds(nh.x,nh.y)) reason = "wall";
+    else if (game.obstacles[key(nh.x,nh.y)]) reason = "obs";
+    else {
+      // self: tail will move unless eating
+      var eating = game.food && nh.x===game.food.x && nh.y===game.food.y;
+      var body = game.snake;
+      var lastIdx = body.length-1;
+      for (var i=0;i<body.length;i++){
+        if (i===lastIdx && !eating) continue; // tail vacates
+        if (body[i].x===nh.x && body[i].y===nh.y){ reason="self"; break; }
+      }
+    }
+
+    if (reason){
+      if (game.shield){
+        game.shield=false; game.invuln=INVULN;
+        if (reason==="wall"){ nh.x=(nh.x+COLS)%COLS; nh.y=(nh.y+ROWS)%ROWS; }
+        // obs/self: pass through (overlap allowed during invuln)
+        flashShield();
+      } else if (game.invuln>0){
+        if (reason==="wall"){ nh.x=(nh.x+COLS)%COLS; nh.y=(nh.y+ROWS)%ROWS; }
+      } else {
+        die();
+        return;
+      }
+    }
+
+    // move
+    game.prev = game.snake.map(function(p){ return {x:p.x,y:p.y}; });
+    var eating = game.food && nh.x===game.food.x && nh.y===game.food.y;
+    game.snake.unshift(nh);
+    if (eating){
+      onEat();
+    } else {
+      game.snake.pop();
+    }
+    recalcStep();
+    maybeSpawnObstacle();
+    checkMilestones();
+  }
+
+  function onEat(){
+    var now = performance.now();
+    if (now - game.lastEat <= COMBO_WINDOW) game.combo++;
+    else game.combo = 1;
+    game.lastEat = now;
+    if (game.combo > game.bestCombo) game.bestCombo = game.combo;
+
+    var base = game.gold ? 25 : 10;
+    var mult = 1 + Math.min(game.combo-1, 12) * 0.12;
+    game.score += Math.round(base * mult);
+    game.eaten++;
+
+    if (game.gold){ if (!game.shield){ game.shield=true; } showToast("护盾已激活"); }
+    else if (game.shield && Math.random()<0.25){ /* keep shield, small heal feel */ }
+
+    burst(game.food.x, game.food.y, game.gold?GOLD:lerpC(HEAD,TAIL,0.5), game.gold?22:14);
+    playEat(game.combo);
+    spawnFood();
+  }
+
+  function maybeSpawnObstacle(){
+    var count = Object.keys(game.obstacles).length;
+    var cap = Math.min(MAX_OBS, 2 + Math.floor(game.snake.length/4) + Math.floor(game.score/500));
+    if (count >= cap) return;
+    var p = Math.min(0.55, 0.10 + game.snake.length*0.008 + game.score*0.00004);
+    if (Math.random() < p){
+      var c = randFree();
+      if (c) game.obstacles[key(c.x,c.y)] = true;
+    }
+  }
+
+  function checkMilestones(){
+    var L = game.snake.length;
+    [15,30,50,80].forEach(function(m){
+      if (L>=m && !game.milestones[m]){
+        game.milestones[m]=true;
+        showToast("光蛇长度 "+m+"！");
+      }
+    });
+  }
+
+  function die(){
+    game.alive=false; game.phase="over";
+    playDeath();
+    game.shake = 14;
+    // explosion at head
+    var h = game.snake[0];
+    burst(h.x,h.y,HEAD,30);
+    if (game.score > best){ best = game.score; try{ localStorage.setItem(LS_BEST, String(best)); }catch(e){} }
+    elFinalScore.textContent = game.score;
+    elFinalBest.textContent = best;
+    elFinalLen.textContent = game.snake.length;
+    updateHUD();
+    show(elOver);
+  }
+
+  // ---------- particles ----------
+  function burst(cx,cy,color,n){
+    var px = cx*cell+ox+cell/2, py = cy*cell+oy+cell/2;
+    for (var i=0;i<n;i++){
+      var a = Math.random()*Math.PI*2, sp = (0.6+Math.random()*2.4);
+      game.particles.push({ x:px, y:py, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+        life:1, color:color, r:(1.2+Math.random()*2.4) });
+    }
+  }
+  function updateParticles(dt){
+    var ps = game.particles;
+    for (var i=ps.length-1;i>=0;i--){
+      var p=ps[i];
+      p.x+=p.vx*dt*0.06; p.y+=p.vy*dt*0.06; p.vx*=0.96; p.vy*=0.96;
+      p.life -= dt*0.0016;
+      if (p.life<=0) ps.splice(i,1);
+    }
+  }
+
+  // ---------- render ----------
+  var starfield = null;
+  function buildStarfield(){
+    try{
+      var sc = document.createElement("canvas");
+      sc.width = Math.max(2,canvas.width); sc.height = Math.max(2,canvas.height);
+      var c = sc.getContext("2d");
+      c.fillStyle = "#05060f"; c.fillRect(0,0,sc.width,sc.height);
+      // nebula
+      var g = c.createRadialGradient(sc.width*0.3, sc.height*0.3, 0, sc.width*0.3, sc.height*0.3, Math.max(sc.width,sc.height)*0.6);
+      g.addColorStop(0,"rgba(60,40,120,0.25)"); g.addColorStop(1,"rgba(0,0,0,0)");
+      c.fillStyle=g; c.fillRect(0,0,sc.width,sc.height);
+      var g2 = c.createRadialGradient(sc.width*0.75, sc.height*0.7, 0, sc.width*0.75, sc.height*0.7, Math.max(sc.width,sc.height)*0.5);
+      g2.addColorStop(0,"rgba(20,90,120,0.20)"); g2.addColorStop(1,"rgba(0,0,0,0)");
+      c.fillStyle=g2; c.fillRect(0,0,sc.width,sc.height);
+      // stars
+      for (var i=0;i<Math.min(220, (sc.width*sc.height)/2600); i++){
+        var x=Math.random()*sc.width, y=Math.random()*sc.height, r=Math.random()*1.4+0.3;
+        var a=Math.random()*0.7+0.25;
+        c.fillStyle="rgba(255,255,255,"+a.toFixed(2)+")";
+        c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill();
+      }
+      starfield = sc;
+    }catch(e){ starfield=null; }
+  }
+
+  function roundRectPath(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  function render(){
+    if (!game) return;
+    var t = game.phase==="play" ? Math.min(1, acc/game.stepMs) : 1;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    var sx=0, sy=0;
+    if (game.shake>0){ sx=(Math.random()-0.5)*game.shake; sy=(Math.random()-0.5)*game.shake; game.shake*=0.86; if(game.shake<0.4)game.shake=0; }
+    ctx.save();
+    ctx.translate(sx,sy);
+
+    if (starfield) ctx.drawImage(starfield, 0,0, cssW, cssH);
+    else { ctx.fillStyle="#05060f"; ctx.fillRect(0,0,cssW,cssH); }
+
+    // play field border glow
+    ctx.strokeStyle = "rgba(94,242,255,0.18)";
+    ctx.lineWidth = 2;
+    roundRectPath(ox-2, oy-2, cell*COLS+4, cell*ROWS+4, 10); ctx.stroke();
+
+    // obstacles
+    for (var k in game.obstacles){
+      var parts = k.split(","); var oxv=+parts[0], oyv=+parts[1];
+      var px=oxv*cell+ox, py=oyv*cell+oy;
+      ctx.fillStyle="rgba(70,86,130,0.92)";
+      roundRectPath(px+2,py+2,cell-4,cell-4,5); ctx.fill();
+      ctx.strokeStyle="rgba(150,170,220,0.5)"; ctx.lineWidth=1; ctx.stroke();
+      // little crater dots
+      ctx.fillStyle="rgba(40,52,86,0.9)";
+      ctx.beginPath(); ctx.arc(px+cell*0.4,py+cell*0.4,cell*0.12,0,Math.PI*2); ctx.fill();
+    }
+
+    // snake
+    var L = game.snake.length;
+    for (var i=L-1;i>=0;i--){
+      var seg = game.snake[i];
+      var from = (i < game.prev.length) ? game.prev[i] : game.prev[game.prev.length-1];
+      var fx = ox + from.x*cell + cell/2, fy = oy + from.y*cell + cell/2;
+      var tx = ox + seg.x*cell + cell/2, ty = oy + seg.y*cell + cell/2;
+      var px = fx + (tx-fx)*t, py = fy + (ty-fy)*t;
+      var col = lerpC(HEAD, TAIL, L>1 ? i/(L-1) : 0);
+      // halo (additive)
+      ctx.globalCompositeOperation="lighter";
+      ctx.fillStyle = rgb(col, 0.16);
+      ctx.beginPath(); ctx.arc(px,py, cell*0.78, 0, Math.PI*2); ctx.fill();
+      ctx.globalCompositeOperation="source-over";
+      // core
+      ctx.fillStyle = rgb(col, 1);
+      var r = cell*0.40;
+      ctx.beginPath(); ctx.arc(px,py, r, 0, Math.PI*2); ctx.fill();
+    }
+    // head highlight + shield ring
+    if (L>0){
+      var hs = game.snake[0];
+      var hx = ox + hs.x*cell + cell/2, hy = oy + hs.y*cell + cell/2;
+      ctx.globalCompositeOperation="lighter";
+      ctx.fillStyle = rgb(HEAD, 0.5);
+      ctx.beginPath(); ctx.arc(hx,hy, cell*0.55, 0, Math.PI*2); ctx.fill();
+      ctx.globalCompositeOperation="source-over";
+      // eyes / direction
+      ctx.fillStyle="#04111a";
+      var dx=game.dir.x, dy=game.dir.y;
+      var ex=hx+dx*cell*0.18, ey=hy+dy*cell*0.18;
+      ctx.beginPath(); ctx.arc(ex- dy*cell*0.12, ey+dx*cell*0.12, cell*0.07,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(ex+ dy*cell*0.12, ey-dx*cell*0.12, cell*0.07,0,Math.PI*2); ctx.fill();
+      if (game.shield || game.invuln>0){
+        ctx.strokeStyle = game.invuln>0 ? "rgba(94,242,255,"+(0.4+0.4*Math.abs(Math.sin(performance.now()*0.01)))+")" : "rgba(94,242,255,0.85)";
+        ctx.lineWidth=2.5;
+        ctx.beginPath(); ctx.arc(hx,hy, cell*0.62, 0, Math.PI*2); ctx.stroke();
+      }
+    }
+
+    // food (star)
+    if (game.food){
+      var fx2 = ox + game.food.x*cell + cell/2, fy2 = oy + game.food.y*cell + cell/2;
+      var pulse = 0.5 + 0.5*Math.sin(performance.now()*0.006);
+      var fc = game.gold ? GOLD : lerpC(HEAD,TAIL,0.5);
+      ctx.globalCompositeOperation="lighter";
+      ctx.fillStyle = rgb(fc, 0.30+0.25*pulse);
+      ctx.beginPath(); ctx.arc(fx2,fy2, cell*(0.5+0.25*pulse), 0, Math.PI*2); ctx.fill();
+      ctx.globalCompositeOperation="source-over";
+      drawStar(fx2, fy2, cell*0.32, cell*0.14, fc);
+      if (game.gold){
+        ctx.strokeStyle=rgb(GOLD,0.7); ctx.lineWidth=2;
+        ctx.beginPath(); ctx.arc(fx2,fy2, cell*0.6, 0, Math.PI*2); ctx.stroke();
+      }
+    }
+
+    // particles
+    ctx.globalCompositeOperation="lighter";
+    for (var pi=0; pi<game.particles.length; pi++){
+      var p=game.particles[pi];
+      ctx.fillStyle = rgb(p.color, Math.max(0,p.life)*0.9);
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r*Math.max(0.2,p.life), 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalCompositeOperation="source-over";
+
+    ctx.restore();
+  }
+
+  function drawStar(cx,cy,R,r,col){
+    ctx.fillStyle = rgb(col,1);
+    ctx.beginPath();
+    for (var i=0;i<10;i++){
+      var ang = -Math.PI/2 + i*Math.PI/5;
+      var rad = (i%2===0)? R : r;
+      var x = cx+Math.cos(ang)*rad, y=cy+Math.sin(ang)*rad;
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+
+  // ---------- HUD ----------
+  function updateHUD(){
+    if (!game) return;
+    elScore.textContent = game.score;
+    elBest.textContent = best;
+    var mult = 1 + Math.min(Math.max(1,game.combo)-1, 12)*0.12;
+    elCombo.textContent = "x"+mult.toFixed(1);
+    elLen.textContent = game.snake.length;
+    if (game.shield || game.invuln>0) elShield.classList.add("on"); else elShield.classList.remove("on");
+  }
+  function show(el){ el.classList.remove("hidden"); }
+  function hide(el){ el.classList.add("hidden"); }
+  function hideOverlays(){ hide(elMenu); hide(elOver); hide(elPause); }
+
+  var toastTimer=0;
+  function showToast(msg){
+    elToast.textContent = msg;
+    elToast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ elToast.classList.remove("show"); }, 1400);
+  }
+  function flashShield(){
+    elShield.classList.add("on");
+    showToast("护盾抵挡！");
+  }
+
+  // ---------- audio ----------
+  var actx=null, masterGain=null;
+  var PENTA=[392.00,440.00,523.25,587.33,659.25,783.99,880.00];
+  function ensureAudio(){
+    if (actx) { if (actx.state==="suspended") actx.resume(); return; }
+    try{
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      actx = new AC();
+      masterGain = actx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.5;
+      masterGain.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function tone(freq, dur, type, vol, when){
+    if (!actx || muted) return;
+    try{
+      var t0 = actx.currentTime + (when||0);
+      var o = actx.createOscillator(); var g = actx.createGain();
+      o.type = type||"sine"; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol||0.3, t0+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0+(dur||0.18));
+      o.connect(g); g.connect(masterGain);
+      o.start(t0); o.stop(t0+(dur||0.18)+0.02);
+    }catch(e){}
+  }
+  function playEat(combo){
+    var idx = Math.min(PENTA.length-1, (combo-1)%PENTA.length);
+    tone(PENTA[idx], 0.16, "triangle", 0.32);
+    tone(PENTA[idx]*2, 0.10, "sine", 0.12, 0.02);
+  }
+  function playStart(){ tone(330,0.18,"sine",0.25); tone(495,0.22,"sine",0.2,0.06); }
+  function playDeath(){
+    tone(300,0.3,"sawtooth",0.3); tone(180,0.5,"sine",0.25,0.05); tone(110,0.6,"sine",0.2,0.1);
+  }
+
+  // ---------- loop ----------
+  function frame(ts){
+    rafId = requestAnimationFrame(frame);
+    if (!last) last = ts;
+    var dt = ts - last; if (dt<0) dt=0; if (dt>100) dt=100;
+    last = ts;
+
+    if (game && game.phase==="play"){
+      if (game.invuln>0){ game.invuln -= dt; if (game.invuln<0) game.invuln=0; }
+      acc += dt;
+      var guard=0;
+      while (acc >= game.stepMs && game.phase==="play" && guard<8){
+        acc -= game.stepMs; tick(); guard++;
+      }
+      if (acc > game.stepMs*3) acc = 0;
+      updateParticles(dt);
+      updateHUD();
+    } else if (game){
+      updateParticles(dt);
+    }
+    render();
+  }
+
+  // ---------- resize ----------
+  function resize(){
+    var rect = wrap.getBoundingClientRect();
+    cssW = Math.max(1, Math.floor(rect.width));
+    cssH = Math.max(1, Math.floor(rect.height));
+    DPR = Math.min(window.devicePixelRatio||1, 2.6);
+    canvas.width = Math.floor(cssW*DPR);
+    canvas.height = Math.floor(cssH*DPR);
+    canvas.style.width = cssW+"px";
+    canvas.style.height = cssH+"px";
+    cell = Math.max(8, Math.floor(Math.min(cssW/COLS, cssH/ROWS)));
+    ox = Math.floor((cssW - cell*COLS)/2);
+    oy = Math.floor((cssH - cell*ROWS)/2);
+    buildStarfield();
+  }
+  window.addEventListener("resize", resize);
+
+  // ---------- boot ----------
+  function boot(){
+    try{ best = parseInt(localStorage.getItem(LS_BEST)||"0",10)||0; }catch(e){ best=0; }
+    try{ muted = localStorage.getItem(LS_MUTE)==="1"; }catch(e){ muted=false; }
+    btnMute.textContent = muted?"取消静音":"静音";
+    btnMute.classList.toggle("act", !muted);
+    elMenuBest.textContent = best;
+    game = emptyState();
+    resize();
+    updateHUD();
+    if (auto){
+      document.documentElement.classList.add("autoshot");
+      startGame();
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+
+  // ---------- test hooks ----------
+  window.__SERPENT = {
+    get state(){ return game; },
+    get phase(){ return game?game.phase:null; },
+    get score(){ return game?game.score:0; },
+    get length(){ return game?game.snake.length:0; },
+    get alive(){ return game?game.alive:false; },
+    get shield(){ return game?game.shield:false; },
+    start: function(){ startGame(); return game?game.phase:null; },
+    setDir: function(dx,dy){ setDir(dx,dy); },
+    getDir: function(){ return game?{x:game.dir.x,y:game.dir.y}:null; },
+    step: function(n){ n=n||1; for (var i=0;i<n;i++){ if(game&&game.phase==="play") tick(); } render(); return game?{score:game.score,len:game.snake.length,phase:game.phase}:null; },
+    eat: function(){
+      if(game && game.phase==="play"){
+        var h=game.snake[0];
+        var nx=h.x+game.dir.x, ny=h.y+game.dir.y;
+        if(nx>=0&&ny>=0&&nx<COLS&&ny<ROWS){ game.food={x:nx,y:ny}; }
+      }
+      return this.step(1);
+    },
+    addShield: function(){ if(game){ game.shield=true; } },
+    spawnFoodAt: function(x,y){ if(game){ game.food={x:x,y:y}; game.gold=false; } },
+    setFoodGold: function(v){ if(game) game.gold=!!v; },
+    obstacleCount: function(){ return game?Object.keys(game.obstacles).length:0; },
+    cellToPx: function(x,y){ return {x:ox+x*cell+cell/2, y:oy+y*cell+cell/2}; },
+    render: function(){ render(); },
+    config: { COLS:COLS, ROWS:ROWS }
+  };
+
+  if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+</script>
+</body>
+</html>

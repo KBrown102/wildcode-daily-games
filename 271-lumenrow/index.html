@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>灯阵 · Lumen Row</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0f24; }
+  #c { display: block; width: 100vw; height: 100vh; touch-action: none; -webkit-tap-highlight-color: transparent; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  const G = window.LUMENROW.Game;
+  const R = window.LUMENROW.Render;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  let W = 0, H = 0, dpr = 1;
+  let layout = null;
+  let state = G.createState();
+  G.start(state);
+
+  let best = parseInt(localStorage.getItem('lumenrow_best') || '0', 10) || 0;
+  let bestPoems = parseInt(localStorage.getItem('lumenrow_poems') || '0', 10) || 0;
+  let muted = localStorage.getItem('lumenrow_mute') === '1';
+  let lastSpawn = 0;
+  let drag = { active: false, from: null, x: 0, y: 0, target: -1, overRelease: false, startX: 0, startY: 0, moved: false };
+
+  // ---- 音频 ----
+  let actx = null;
+  const SCALE = [261.63, 293.66, 329.63, 392.00, 440.00]; // 五声音阶 C D E G A
+  function ensureAudio() {
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; } }
+    if (actx && actx.state === 'suspended') actx.resume();
+  }
+  function beep(freq, dur, type, gain) {
+    if (muted || !actx) return;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    const now = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(gain || 0.18, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + (dur || 0.18));
+    o.connect(g); g.connect(actx.destination);
+    o.start(now); o.stop(now + (dur || 0.18) + 0.02);
+  }
+  function sndColor(c) { return SCALE[c % 5]; }
+  function sndResonate(color, L) {
+    beep(sndColor(color), 0.3, 'sine', 0.16);
+    if (L >= 4) setTimeout(function () { beep(sndColor(color) * 2, 0.3, 'triangle', 0.13); }, 70);
+  }
+  function sndMerge(tier) { beep(330 * Math.pow(1.12, tier), 0.22, 'triangle', 0.15); }
+  function sndDiscover() { [0, 2, 4].forEach(function (d, i) { setTimeout(function () { beep(SCALE[d] * 1.5, 0.32, 'sine', 0.14); }, i * 90); }); }
+  function sndClick() { beep(200, 0.08, 'sine', 0.07); }
+  function sndSpawn() { beep(SCALE[0] * 0.5, 0.14, 'sine', 0.10); }
+
+  // ---- 尺寸 / DPR ----
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layout = R.computeLayout(W, H);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- 输入 ----
+  function pos(e) {
+    const r = canvas.getBoundingClientRect();
+    const t = (e.touches && e.touches[0]) ? e.touches[0] : e;
+    return { x: t.clientX - r.left, y: t.clientY - r.top };
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    ensureAudio();
+    const p = pos(e);
+    if (R.hitMute(layout, p.x, p.y)) { muted = !muted; localStorage.setItem('lumenrow_mute', muted ? '1' : '0'); return; }
+    if (R.hitSource(layout, p.x, p.y)) {
+      const now = Date.now();
+      if (now - lastSpawn > 450) {
+        lastSpawn = now;
+        const k = G.spawnTray(state, null);
+        if (k >= 0) { R.fxSpawn(layout, G.loc('tray', k)); sndSpawn(); }
+        else { sndClick(); }
+      }
+      return;
+    }
+    const cell = R.cellAt(layout, p.x, p.y);
+    if (cell && cell !== -1 && G.at(state, cell) !== 0) {
+      drag.active = true; drag.from = cell; drag.x = p.x; drag.y = p.y;
+      drag.target = -1; drag.overRelease = false; drag.startX = p.x; drag.startY = p.y; drag.moved = false;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag.active) return;
+    const p = pos(e);
+    drag.x = p.x; drag.y = p.y;
+    if (Math.abs(p.x - drag.startX) > 6 || Math.abs(p.y - drag.startY) > 6) drag.moved = true;
+    const cell = R.cellAt(layout, p.x, p.y);
+    drag.target = cell;
+    drag.overRelease = !!(cell && cell !== -1 && cell.z === 'release');
+  });
+  function endDrag(e) {
+    if (!drag.active) return;
+    const p = e ? pos(e) : { x: drag.x, y: drag.y };
+    const target = R.cellAt(layout, p.x, p.y);
+    if (target && target !== -1) {
+      const res = G.move(state, drag.from, target);
+      if (res.type === 'discard') {
+        sndClick();
+      } else if (res.resonances > 0) {
+        res.events.forEach(function (ev) {
+          if (ev.type === 'resonate') {
+            R.fxResonate(layout, ev.slots, ev.color, ev.tier);
+            sndResonate(ev.color, ev.L);
+            sndMerge(ev.tier);
+          }
+        });
+        if (state.score > best) { best = state.score; localStorage.setItem('lumenrow_best', String(best)); }
+      } else if (res.type === 'move' || res.type === 'swap') {
+        sndClick();
+      }
+    }
+    drag.active = false; drag.from = null; drag.target = -1; drag.overRelease = false; drag.moved = false;
+  }
+  // 微诗解锁音效（在 move 后检查 reveal 变化）
+  let lastRevealT = 0;
+  function checkReveal() {
+    if (state.reveal && state.reveal.t !== lastRevealT) {
+      lastRevealT = state.reveal.t;
+      sndDiscover();
+      if (state.poemIndex > bestPoems) { bestPoems = state.poemIndex; localStorage.setItem('lumenrow_poems', String(bestPoems)); }
+    }
+  }
+  canvas.addEventListener('pointerup', function (e) { endDrag(e); checkReveal(); });
+  canvas.addEventListener('pointercancel', function (e) { endDrag(e); checkReveal(); });
+
+  // ---- 主循环 ----
+  let last = performance.now();
+  function frame(now) {
+    let dt = (now - last) / 1000; last = now;
+    if (dt > 0.1) dt = 0.1;
+    const si = G.tick(state, dt * 1000);
+    if (si >= 0) { R.fxSpawn(layout, G.loc('tray', si)); if (!drag.active) sndSpawn(); }
+    G.decayCombo(state);
+    R.update(dt);
+    const curPoems = Math.max(state.poemIndex, bestPoems);
+    const dragVal = (drag.active && drag.from) ? G.at(state, drag.from) : null;
+    R.draw(ctx, state, layout, { drag: drag, dragVal: dragVal, t: now / 1000, best: best, poems: curPoems, muted: muted });
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---- 测试钩子（无头冒烟可用） ----
+  window.__LUMENROW = {
+    state: function () { return state; },
+    start: function () { G.start(state); return state; },
+    spawnTray: function (c) { return G.spawnTray(state, c); },
+    move: function (from, to) { return G.move(state, from, to); },
+    at: function (l) { return G.at(state, l); },
+    tickStep: function (ms) { return G.tick(state, ms); },
+    setLoc: function (l, v) { G.set(state, l, v); },
+    resolve: function () { return G.resolve(state); },
+    snapshot: function () { return G.snapshot(state); },
+    Game: G, Render: R
+  };
+})();
+</script>
+</body>
+</html>

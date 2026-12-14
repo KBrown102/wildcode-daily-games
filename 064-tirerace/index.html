@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>画途·绘轮 v7 — Scribble Rider 化</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#0e1320;height:100%;
+    font-family:-apple-system,"PingFang SC","Microsoft Yahei",sans-serif;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;}
+  .btn{position:fixed;z-index:20;background:rgba(255,255,255,.12);color:#eaf2ff;
+    border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:8px 14px;
+    font-size:14px;cursor:pointer;backdrop-filter:blur(4px);user-select:none;}
+  .btn:hover{background:rgba(255,255,255,.22);}
+  #back{right:14px;top:14px;display:none;}
+  #clear{right:14px;top:58px;display:none;}
+  #hint{left:50%;transform:translateX(-50%);top:14px;z-index:20;display:none;
+    background:rgba(20,28,46,.8);color:#cfe3ff;padding:6px 14px;border-radius:20px;
+    font-size:13px;border:1px solid rgba(255,255,255,.15);pointer-events:none;}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button class="btn" id="back">← 菜单</button>
+<button class="btn" id="clear">清除画板</button>
+<div id="hint"></div>
+<script>
+"use strict";
+//==================================================================
+// 画途·绘轮 v7
+// 真2D刚体物理 + 三模式（练习/无限/竞速）
+// 设计哲学：障碍不造成失败，只"偏爱"某种轮胎造型 ——
+//   选对造型就快，选错也能过但慢。速度差由物理涌现，非脚本判定。
+//   平地/缓坡→圆最快；水池→长条拨水最快(圆打滑)；减速带/滚木→尖角跨过
+//   最快(圆慢)；泥泞/沙地→尖角/带刺抓地最快(圆打滑)。
+//==================================================================
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const backBtn = document.getElementById('back');
+const clearBtn = document.getElementById('clear');
+const hintEl = document.getElementById('hint');
+
+let W=0,H=0,DPR=1;
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio||1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize); resize();
+
+//-------------------------- 工具 --------------------------
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const dist=(x1,y1,x2,y2)=>Math.hypot(x1-x2,y1-y2);
+function rr(c,x,y,w,h,r){
+  r=Math.min(r,w/2,h/2);
+  c.beginPath();
+  c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r);
+  c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath();
+}
+function polyArea(pts){ let a=0; for(let i=0;i<pts.length;i++){const p=pts[i],q=pts[(i+1)%pts.length];a+=p[0]*q[1]-q[0]*p[1];} return a/2; }
+function polyCentroid(pts){
+  let a=0,cx=0,cy=0;
+  for(let i=0;i<pts.length;i++){const p=pts[i],q=pts[(i+1)%pts.length];
+    const cr=p[0]*q[1]-q[0]*p[1]; a+=cr; cx+=(p[0]+q[0])*cr; cy+=(p[1]+q[1])*cr;}
+  a*=0.5; if(Math.abs(a)<1e-6){ let sx=0,sy=0; pts.forEach(p=>{sx+=p[0];sy+=p[1];}); return [sx/pts.length,sy/pts.length]; }
+  return [cx/(6*a), cy/(6*a)];
+}
+function polyInertia(verts, mass){
+  let num=0,den=0;
+  for(let i=0;i<verts.length;i++){const p=verts[i],q=verts[(i+1)%verts.length];
+    const cr=Math.abs(p[0]*q[1]-q[0]*p[1]);
+    num+=cr*(p[0]*p[0]+p[0]*q[0]+q[0]*q[0]+p[1]*p[1]+p[1]*q[1]+q[1]*q[1]);
+    den+=cr;}
+  return (mass/6)*(num/Math.max(den,1e-6));
+}
+
+//-------------------------- 形状解析 --------------------------
+function resample(pts, n){
+  if(pts.length<2) return pts.slice();
+  let total=0; const seg=[];
+  for(let i=1;i<pts.length;i++){const d=dist(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]);seg.push(d);total+=d;}
+  if(total<1e-3) return [pts[0].slice()];
+  const out=[]; const step=total/n; let acc=0, idx=0;
+  out.push(pts[0].slice());
+  for(let k=1;k<n;k++){
+    let target=k*step;
+    while(idx<seg.length && acc+seg[idx]<target){acc+=seg[idx];idx++;}
+    if(idx>=seg.length){ out.push(pts[pts.length-1].slice()); continue; }
+    const t=(target-acc)/seg[idx];
+    out.push([lerp(pts[idx][0],pts[idx+1][0],t), lerp(pts[idx][1],pts[idx+1][1],t)]);
+  }
+  return out;
+}
+function flattenStrokes(strokes){
+  if(!strokes || strokes.length===0) return null;
+  let best=strokes[0];
+  for(const s of strokes) if(s.length>best.length) best=s;
+  return best;
+}
+// 屏幕画板坐标 -> 轮子本地多边形（真实尺寸：画多大轮胎就多大）
+const PAD_MIN_R = 18, PAD_MAX_R = 70;   // 夹在合理范围，避免过大/过小破坏物理
+function strokesToWheel(strokes){
+  const raw = flattenStrokes(strokes);
+  if(!raw || raw.length<3) return null;
+  let pts = resample(raw.map(p=>[p.x,p.y]), 44);
+  // 找中心：用「包围盒中心」（=用户目测的对称中心），不用 polyCentroid。
+  // polyCentroid 用 shoelace 公式，对自相交形状（8/∞/S）有符号面积互相抵消，
+  // 算出的质心严重偏离视觉中心。包围盒中心对任何形状都和用户"以 hub 为中心画"的直觉一致。
+  let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+  pts.forEach(p=>{if(p[0]<minX)minX=p[0]; if(p[0]>maxX)maxX=p[0];
+                  if(p[1]<minY)minY=p[1]; if(p[1]>maxY)maxY=p[1];});
+  const c0 = [(minX+maxX)/2, (minY+maxY)/2];
+  let rel = pts.map(p=>[p[0]-c0[0], p[1]-c0[1]]);
+  let maxR=0; rel.forEach(p=>{const r=Math.hypot(p[0],p[1]); if(r>maxR)maxR=r;});
+  if(maxR<1) return null;
+  const finalR = clamp(maxR, PAD_MIN_R, PAD_MAX_R);   // 用真实画的大小（不做归一化）
+  const s = finalR/maxR;
+  const verts = rel.map(p=>[p[0]*s, p[1]*s]);
+  return { verts, size: finalR };   // size = 最大半径（= 真实绘制尺寸）
+}
+
+//-------------------------- 轮子刚体 --------------------------
+const WHEEL_SIZE = 54;
+class Wheel{
+  constructor(shape){
+    this.x=0; this.y=0; this.vx=0; this.vy=0;
+    this.angle=0; this.w=0;          // w=角速度(rad/s)
+    this.im=1; this.ii=1; this.area=1; this.size=WHEEL_SIZE;
+    this.engineMul=1; this.zoneType='flat';
+    this.feat={round:1,spiky:0,aspect:1};
+    if(shape) this.setShape(shape);
+  }
+  setShape(shape){
+    this.verts = shape.verts; this.size = shape.size;   // size = 最大半径（真实绘制尺寸）
+    let a = Math.abs(polyArea(this.verts));
+    this.area = a;
+    const mass = clamp(a/(Math.PI*this.size*this.size), 0.6, 3);
+    this.im = 1/mass;
+    this.ii = 1/Math.max(20, polyInertia(this.verts, mass));
+    // 形状特征（驱动地形牵引，全部为比例量，与尺寸无关）
+    const radii = this.verts.map(p=>Math.hypot(p[0],p[1]));
+    const meanR = radii.reduce((s,v)=>s+v,0)/radii.length;
+    const varR = radii.reduce((s,v)=>s+(v-meanR)*(v-meanR),0)/radii.length;
+    const stdR = Math.sqrt(varR);
+    const round = clamp(1 - (stdR/Math.max(meanR,1))*2.2, 0, 1);
+    const tips = radii.filter(r=>r>meanR*1.15).length;
+    const spiky = clamp(tips/this.verts.length*5, 0, 1);
+    const xs=this.verts.map(p=>p[0]), ys=this.verts.map(p=>p[1]);
+    const bw=Math.max(...xs)-Math.min(...xs), bh=Math.max(...ys)-Math.min(...ys);
+    const aspect = (bw>0&&bh>0)? Math.max(bw/bh, bh/bw) : 1;
+    // 周长比：拨水能力 —— 长条(elong)、多角星(尖刺)、S形/波浪(周长远大于同半径圆)都能拨水
+    let perim=0; for(let i=0;i<this.verts.length;i++){const p=this.verts[i],q=this.verts[(i+1)%this.verts.length];perim+=Math.hypot(p[0]-q[0],p[1]-q[1]);}
+    const periR = perim/(2*Math.PI*Math.max(meanR,1));
+    const elong = clamp((aspect-1)/2, 0, 1);
+    const wind  = clamp((periR-1)/2, 0, 1);
+    const paddle = clamp(elong*0.9 + spiky*0.7 + wind*0.9, 0, 1);
+    this.feat={round, spiky, aspect, paddle, periR};
+  }
+  worldVerts(){
+    const c=Math.cos(this.angle), s=Math.sin(this.angle);
+    return this.verts.map(p=>[this.x + p[0]*c - p[1]*s, this.y + p[0]*s + p[1]*c]);
+  }
+}
+
+//-------------------------- 地形（连续高度场 + zone 牵引） --------------------------
+class Terrain{
+  constructor(baseY){
+    this.baseY = baseY;
+    this.pts = [{x:0,y:baseY}];
+    this.zones = [];     // {x0,x1,type}  type: flat|slope|water|mud|bump
+  }
+  last(){ return this.pts[this.pts.length-1]; }
+  add(x,y){ this.pts.push({x,y}); }
+  _zone(len,type){ const l=this.last(); this.zones.push({x0:l.x, x1:l.x+len, type}); }
+  flat(len){ const l=this.last(); this.add(l.x+len, l.y); this._zone(len,'flat'); }
+  slope(h,len){ const l=this.last(); this.add(l.x+len, l.y-h); this._zone(len,'slope'); }
+  water(len){ const l=this.last(); this.add(l.x+len, l.y); this._zone(len,'water'); }
+  mud(len){ const l=this.last(); this.add(l.x+len, l.y); this._zone(len,'mud'); }
+  bump(len,h=24){ const l=this.last(); const x0=l.x;
+    this.add(x0+len*0.28, l.y-h); this.add(x0+len*0.72, l.y-h); this.add(x0+len, l.y); this._zone(len,'bump'); }
+  zoneAt(x){ for(const z of this.zones) if(x>z.x0 && x<z.x1) return z.type; return 'flat'; }
+  heightAt(x){
+    const p=this.pts;
+    if(x<=p[0].x) return {y:p[0].y, nx:0, ny:-1};
+    if(x>=p[p.length-1].x) return {y:p[p.length-1].y, nx:0, ny:-1};
+    let lo=0, hi=p.length-1;
+    while(hi-lo>1){ const mid=(lo+hi)>>1; if(p[mid].x<x) lo=mid; else hi=mid; }
+    const a=p[lo], b=p[hi];
+    const t=(x-a.x)/(b.x-a.x);
+    const y=lerp(a.y,b.y,t);
+    let dx=b.x-a.x, dy=b.y-a.y; const len=Math.hypot(dx,dy)||1;
+    return {y, nx:dy/len, ny:-dx/len};
+  }
+}
+
+//-------------------------- 地形牵引表 --------------------------
+// tr 由地形类型 + 形状特征决定（0.06~1）；极速 = TARGET_SPEED * tr（目标速度模型）
+const TARGET_SPEED = 340;
+const TERRAIN_PROPS = {
+  flat:  { base:0.60, round:0.40, K:2.0 },
+  slope: { base:0.58, round:0.42, K:2.1 },
+  water: { base:0.18, paddle:0.82, K:2.4 },
+  bump:  { base:0.30, spk:0.70,   K:2.4 },
+  mud:   { base:0.28, spk:0.72,   K:2.4 },
+};
+function traction(type, f){
+  const p = TERRAIN_PROPS[type] || TERRAIN_PROPS.flat;
+  let t = p.base;
+  if(p.round)  t += p.round  * f.round;
+  if(p.paddle) t += p.paddle * f.paddle;
+  if(p.spk)    t += p.spk    * f.spiky;
+  return clamp(t, 0.06, 1);
+}
+
+//-------------------------- 物理步进 --------------------------
+const GRAV = 1500;
+const MU = 0.0;   // 接触不施加水平刹车：前进速度完全由目标速度模型(TARGET*tr)决定，
+                 // 碰撞只负责竖直支撑与贴地。否则非圆形状（长条/尖刺）滚动阻力会吃掉速度差。
+const REST = 0.02;
+const BETA = 0.4;
+const MAXV = 430;
+
+function stepWheel(w, dt, opts){
+  opts = opts||{};
+  const type = TERR.zoneAt(w.x);
+  w.zoneType = type;
+  const f = w.feat;
+  const tr = traction(type, f);
+  const K = (TERRAIN_PROPS[type]||TERRAIN_PROPS.flat).K;
+  // 速度由"目标速度模型"决定：vx 向 TARGET*tr 收敛。
+  // 这样地形牵引 tr 直接、干净地控制极速（不被接触摩擦洗平）；
+  // 接触摩擦只负责稳定与滚动视觉，不决定速度。
+  // 尺寸因子：轮胎越大滚得略快（同地形下，大圆比小圆快一点）
+  const sizeFactor = clamp(1 + 0.012*(w.size-30), 0.8, 1.25);
+  const targetV = TARGET_SPEED * tr * sizeFactor * (w.engineMul||1);
+  w.vx += (targetV - w.vx) * 3 * dt;
+  w.vy += GRAV*dt;
+  // 限速
+  const sp=Math.hypot(w.vx,w.vy);
+  if(sp>MAXV){ w.vx*=MAXV/sp; w.vy*=MAXV/sp; }
+  // 位置
+  w.x += w.vx*dt; w.y += w.vy*dt;
+  // 街机式贴地：取当前角度下最低顶点相对中心的「下沉量」，把中心 y 设为 地面-下沉量，
+  // 让最低点刚好贴地。非迭代、无反馈累积——星形/三叶轮内外半径差大也不会爆炸，
+  // 任何形状稳定贴地；水平速度完全由目标速度模型决定。
+  const verts = w.worldVerts();
+  let maxDepth = 0;
+  for(const v of verts){ const d = v[1] - w.y; if(d > maxDepth) maxDepth = d; }
+  const g = TERR.heightAt(w.x);
+  if(g){
+    const restY = g.y - maxDepth;
+    if(w.y > restY){ w.y = restY; if(w.vy > 0) w.vy = 0; }
+  }
+  // 旋转（纯视觉）：始终按 vx/effR 滚动，打滑时叠加额外自旋（轮子空转感）。
+  // 物理角速度 w 不参与（MU=0），避免回灌碰撞形成反馈。
+  const effR = Math.max(8, w.size);
+  const slip = clamp(1-tr, 0, 1);
+  w.angle += (w.vx/effR)*dt;   // 碰撞多边形也随滚动旋转（不含打滑额外自旋）
+  w.renderAngle = (w.renderAngle||0) + ((w.vx/effR) + slip*9*(w.vx>=0?1:0))*dt;
+  return {type, tr};
+}
+
+//-------------------------- 形状预设 --------------------------
+function makeCircle(r){ const v=[]; for(let i=0;i<28;i++){const a=i/28*Math.PI*2; v.push([Math.cos(a)*r, Math.sin(a)*r]);} return {verts:v, size:r}; }
+function makeTriangle(r){ const v=[]; for(let i=0;i<3;i++){const a=-Math.PI/2 + i/3*Math.PI*2; v.push([Math.cos(a)*r, Math.sin(a)*r]);} return {verts:v, size:r}; }
+function makeLong(r, stretch=2.4){ const v=[]; for(let i=0;i<28;i++){const a=i/28*Math.PI*2; v.push([Math.cos(a)*r*stretch, Math.sin(a)*r]);} return {verts:v, size:r*stretch}; }
+function makeSpike(r, points=8){ // 带刺多边形（泥地/减速带/水池拨水最优）
+  const v=[]; for(let i=0;i<points;i++){
+    const a=i/points*Math.PI*2;
+    const rr2 = (i%2===0)? r : r*0.62;
+    v.push([Math.cos(a)*rr2, Math.sin(a)*rr2]);
+  } return {verts:v, size:r}; }
+function makeSquare(r){ const v=[]; for(let i=0;i<4;i++){const a=-Math.PI/4 + i/4*Math.PI*2; v.push([Math.cos(a)*r, Math.sin(a)*r]);} return {verts:v, size:r}; }
+function makeStar5(r){ // 五角星：5 外点 + 5 内点
+  const v=[]; const pts=5, inner=r*0.45;
+  for(let i=0;i<pts*2;i++){ const a=-Math.PI/2 + i/(pts*2)*Math.PI*2; const rr=(i%2===0)?r:inner; v.push([Math.cos(a)*rr, Math.sin(a)*rr]); }
+  return {verts:v, size:r}; }
+function makeTriPaddle(r){ // 三叶轮：3 片叶瓣（螺旋桨/风车感）
+  const v=[]; const N=48;
+  for(let i=0;i<N;i++){ const a=i/N*Math.PI*2; const blade=1+0.85*Math.pow(Math.max(0,Math.cos(3*a)),2); const rr=r*blade; v.push([Math.cos(a)*rr, Math.sin(a)*rr]); }
+  return {verts:v, size:r*1.85}; }
+
+//-------------------------- 音频 --------------------------
+const Sound = {
+  ctx:null, on:true,
+  init(){ if(this.ctx) return; try{ this.ctx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ this.on=false; } },
+  tone(freq,dur,type='sine',vol=0.1){ if(!this.on||!this.ctx) return;
+    const o=this.ctx.createOscillator(), g=this.ctx.createGain();
+    o.type=type; o.frequency.value=freq; g.gain.value=vol;
+    o.connect(g); g.connect(this.ctx.destination);
+    const t=this.ctx.currentTime; g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.start(t); o.stop(t+dur);
+  },
+  draw(){ this.tone(420,0.05,'square',0.04); },
+  win(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>this.tone(f,0.18,'sine',0.12),i*90)); },
+  start(){ this.tone(330,0.1,'triangle',0.1); setTimeout(()=>this.tone(494,0.12,'triangle',0.1),90); }
+};
+
+//-------------------------- 游戏状态 --------------------------
+let TERR = null;
+let state = {
+  scene:'menu',         // menu | play | clear | win | over
+  mode:'practice',      // practice | infinite | race
+  player:null, ai:null,
+  cameraX:0, cameraY:0,
+  level:0,
+  score:0,
+  time:0,
+};
+const PLAYER_SCREEN_X = () => W*0.30;
+const ROAD_BASE = () => H*0.60;
+
+// 练习关卡（地形脚本）：每关教一种"地形偏爱"
+const LEVELS = [
+  { name:'平地', hint:'画圆 — 平地上圆形轮胎滚得最快', build(t){ t.flat(420); t.flat(300); t.slope(34,260); t.flat(420); } },
+  { name:'水池', hint:'画长条/多角星/波浪钩 — 都能拨水，圆会打滑变慢', build(t){ t.flat(360); t.water(300); t.flat(420); } },
+  { name:'泥地', hint:'画带尖刺的形状 — 尖刺抓地，圆形会打滑', build(t){ t.flat(360); t.mud(320); t.flat(420); } },
+  { name:'减速带', hint:'画尖角 — 尖角跨过减速带，圆形会被颠慢', build(t){ t.flat(360); t.bump(260); t.flat(360); t.bump(220); t.flat(420); } },
+  { name:'综合', hint:'途中换胎！圆跑平地、长条拨水、尖角闯泥地与减速带', build(t){ t.flat(320); t.water(240); t.flat(200); t.mud(260); t.flat(200); t.bump(220); t.flat(200); t.slope(40,220); t.flat(420); } },
+];
+
+function buildTerrain(mode, levelIdx){
+  const t = new Terrain(ROAD_BASE());
+  t.flat(360); // 起步跑道
+  if(mode==='practice'){ LEVELS[levelIdx].build(t); t.flat(700); }
+  else if(mode==='race'){
+    t.flat(160);
+    t.water(220); t.flat(180);
+    t.bump(200); t.flat(160);
+    t.mud(240); t.flat(180);
+    t.water(200); t.flat(160);
+    t.mud(200); t.flat(160);
+    t.bump(200); t.flat(160);
+    t.slope(40,200); t.flat(700);
+  }
+  return t;
+}
+
+function newPlayerWheel(){
+  return new Wheel(makeCircle(34));
+}
+// AI 预设形状库：遇到新地形随机挑一种换上（不再永远最优 → 制造变数与趣味，偶尔慢偶尔快）
+const AI_SHAPES = [
+  {tag:'circle',    fn:()=>makeCircle(34)},
+  {tag:'triangle',  fn:()=>makeTriangle(34)},
+  {tag:'square',    fn:()=>makeSquare(34)},
+  {tag:'star5',     fn:()=>makeStar5(34)},
+  {tag:'tripaddle', fn:()=>makeTriPaddle(34)},
+  {tag:'long',      fn:()=>makeLong(18,2.3)},
+  {tag:'spike',     fn:()=>makeSpike(26,8)},
+];
+function pickAIShape(prevTag){ // 随机挑一个，尽量不跟当前造型相同
+  const pool = AI_SHAPES.filter(s=>s.tag!==prevTag);
+  return pool[(Math.random()*pool.length)|0];
+}
+
+function startGame(mode){
+  state.mode = mode;
+  TERR = buildTerrain(mode, state.level);
+  state.player = newPlayerWheel();
+  const py = ROAD_BASE() - state.player.size;
+  state.player.x = 200; state.player.y = py;
+  state.ai = null;
+  if(mode==='race'){
+    state.ai = newPlayerWheel();
+    const aiInit = AI_SHAPES[(Math.random()*AI_SHAPES.length)|0];
+    state.ai.setShape(aiInit.fn());
+    state.ai.shapeTag = aiInit.tag;
+    state.ai.engineMul = 0.95; // 略慢，给玩家操作空间
+    state.ai.x = 200; state.ai.y = py - 70;
+    state.ai.zoneType = 'flat'; state.aiFinished=false; state.aiTime=0;
+  }
+  state.cameraX = 0;
+  state.cameraY = py - H*0.45;   // 镜头垂直初始对齐
+  state.score = 0; state.time=0;
+  state.scene='play';
+  backBtn.style.display='block'; clearBtn.style.display='block';
+  hintEl.style.display='block';
+  updateHint();
+  Sound.init(); Sound.start();
+}
+function updateHint(){
+  if(state.mode==='practice') hintEl.textContent = '练习 '+ (state.level+1) +'/'+LEVELS.length +' · '+ LEVELS[state.level].name +'：'+ LEVELS[state.level].hint;
+  else if(state.mode==='infinite') hintEl.textContent = '无限模式：距离 '+Math.floor(state.score)+'m — 看地形换造型别停';
+  else hintEl.textContent = '竞速：先到终点者胜 — 地形偏爱不同造型，边跑边换胎';
+}
+
+//-------------------------- 输入：画板 --------------------------
+let drawing=false, curStroke=null, strokes=[];
+const PAD_H = 150;
+function inPad(x,y){ return y > H - PAD_H; }
+function padToWorld(px,py){ return {x:px, y:py}; }
+
+cv.addEventListener('pointerdown', e=>{
+  Sound.init();
+  const x=e.clientX, y=e.clientY;
+  if(state.scene==='menu'||state.scene==='clear'||state.scene==='win'||state.scene==='over'){
+    handleMenuClick(x,y); return;
+  }
+  if(inPad(x,y)){
+    drawing=true; curStroke=[]; strokes=[curStroke];
+    curStroke.push(padToWorld(x,y));
+  }
+});
+cv.addEventListener('pointermove', e=>{
+  if(!drawing) return;
+  const x=e.clientX, y=e.clientY;
+  if(curStroke.length===0 || dist(curStroke[curStroke.length-1].x,curStroke[curStroke.length-1].y,x,y)>3)
+    curStroke.push(padToWorld(x,y));
+});
+function endStroke(){
+  if(!drawing) return;
+  drawing=false;
+  const shape = strokesToWheel(strokes);
+  if(shape && state.player){
+    state.player.setShape(shape);
+    Sound.draw();
+  }
+}
+cv.addEventListener('pointerup', endStroke);
+cv.addEventListener('pointercancel', endStroke);
+
+backBtn.addEventListener('click', ()=>{ toMenu(); });
+clearBtn.addEventListener('click', ()=>{ strokes=[]; if(state.player) state.player.setShape(makeCircle(34)); });
+
+//-------------------------- 菜单点击 --------------------------
+function menuButtons(){
+  const bw=240, bh=64, gap=22;
+  const cx=W/2; const y0=H*0.42;
+  return [
+    {id:'practice', label:'练习模式', x:cx-bw/2, y:y0, w:bw, h:bh},
+    {id:'infinite', label:'无限模式', x:cx-bw/2, y:y0+bh+gap, w:bw, h:bh},
+    {id:'race', label:'竞速模式', x:cx-bw/2, y:y0+2*(bh+gap), w:bw, h:bh},
+  ];
+}
+function handleMenuClick(x,y){
+  for(const b of menuButtons()){
+    if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){ startGame(b.id); return; }
+  }
+  if(state.scene==='clear'||state.scene==='win'||state.scene==='over'){
+    const bw=200,bh=56,cx=W/2, by=H*0.6;
+    if(x>=cx-bw/2&&x<=cx+bw/2&&y>=by&&y<=by+bh){
+      if(state.scene==='win'||state.scene==='clear'){
+        if(state.mode==='practice'){ state.level++; if(state.level>=LEVELS.length){ toMenu(); } else startGame('practice'); }
+        else toMenu();
+      } else { startGame(state.mode); }
+    }
+    const bx=W/2-100, byy=H*0.6+70;
+    if(x>=bx&&x<=bx+200&&y>=byy&&y<=byy+bh){ toMenu(); }
+  }
+}
+function toMenu(){
+  state.scene='menu'; state.level=0;
+  backBtn.style.display='none'; clearBtn.style.display='none'; hintEl.style.display='none';
+}
+
+//-------------------------- 关卡推进 --------------------------
+function terrainEndX(){ return TERR.pts[TERR.pts.length-1].x; }
+function checkProgress(){
+  const p=state.player;
+  const endX = terrainEndX();
+  // 卡住兜底：长时间几乎不动则轻推一下，绝不死锁
+  if(Math.hypot(p.vx,p.vy) < 8) p.vx += 40;
+
+  if(state.mode==='practice'){
+    if(p.x > endX-60){ state.scene='clear'; Sound.win(); }
+  } else if(state.mode==='infinite'){
+    state.score = Math.max(state.score, (p.x-200)/40);
+    if(TERR.last().x - p.x < W*1.6) genInfiniteChunk();
+    if(p.x > endX-120){ TERR.flat(900); } // 无限延伸
+  } else if(state.mode==='race'){
+    const aEnd = state.ai && state.ai.x > endX-60;
+    if(aEnd && !state.aiFinished){ state.aiFinished=true; state.aiTime=state.time; }
+    if(p.x > endX-60){
+      if(!state.aiFinished){ state.scene='win'; Sound.win(); }
+      else { state.scene='over'; } // AI 已先到
+    }
+  }
+}
+function genInfiniteChunk(){
+  const r=Math.random();
+  if(r<0.28) TERR.water(220+Math.random()*120);
+  else if(r<0.5) TERR.mud(240+Math.random()*120);
+  else if(r<0.72) TERR.bump(200+Math.random()*100);
+  else if(r<0.88) TERR.slope(30+Math.random()*30,200);
+  else TERR.flat(240);
+  TERR.flat(220);
+}
+function updateAI(){
+  if(!state.ai) return;
+  const z = TERR.zoneAt(state.ai.x);
+  if(z !== state.ai.zoneType){
+    state.ai.zoneType = z;
+    const pick = pickAIShape(state.ai.shapeTag); // 进入新地形随机换一种预设造型
+    state.ai.setShape(pick.fn());
+    state.ai.shapeTag = pick.tag;
+  }
+}
+
+//-------------------------- 主循环 --------------------------
+let lastT=performance.now();
+function loop(now){
+  const dt=Math.min(0.033,(now-lastT)/1000); lastT=now;
+  if(state.scene==='play'){
+    state.time+=dt;
+    const sub=2; const sdt=dt/sub;
+    for(let i=0;i<sub;i++) stepWheel(state.player, sdt, {});
+    if(state.mode==='race' && state.ai){
+      updateAI();
+      for(let i=0;i<sub;i++) stepWheel(state.ai, sdt, {});
+    }
+    state.cameraX = state.player.x - PLAYER_SCREEN_X();
+    if(state.cameraX<0) state.cameraX=0;
+    // 镜头垂直跟随：爬坡下坡时小车始终保持在屏幕固定高度
+    const targetCamY = state.player.y - H*0.45;
+    state.cameraY = lerp(state.cameraY, targetCamY, 0.14);
+    checkProgress();
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+//-------------------------- 渲染 --------------------------
+function render(){
+  ctx.fillStyle='#0e1320'; ctx.fillRect(0,0,W,H);
+  if(state.scene==='menu'){ drawMenu(); return; }
+  drawWorld();
+  drawPad();
+  if(state.scene==='clear'||state.scene==='win'||state.scene==='over') drawResult();
+}
+function drawWorld(){
+  ctx.save();
+  ctx.translate(-state.cameraX, -state.cameraY);
+  const g=ctx.createLinearGradient(0,state.cameraY,0,state.cameraY+H);
+  g.addColorStop(0,'#16203a'); g.addColorStop(1,'#0e1320');
+  ctx.fillStyle=g; ctx.fillRect(state.cameraX, state.cameraY, W, H);
+  drawTerrain();
+  if(state.player) drawWheelEntity(state.player, '#7ef0c0', '#1e7a52', true);
+  if(state.ai) drawWheelEntity(state.ai, '#ff9c8a', '#9c3b2e', false);
+  ctx.restore();
+  drawHUD();
+}
+function drawTerrain(){
+  const t=TERR; const bottom=ROAD_BASE()+700;
+  // 地面填充
+  ctx.beginPath(); ctx.moveTo(t.pts[0].x, t.pts[0].y);
+  for(const p of t.pts) ctx.lineTo(p.x,p.y);
+  ctx.lineTo(t.pts[t.pts.length-1].x, bottom); ctx.lineTo(t.pts[0].x, bottom); ctx.closePath();
+  ctx.fillStyle='#26304a'; ctx.fill();
+  // zone 着色
+  for(const z of t.zones){
+    let col=null, label=null;
+    if(z.type==='water'){ col='rgba(70,150,210,.45)'; label='水池 · 画长条'; }
+    else if(z.type==='mud'){ col='rgba(120,86,48,.5)'; label='泥地 · 画尖刺'; }
+    else if(z.type==='bump'){ col='rgba(150,120,80,.20)'; label='减速带 · 画尖角'; }
+    else if(z.type==='slope'){ col='rgba(126,240,192,.05)'; label='缓坡 · 圆最快'; }
+    if(!col) continue;
+    const y0=t.heightAt(z.x0).y, y1=t.heightAt(z.x1).y;
+    ctx.fillStyle=col;
+    ctx.beginPath(); ctx.moveTo(z.x0,y0); ctx.lineTo(z.x1,y1); ctx.lineTo(z.x1,bottom); ctx.lineTo(z.x0,bottom); ctx.closePath(); ctx.fill();
+    // 顶部装饰
+    if(z.type==='water'){
+      ctx.strokeStyle='rgba(170,215,255,.7)'; ctx.lineWidth=2;
+      ctx.beginPath();
+      for(let x=z.x0;x<=z.x1;x+=10){ const yy=t.heightAt(x).y - 6 - Math.sin(x*0.08)*3; if(x===z.x0) ctx.moveTo(x,yy); else ctx.lineTo(x,yy); }
+      ctx.stroke();
+    } else if(z.type==='bump'){
+      ctx.fillStyle='rgba(220,200,150,.55)';
+      for(let x=z.x0+30;x<z.x1;x+=70){ const yy=t.heightAt(x).y; ctx.beginPath(); ctx.moveTo(x-14,yy); ctx.lineTo(x,yy-14); ctx.lineTo(x+14,yy); ctx.closePath(); ctx.fill(); }
+    } else if(z.type==='mud'){
+      ctx.fillStyle='rgba(70,50,28,.6)';
+      for(let x=z.x0+24;x<z.x1;x+=46){ const yy=t.heightAt(x).y-4; ctx.beginPath(); ctx.arc(x,yy,2.5,0,Math.PI*2); ctx.fill(); }
+    }
+    // 标签
+    ctx.fillStyle='rgba(230,240,255,.75)'; ctx.font='13px sans-serif'; ctx.textAlign='left';
+    ctx.fillText(label, z.x0+8, t.heightAt(z.x0).y - 12);
+  }
+  // 顶线
+  ctx.beginPath(); ctx.moveTo(t.pts[0].x,t.pts[0].y);
+  for(const p of t.pts) ctx.lineTo(p.x,p.y);
+  ctx.strokeStyle='#3d4a6b'; ctx.lineWidth=3; ctx.stroke();
+}
+function drawWheelEntity(w, fill, stroke, isYou){
+  if(!w) return;
+  const verts=w.worldVerts();
+  ctx.beginPath(); ctx.moveTo(verts[0][0],verts[0][1]);
+  for(let i=1;i<verts.length;i++) ctx.lineTo(verts[i][0],verts[i][1]);
+  ctx.closePath();
+  ctx.fillStyle=fill; ctx.globalAlpha=0.85; ctx.fill(); ctx.globalAlpha=1;
+  ctx.lineWidth=3; ctx.strokeStyle=stroke; ctx.stroke();
+  ctx.save();
+  ctx.translate(w.x,w.y); ctx.rotate(w.renderAngle!==undefined?w.renderAngle:w.angle);
+  ctx.fillStyle=stroke; ctx.beginPath(); ctx.arc(0,0,w.size*0.16,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle=stroke; ctx.lineWidth=2.5;
+  for(let i=0;i<5;i++){ const a=i/5*Math.PI*2; ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(Math.cos(a)*w.size*0.42, Math.sin(a)*w.size*0.42); ctx.stroke(); }
+  // 中心点 = 轴承/旋转中心（白点落在 (0,0)，与辐条、旋转轴完全重合）
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(0,0,3.5,0,Math.PI*2); ctx.fill();
+  if(typeof window!=='undefined' && window.__G && window.__G.hubTrace){ window.__G.hubTrace.push([0,0]); }
+  ctx.restore();
+}
+function drawHUD(){
+  ctx.fillStyle='#cfe3ff'; ctx.font='15px sans-serif'; ctx.textAlign='left';
+  if(state.mode==='race'){
+    const tot=terrainEndX()-200;
+    const pPct=clamp(state.player.x/tot*100,0,100);
+    const aPct=state.ai? clamp(state.ai.x/tot*100,0,100):0;
+    ctx.fillText('你 '+pPct.toFixed(0)+'%   AI '+aPct.toFixed(0)+'%', 16, H-160);
+  } else if(state.mode==='infinite'){
+    ctx.fillText('距离 '+Math.floor(state.score)+' m', 16, H-160);
+  } else {
+    ctx.fillText('练习 '+(state.level+1)+'/'+LEVELS.length+' · '+LEVELS[state.level].name, 16, H-160);
+  }
+  // 当前造型特征
+  const f=state.player.feat;
+  ctx.fillStyle='#8fa6cc'; ctx.font='12px sans-serif';
+  ctx.fillText('圆度'+f.round.toFixed(2)+' 尖刺'+f.spiky.toFixed(2)+' 长宽'+f.aspect.toFixed(2)+' 拨水'+f.paddle.toFixed(2)+' 尺寸'+Math.round(state.player.size), 16, H-178);
+}
+function drawPad(){
+  ctx.fillStyle='rgba(10,16,30,.85)'; ctx.fillRect(0,H-PAD_H,W,PAD_H);
+  ctx.strokeStyle='rgba(120,160,220,.4)'; ctx.lineWidth=2;
+  ctx.strokeRect(8,H-PAD_H+8,W-16,PAD_H-16);
+  ctx.fillStyle='rgba(160,190,240,.6)'; ctx.font='13px sans-serif'; ctx.textAlign='center';
+  ctx.fillText('画轮胎形状（一笔描轮廓，大小也生效），松手即换胎 · 看地形选造型', W/2, H-PAD_H+24);
+  // 画板中心 = 轮胎轴承参考点（让玩家以此为中心描出对称造型）
+  const hubX = W/2, hubY = H - PAD_H/2;
+  ctx.save();
+  ctx.strokeStyle='rgba(126,240,192,.35)'; ctx.lineWidth=1.5;
+  ctx.setLineDash([4,4]); ctx.beginPath(); ctx.arc(hubX,hubY,28,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle='rgba(126,240,192,.55)'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(hubX-7,hubY); ctx.lineTo(hubX+7,hubY);
+  ctx.moveTo(hubX,hubY-7); ctx.lineTo(hubX,hubY+7); ctx.stroke();
+  ctx.fillStyle='rgba(126,240,192,.95)'; ctx.beginPath(); ctx.arc(hubX,hubY,2.6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(200,220,255,.55)'; ctx.font='11px sans-serif'; ctx.textAlign='left';
+  ctx.fillText('以轴承为中心描轮胎', hubX+36, hubY-12);
+  ctx.fillText('（笔迹中心点会落到这里）', hubX+36, hubY+5);
+  ctx.restore();
+  ctx.strokeStyle='#7ef0c0'; ctx.lineWidth=3; ctx.lineCap='round'; ctx.lineJoin='round';
+  for(const s of strokes){
+    if(s.length<2) continue;
+    ctx.beginPath(); ctx.moveTo(s[0].x,s[0].y);
+    for(let i=1;i<s.length;i++) ctx.lineTo(s[i].x,s[i].y);
+    ctx.stroke();
+  }
+}
+function drawMenu(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#16203a'); g.addColorStop(1,'#0b1020');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#eaf2ff'; ctx.textAlign='center';
+  ctx.font='bold 40px sans-serif'; ctx.fillText('画途 · 绘轮', W/2, H*0.26);
+  ctx.font='15px sans-serif'; ctx.fillStyle='#9fb4d8';
+  ctx.fillText('画出轮胎形状 —— 不同地形偏爱不同造型，选对就快', W/2, H*0.26+34);
+  for(const b of menuButtons()){
+    ctx.fillStyle='rgba(126,240,192,.16)'; rr(ctx,b.x,b.y,b.w,b.h,14); ctx.fill();
+    ctx.strokeStyle='rgba(126,240,192,.6)'; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle='#eaf2ff'; ctx.font='bold 22px sans-serif'; ctx.textAlign='center';
+    ctx.fillText(b.label, b.x+b.w/2, b.y+b.h/2+8);
+  }
+  ctx.fillStyle='#7f93b8'; ctx.font='12px sans-serif';
+  ctx.fillText('平地/缓坡→圆最快 · 水池→长条/星/钩都行(拨水) · 泥地/减速带→尖角抓地', W/2, H*0.42+3*(64+22)+20);
+}
+function drawResult(){
+  ctx.fillStyle='rgba(8,12,24,.78)'; ctx.fillRect(0,0,W,H);
+  ctx.textAlign='center'; ctx.fillStyle='#eaf2ff';
+  ctx.font='bold 38px sans-serif';
+  const title = state.scene==='win'?'胜利！': state.scene==='clear'?'过关！':'惜败';
+  ctx.fillText(title, W/2, H*0.42);
+  if(state.mode==='race' && state.scene==='over'){ ctx.font='17px sans-serif'; ctx.fillStyle='#9fb4d8'; ctx.fillText('AI 先冲线了 — 试试边跑边换胎', W/2, H*0.42+38); }
+  else if(state.mode==='practice'){ ctx.font='15px sans-serif'; ctx.fillStyle='#9fb4d8'; ctx.fillText('换对造型，下一段会明显更快', W/2, H*0.42+38); }
+  const bw=200,bh=56,cx=W/2, by=H*0.6;
+  ctx.fillStyle='rgba(126,240,192,.18)'; rr(ctx,cx-bw/2,by,bw,bh,12); ctx.fill();
+  ctx.strokeStyle='rgba(126,240,192,.6)'; ctx.lineWidth=2; ctx.stroke();
+  ctx.fillStyle='#eaf2ff'; ctx.font='bold 20px sans-serif';
+  const lbl = (state.scene==='win'||state.scene==='clear') ? (state.mode==='practice'?'下一关':'返回菜单') : '再试一次';
+  ctx.fillText(lbl, cx, by+36);
+  ctx.fillStyle='rgba(255,255,255,.1)'; rr(ctx,cx-100,by+70,200,bh,12); ctx.fill();
+  ctx.fillStyle='#c8d6f0'; ctx.font='16px sans-serif'; ctx.fillText('返回菜单', cx, by+106);
+}
+
+//-------------------------- 测试钩子 --------------------------
+window.__G = {
+  get state(){ return state; },
+  get TERR(){ return TERR; },
+  startGame, toMenu,
+  setPlayerShape(shape){ if(state.player) state.player.setShape(shape); },
+  strokesToWheel,
+  strokes:()=>strokes,
+  step(dt, n=1){ for(let i=0;i<n;i++) stepWheel(state.player, dt, {}); if(state.ai) for(let i=0;i<n;i++) stepWheel(state.ai, dt, {}); },
+  stepWheel,
+  traction, TERRAIN_PROPS, updateAI,
+  makeCircle, makeTriangle, makeLong, makeSpike, makeSquare, makeStar5, makeTriPaddle,
+  AI_SHAPES, pickAIShape,
+  checkProgress,
+  WHEEL_SIZE,
+};
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

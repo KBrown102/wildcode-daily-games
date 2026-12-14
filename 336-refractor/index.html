@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>折光 · 一道归处</title>
+<style>
+  :root{
+    --bg0:#0a0e1a; --bg1:#101729; --ink:#e8eef7; --muted:#8696b3;
+    --line:#26314d; --accent:#7fe3ff; --warm:#ff8a5c; --gold:#ffd98a;
+    --panel:rgba(16,23,41,.82); --panel2:rgba(20,28,48,.92);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#05070f;color:var(--ink);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    overflow:hidden;touch-action:none;}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;}
+  #stage{position:relative;width:960px;height:600px;transform-origin:top center;
+    border-radius:18px;overflow:hidden;box-shadow:0 24px 80px rgba(0,0,0,.6);
+    background:linear-gradient(160deg,#0c1224,#0a0e1a 70%);}
+  canvas{position:absolute;inset:0;width:960px;height:600px;display:block;}
+  /* HUD */
+  .hud{position:absolute;left:0;right:0;pointer-events:none;}
+  .top{top:0;padding:14px 18px;display:flex;align-items:center;gap:14px;
+    background:linear-gradient(#0a0e1aee,#0a0e1a00);}
+  .title{font-size:18px;font-weight:700;letter-spacing:.04em;}
+  .title small{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px;letter-spacing:0;}
+  .stats{margin-left:auto;display:flex;gap:16px;align-items:center;font-size:13px;color:var(--muted);}
+  .stats b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;}
+  .bot{bottom:0;padding:12px 16px;display:flex;gap:10px;justify-content:center;align-items:center;
+    background:linear-gradient(#0a0e1a00,#0a0e1aee);}
+  .btn{pointer-events:auto;cursor:pointer;border:1px solid var(--line);
+    background:var(--panel);color:var(--ink);padding:9px 15px;border-radius:11px;
+    font-size:13px;font-weight:600;letter-spacing:.02em;transition:.15s;user-select:none;}
+  .btn:hover{border-color:var(--accent);color:#fff;}
+  .btn:active{transform:scale(.96);}
+  .btn.primary{background:linear-gradient(135deg,#1b6cff,#7fe3ff);color:#04121f;border:none;}
+  .btn.ghost{background:transparent;}
+  .selring{display:none;gap:8px;align-items:center;}
+  .selring.show{display:flex;}
+  .tip{position:absolute;left:50%;top:54px;transform:translateX(-50%);
+    font-size:12.5px;color:var(--muted);background:var(--panel);padding:6px 12px;border-radius:20px;
+    border:1px solid var(--line);pointer-events:none;opacity:0;transition:.3s;white-space:nowrap;}
+  .tip.show{opacity:1;}
+  /* overlays */
+  .ov{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(6,9,18,.78);backdrop-filter:blur(6px);pointer-events:auto;z-index:20;}
+  .ov.show{display:flex;}
+  .card{width:min(560px,86%);background:var(--panel2);border:1px solid var(--line);
+    border-radius:20px;padding:26px 28px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5);}
+  .card h1{margin:0 0 6px;font-size:30px;letter-spacing:.06em;}
+  .card h2{margin:0 0 14px;font-size:22px;}
+  .card p{margin:6px 0;color:var(--muted);font-size:14px;line-height:1.6;}
+  .card .big{font-size:15px;color:var(--ink);}
+  .stars{font-size:34px;letter-spacing:.12em;margin:10px 0 4px;}
+  .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0;max-height:60vh;overflow:auto;}
+  .lv{pointer-events:auto;cursor:pointer;border:1px solid var(--line);border-radius:13px;
+    padding:12px 6px;background:var(--panel);transition:.15s;}
+  .lv:hover{border-color:var(--accent);transform:translateY(-2px);}
+  .lv .n{font-size:12px;color:var(--muted);}
+  .lv .nm{font-size:14px;font-weight:700;margin:3px 0;}
+  .lv .st{font-size:13px;color:var(--gold);min-height:16px;}
+  .lv.lock{opacity:.4;cursor:not-allowed;}
+  .lv.lock:hover{transform:none;border-color:var(--line);}
+  .daily{display:inline-block;margin-top:6px;font-size:12px;color:var(--accent);
+    border:1px solid #1b6cff66;background:#1b6cff1a;padding:5px 12px;border-radius:20px;}
+  .foot{margin-top:14px;font-size:12px;color:var(--muted);}
+  .muted{color:var(--muted);}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+  <canvas id="game"></canvas>
+
+  <div class="hud top">
+    <div class="title">折光 <small id="lvName">一道归处</small></div>
+    <div class="stats">
+      <span>已亮 <b id="litN">0</b>/<b id="totN">0</b></span>
+      <span>步数 <b id="mvN">0</b></span>
+      <span>最佳 <b id="bestN">—</b></span>
+    </div>
+  </div>
+
+  <div class="tip" id="tip"></div>
+
+  <div class="hud bot">
+    <div class="selring" id="selring">
+      <button class="btn" id="rotL">↺ 转</button>
+      <button class="btn" id="rotR">转 ↻</button>
+    </div>
+    <button class="btn" id="btnReset">重摆</button>
+    <button class="btn" id="btnHint">提示</button>
+    <button class="btn" id="btnSel">选关</button>
+    <button class="btn ghost" id="btnMute">♪ 开</button>
+  </div>
+
+  <!-- 开始 -->
+  <div class="ov show" id="ovStart">
+    <div class="card">
+      <h1>折光</h1>
+      <p class="big">一道光束，几面镜子。把光引到每一盏灯上。</p>
+      <p>拖动镜子移动，拖镜端的小圆点旋转角度。<br>让同一条光路穿过所有目标即可点亮。</p>
+      <div class="daily" id="dailyTag">今日折光 #—</div>
+      <div class="row">
+        <button class="btn primary" id="btnPlay">开始折射</button>
+        <button class="btn" id="btnSel2">选关</button>
+      </div>
+      <p class="foot">零失败 · 随时重摆 · 比一比谁用的步数少</p>
+    </div>
+  </div>
+
+  <!-- 选关 -->
+  <div class="ov" id="ovSel">
+    <div class="card">
+      <h2>选择关卡</h2>
+      <div class="grid" id="lvGrid"></div>
+      <div class="row"><button class="btn" id="btnSelClose">返回</button></div>
+    </div>
+  </div>
+
+  <!-- 通关 -->
+  <div class="ov" id="ovWin">
+    <div class="card">
+      <h2 id="winTitle">点亮了</h2>
+      <div class="stars" id="winStars">★★★</div>
+      <p id="winInfo" class="big"></p>
+      <p id="winLine" class="muted"></p>
+      <div class="row">
+        <button class="btn primary" id="btnNext">下一关</button>
+        <button class="btn" id="btnReplay">再玩一次</button>
+        <button class="btn" id="btnWinSel">选关</button>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<script>
+"use strict";
+// ====================== 关卡数据（与 _verify336.cjs 同源，路径折线法保证可解） ======================
+const W=960,H=600,M=34, MIRROR_LEN=80;
+const LEVELS=[
+ {name:'一线穿二',emitter:[80,300],dir0:[1,0],mirrorLen:80,
+  path:[[480,300],[760,60]],targets:[{x:648,y:156},{x:760,y:60}],par:2},
+ {name:'一折三盏',emitter:[80,500],dir0:[1,0],mirrorLen:80,
+  path:[[500,500],[900,140]],targets:[{x:660,y:356},{x:780,y:248},{x:900,y:140}],par:2},
+ {name:'回廊折返',emitter:[80,300],dir0:[1,0],mirrorLen:80,
+  path:[[360,300],[360,120],[820,120]],targets:[{x:560,y:120},{x:740,y:120}],par:4},
+ {name:'向下一束',emitter:[80,120],dir0:[1,0],mirrorLen:80,
+  path:[[520,120],[820,520]],targets:[{x:670,y:320},{x:820,y:520}],par:2},
+ {name:'绕过暗礁',emitter:[80,420],dir0:[1,0],mirrorLen:80,
+  path:[[360,420],[360,180],[860,180]],targets:[{x:520,y:180},{x:700,y:180},{x:860,y:180}],par:4,
+  walls:[[600,430,700,540]]},
+ {name:'之字三灯',emitter:[80,120],dir0:[1,0],mirrorLen:80,
+  path:[[300,120],[300,360],[620,360],[620,540]],targets:[{x:300,y:240},{x:460,y:360},{x:620,y:450}],par:6},
+ {name:'斜入深庭',emitter:[120,90],dir0:[1,0],mirrorLen:80,
+  path:[[420,90],[420,330],[760,330],[760,520]],targets:[{x:420,y:210},{x:590,y:330},{x:760,y:430}],par:6,
+  walls:[[540,90,620,170]]},
+ {name:'朱色必经',emitter:[80,300],dir0:[1,0],emitterHue:195,mirrorLen:80,
+  path:[[400,300],[400,200,'prism',0,24]],targets:[{x:400,y:120,hue:0},{x:400,y:80,hue:0}],par:3},
+ {name:'双棱分流',emitter:[80,300],dir0:[1,0],emitterHue:195,mirrorLen:80,
+  path:[[280,300],[280,220,'prism',0,24],[280,140],[760,140]],
+  targets:[{x:280,y:180,hue:0},{x:280,y:160,hue:0},{x:500,y:140,hue:0},{x:700,y:140,hue:0}],par:5,
+  walls:[[520,300,600,380]]},
+ {name:'三镜穿堂',emitter:[80,500],dir0:[1,0],mirrorLen:80,
+  path:[[280,500],[280,220],[640,220],[640,460],[900,460]],
+  targets:[{x:280,y:360},{x:460,y:220},{x:640,y:340},{x:900,y:460}],par:8,
+  walls:[[420,460,520,560]]},
+ {name:'青棱归处',emitter:[80,120],dir0:[1,0],emitterHue:195,mirrorLen:80,
+  path:[[340,120],[340,300,'prism',140,24],[340,460],[760,460]],
+  targets:[{x:340,y:400,hue:140},{x:560,y:460,hue:140},{x:720,y:460,hue:140}],par:5,
+  walls:[[500,120,560,260]]},
+ {name:'九曲一处',emitter:[80,300],dir0:[1,0],emitterHue:195,mirrorLen:80,
+  path:[[300,300],[300,210,'prism',0,24],[300,120],[620,120],[620,460],[880,460]],
+  targets:[{x:300,y:160,hue:0},{x:460,y:120,hue:0},{x:620,y:300,hue:0},{x:620,y:440,hue:0}],par:8,
+  walls:[[440,300,520,400]]},
+];
+
+// ====================== 几何工具（与校验脚本完全一致） ======================
+const norm=v=>{const l=Math.hypot(v[0],v[1])||1;return[v[0]/l,v[1]/l];};
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1]];
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1];
+const perp=u=>[-u[1],u[0]];
+function reflect(d,n){const k=2*dot(d,n);return[d[0]-k*n[0],d[1]-k*n[1]];}
+function raySeg(O,D,A,B){
+  const E=sub(B,A),Fx=A[0]-O[0],Fy=A[1]-O[1];
+  const det=E[0]*D[1]-D[0]*E[1];
+  if(Math.abs(det)<1e-9)return null;
+  const t=(-Fx*E[1]+E[0]*Fy)/det, s=(D[0]*Fy-D[1]*Fx)/det;
+  if(t>1e-4 && s>=-1e-6 && s<=1+1e-6) return t;
+  return null;
+}
+function segPointDist(A,B,P){
+  const E=sub(B,A),l2=dot(E,E)||1;let t=dot(sub(P,A),E)/l2;t=Math.max(0,Math.min(1,t));
+  const C=add(A,[E[0]*t,E[1]*t]);return Math.hypot(P[0]-C[0],P[1]-C[1]);
+}
+function segCircle(A,B,C,r){
+  const E=sub(B,A),f=sub(A,C);const a=dot(E,E),b=2*dot(f,E),c=dot(f,f)-r*r;
+  let disc=b*b-4*a*c;if(disc<0)return null;disc=Math.sqrt(disc);
+  const t1=(-b-disc)/(2*a),t2=(-b+disc)/(2*a);
+  if(t1>=0&&t1<=1)return t1;if(t2>=0&&t2<=1)return t2;return null;
+}
+
+// 由 path 计算镜面解（位置+角度）与棱镜列表
+function parsePath(L){
+  const mirrors=[],prisms=[];
+  let prev=L.emitter;
+  for(let i=0;i<L.path.length;i++){
+    const node=L.path[i],type=node[2]||'mirror',P=[node[0],node[1]];
+    const inDir=norm(sub(P,prev));
+    const next=L.path[i+1];
+    const outDir=next?norm(sub([next[0],next[1]],P)):inDir;
+    if(type==='mirror'){
+      const u=norm(add(inDir,outDir));
+      mirrors.push({x:P[0],y:P[1],angle:Math.atan2(u[1],u[0]),len:L.mirrorLen||80});
+    }else if(type==='prism'){
+      prisms.push({x:P[0],y:P[1],hue:node[3],r:node[4]||24});
+    }
+    prev=P;
+  }
+  return {mirrors,prisms};
+}
+
+// 构建碰撞段：墙 + 棱镜不参与（棱镜只染色） + 镜子（固定/可动）
+function buildSegs(L,movables){
+  const segs=[];
+  for(const w of (L.walls||[])) segs.push({a:[w[0],w[1]],b:[w[2],w[3]],type:'wall'});
+  for(const m of movables){
+    const u=[Math.cos(m.angle),Math.sin(m.angle)],hl=m.len/2;
+    segs.push({a:[m.x-u[0]*hl,m.y-u[1]*hl],b:[m.x+u[0]*hl,m.y+u[1]*hl],type:'mirror',angle:m.angle});
+  }
+  return segs;
+}
+
+// 追踪光束，返回 {lit:[], beam:[{a,b,hue}], hit:Set(index)}
+function trace(L,segs,movables){
+  const prisms=parsePath(L).prisms;
+  const lit=L.targets.map(()=>false);
+  const beam=[];
+  let O=L.emitter.slice();
+  let D=norm(L.dir0||sub([L.path[0][0],L.path[0][1]],L.emitter));
+  let hue=L.emitterHue!=null?L.emitterHue:195;
+  const edges=[[[M,M],[W-M,M]],[[W-M,M],[W-M,H-M]],[[W-M,H-M],[M,H-M]],[[M,H-M],[M,M]]];
+  const MAXB=120;
+  for(let b=0;b<MAXB;b++){
+    let best=Infinity,bestSeg=null;
+    for(const s of segs){
+      const t=raySeg(O,D,s.a,s.b);
+      if(t!=null&&t<best){best=t;bestSeg=s;}
+    }
+    let boundT=Infinity,boundPt=null;
+    for(const e of edges){const t=raySeg(O,D,e[0],e[1]);if(t!=null&&t<boundT){boundT=t;boundPt=add(O,[D[0]*t,D[1]*t]);}}
+    let end;
+    if(best<boundT) end=add(O,[D[0]*best,D[1]*best]);
+    else {end=boundPt;bestSeg=null;}
+    // 棱镜染色：拆分段
+    let split=null;
+    for(const p of prisms){const t=segCircle(O,end,[p.x,p.y],p.r);if(t!=null){split={t,hue:p.hue,at:add(O,[D[0]*t,D[1]*t])};break;}}
+    if(split){
+      beam.push({a:O.slice(),b:split.at.slice(),hue});
+      beam.push({a:split.at.slice(),b:end.slice(),hue:split.hue});
+    }else{
+      beam.push({a:O.slice(),b:end.slice(),hue});
+    }
+    const lastHue=split?split.hue:hue;
+    for(let i=0;i<L.targets.length;i++){
+      const tg=L.targets[i],need=tg.hue==null?null:tg.hue;
+      if(!lit[i]&&segPointDist(O,end,[tg.x,tg.y])<(tg.r||24)){
+        if(need==null||Math.abs(((lastHue-need+540)%360)-180)<30) lit[i]=true;
+      }
+    }
+    if(!bestSeg)break;
+    if(bestSeg.type==='wall')break;
+    const u=[Math.cos(bestSeg.angle),Math.sin(bestSeg.angle)],n=perp(u);
+    D=norm(reflect(D,n));
+    O=add(end,[D[0]*0.5,D[1]*0.5]);
+    hue=lastHue;
+  }
+  return {lit,beam};
+}
+
+// ====================== 状态 ======================
+const SAVE_KEY='refractor_v1';
+let save=loadSave();
+function loadSave(){try{return JSON.parse(localStorage.getItem(SAVE_KEY))||{best:{},mute:false};}catch(e){return{best:{},mute:false};}}
+function persist(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(save));}catch(e){}}
+
+let levelIdx=0, movables=[], moveCount=0, won=false, showHint=false, selected=-1;
+let litPrev=0, particles=[];
+
+function solutionMirrors(L){return parsePath(L).mirrors;}
+function initLevel(i){
+  levelIdx=i; const L=LEVELS[i]; const sol=solutionMirrors(L);
+  movables=sol.map((m,k)=>({
+    x:m.x, y:Math.max(M+20,Math.min(H-M-20, m.y + (k%2?34:-34))),
+    angle:m.angle + (k%2?1.05:-1.05), len:m.len
+  }));
+  moveCount=0; won=false; showHint=false; selected=-1; litPrev=0; particles=[];
+  hide('ovWin'); hide('ovSel'); hide('ovStart');
+  document.getElementById('lvName').textContent=L.name;
+  refreshHUD();
+}
+function refreshHUD(){
+  const L=LEVELS[levelIdx];
+  const r=trace(L,buildSegs(L,movables),movables);
+  const lit=r.lit.filter(Boolean).length;
+  document.getElementById('litN').textContent=lit;
+  document.getElementById('totN').textContent=L.targets.length;
+  document.getElementById('mvN').textContent=moveCount;
+  const b=save.best[levelIdx];
+  document.getElementById('bestN').textContent=b!=null?b:'—';
+  return r;
+}
+
+// ====================== 渲染 ======================
+const cv=document.getElementById('game'), ctx=cv.getContext('2d');
+let dpr=1, scale=1;
+function resize(){
+  dpr=Math.min(window.devicePixelRatio||1,2.4);
+  const availW=window.innerWidth, availH=window.innerHeight;
+  scale=Math.min(availW/960, availH/600);
+  document.getElementById('stage').style.transform=`scale(${scale})`;
+  cv.width=960*dpr; cv.height=600*dpr;
+}
+window.addEventListener('resize',resize); resize();
+
+function hueColor(h,s,l){return `hsl(${((h%360)+360)%360},${s}%,${l}%)`;}
+function draw(){
+  const L=LEVELS[levelIdx];
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  // 背景
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0c1224'); g.addColorStop(1,'#070b16');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // 网格微光
+  ctx.strokeStyle='rgba(70,90,140,.06)'; ctx.lineWidth=1;
+  for(let x=0;x<=W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(let y=0;y<=H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+
+  const r=refreshHUD();
+  // 墙
+  for(const w of (L.walls||[])){
+    ctx.strokeStyle='#2a3350'; ctx.lineWidth=14; ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(w[0],w[1]);ctx.lineTo(w[2],w[3]);ctx.stroke();
+    ctx.strokeStyle='#3c4a72'; ctx.lineWidth=4;
+    ctx.beginPath();ctx.moveTo(w[0],w[1]);ctx.lineTo(w[2],w[3]);ctx.stroke();
+  }
+  // 棱镜
+  for(const p of parsePath(L).prisms){
+    drawPrism(p);
+  }
+  // 光束
+  drawBeam(r.beam);
+  // 目标
+  for(let i=0;i<L.targets.length;i++) drawTarget(L.targets[i], r.lit[i]);
+  // 发射器
+  drawEmitter(L);
+  // 提示幽灵
+  if(showHint){
+    const sol=solutionMirrors(L);
+    for(const m of sol) drawMirrorGhost(m);
+  }
+  // 可动镜
+  for(let i=0;i<movables.length;i++) drawMirror(movables[i], i===selected);
+  // 粒子
+  drawParticles();
+}
+
+function drawBeam(beam){
+  ctx.save(); ctx.lineCap='round';
+  for(const s of beam){
+    const col=hueColor(s.hue,85,62);
+    ctx.shadowColor=col; ctx.shadowBlur=16;
+    ctx.strokeStyle=col; ctx.lineWidth=3.4; ctx.globalAlpha=.95;
+    ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.b[0],s.b[1]);ctx.stroke();
+    // 芯
+    ctx.shadowBlur=0; ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(s.a[0],s.a[1]);ctx.lineTo(s.b[0],s.b[1]);ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawTarget(tg,lit){
+  const col=tg.hue==null?'#9fe6ff':hueColor(tg.hue,80,60);
+  ctx.save();
+  if(lit){
+    ctx.shadowColor=col; ctx.shadowBlur=22;
+    ctx.fillStyle=col; ctx.globalAlpha=.9;
+    ctx.beginPath();ctx.arc(tg.x,tg.y,(tg.r||24)*.62,0,7);ctx.fill();
+    ctx.shadowBlur=0; ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(tg.x,tg.y,(tg.r||24)*.62,0,7);ctx.stroke();
+  }else{
+    ctx.strokeStyle=col; ctx.globalAlpha=.85; ctx.lineWidth=2.4;
+    ctx.beginPath();ctx.arc(tg.x,tg.y,(tg.r||24)*.62,0,7);ctx.stroke();
+    ctx.globalAlpha=.35; ctx.setLineDash([4,5]);
+    ctx.beginPath();ctx.arc(tg.x,tg.y,(tg.r||24)*.62,0,7);ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+function drawEmitter(L){
+  const [x,y]=L.emitter;
+  ctx.save();
+  ctx.shadowColor=hueColor(L.emitterHue||195,85,62); ctx.shadowBlur=18;
+  ctx.fillStyle=hueColor(L.emitterHue||195,80,60);
+  ctx.beginPath();ctx.arc(x,y,11,0,7);ctx.fill();
+  ctx.shadowBlur=0; ctx.fillStyle='#fff'; ctx.beginPath();ctx.arc(x,y,4,0,7);ctx.fill();
+  ctx.restore();
+}
+function drawPrism(p){
+  ctx.save();
+  const col=hueColor(p.hue,80,60);
+  const grd=ctx.createRadialGradient(p.x,p.y,2,p.x,p.y,p.r);
+  grd.addColorStop(0,col+'cc'); grd.addColorStop(1,col+'11');
+  ctx.fillStyle=grd; ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();
+  ctx.strokeStyle=col; ctx.lineWidth=2; ctx.globalAlpha=.8;
+  ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.stroke();
+  ctx.restore();
+}
+function drawMirror(m,sel){
+  const u=[Math.cos(m.angle),Math.sin(m.angle)],hl=m.len/2;
+  const a=[m.x-u[0]*hl,m.y-u[1]*hl],b=[m.x+u[0]*hl,m.y+u[1]*hl];
+  ctx.save();
+  // 玻璃体
+  ctx.lineCap='round';
+  ctx.strokeStyle=sel?'rgba(127,227,255,.9)':'rgba(180,205,240,.55)';
+  ctx.lineWidth=10; ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.lineWidth=2.4;
+  ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+  if(sel){
+    ctx.strokeStyle='rgba(127,227,255,.5)'; ctx.lineWidth=1; ctx.setLineDash([3,4]);
+    ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();ctx.setLineDash([]);
+  }
+  // 旋转把手（一端小圆）
+  const tip=b;
+  ctx.fillStyle=sel?'#7fe3ff':'rgba(200,220,255,.85)';
+  ctx.beginPath();ctx.arc(tip[0],tip[1],7,0,7);ctx.fill();
+  ctx.restore();
+}
+function drawMirrorGhost(m){
+  const u=[Math.cos(m.angle),Math.sin(m.angle)],hl=m.len/2;
+  ctx.save(); ctx.globalAlpha=.32; ctx.setLineDash([5,6]);
+  ctx.strokeStyle='rgba(255,217,138,1)'; ctx.lineWidth=3; ctx.lineCap='round';
+  ctx.beginPath();
+  ctx.moveTo(m.x-u[0]*hl,m.y-u[1]*hl);ctx.lineTo(m.x+u[0]*hl,m.y+u[1]*hl);ctx.stroke();
+  ctx.restore();
+}
+function drawParticles(){
+  for(const p of particles){
+    ctx.save(); ctx.globalAlpha=Math.max(0,p.life);
+    ctx.fillStyle=p.col; ctx.shadowColor=p.col; ctx.shadowBlur=10;
+    ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill();ctx.restore();
+  }
+}
+function updateParticles(dt){
+  for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=20*dt;p.life-=dt*1.2;p.r*=0.98;}
+  particles=particles.filter(p=>p.life>0);
+}
+setInterval(()=>updateParticles(0.05),50);
+function burst(x,y,col){
+  for(let i=0;i<14;i++){const a=Math.random()*7,sp=40+Math.random()*120;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-30,r:2+Math.random()*3,life:1,col});}
+}
+
+// 胜利检测（轻量，挂进主循环）
+function winCheck(){
+  const L=LEVELS[levelIdx];
+  const r=trace(L,buildSegs(L,movables),movables);
+  const lit=r.lit.filter(Boolean).length;
+  if(lit>litPrev && lit<L.targets.length){ blip(660+lit*60,0.14,'triangle',0.1); }
+  litPrev=lit;
+  if(!won && lit===L.targets.length){
+    won=true; onWin();
+  }
+}
+
+// ====================== 交互 ======================
+function toWorld(e){
+  const rect=cv.getBoundingClientRect();
+  const cx=(e.touches?e.touches[0].clientX:e.clientX);
+  const cy=(e.touches?e.touches[0].clientY:e.clientY);
+  return [ (cx-rect.left)/rect.width*W, (cy-rect.top)/rect.height*H ];
+}
+function hitMirror(p){
+  for(let i=0;i<movables.length;i++){
+    const m=movables[i];
+    const u=[Math.cos(m.angle),Math.sin(m.angle)],hl=m.len/2;
+    const tip=[m.x+u[0]*hl,m.y+u[1]*hl];
+    if(Math.hypot(p[0]-tip[0],p[1]-tip[1])<18) return {i,mode:'rotate'};
+    const a=[m.x-u[0]*hl,m.y-u[1]*hl];
+    if(segPointDist(a,tip,p)<15) return {i,mode:'move'};
+  }
+  return null;
+}
+let drag=null;
+function onDown(e){
+  ensureAudio();
+  e.preventDefault();
+  const p=toWorld(e); const h=hitMirror(p);
+  if(h){ selected=h.i; drag={i:h.i,mode:h.mode,sx:p[0],sy:p[1],ox:movables[h.i].x,oy:movables[h.i].y,oa:movables[h.i].angle}; }
+  else { selected=-1; }
+  updateSelRing();
+}
+function onMove(e){
+  if(!drag)return; e.preventDefault();
+  const p=toWorld(e),m=movables[drag.i];
+  if(drag.mode==='move'){
+    m.x=Math.max(M+12,Math.min(W-M-12,p[0]));
+    m.y=Math.max(M+12,Math.min(H-M-12,p[1]));
+  }else{
+    m.angle=Math.atan2(p[1]-m.y,p[0]-m.x);
+  }
+}
+function onUp(e){
+  if(drag){
+    const m=movables[drag.i];
+    const moved=Math.hypot(m.x-drag.ox,m.y-drag.oy)>2 || Math.abs(m.angle-drag.oa)>0.04;
+    if(moved){ moveCount++; blip(200,0.05,'square',0.04); }
+    drag=null;
+    refreshHUD();
+  }
+}
+cv.addEventListener('mousedown',onDown); window.addEventListener('mousemove',onMove); window.addEventListener('mouseup',onUp);
+cv.addEventListener('touchstart',onDown,{passive:false}); cv.addEventListener('touchmove',onMove,{passive:false}); window.addEventListener('touchend',onUp);
+
+function updateSelRing(){
+  document.getElementById('selring').classList.toggle('show', selected>=0);
+}
+document.getElementById('rotL').onclick=()=>{if(selected>=0){movables[selected].angle-=0.12;moveCount++;refreshHUD();}};
+document.getElementById('rotR').onclick=()=>{if(selected>=0){movables[selected].angle+=0.12;moveCount++;refreshHUD();}};
+
+// ====================== 胜利 / 结算 ======================
+function starsFor(moves,par){ if(moves<=par)return 3; if(moves<=Math.round(par*1.8))return 2; return 1; }
+function onWin(){
+  const L=LEVELS[levelIdx];
+  const stars=starsFor(moveCount,L.par);
+  const prev=save.best[levelIdx];
+  if(prev==null||moveCount<prev) save.best[levelIdx]=moveCount;
+  persist();
+  // 音效 + 粒子
+  const r=trace(L,buildSegs(L,movables),movables);
+  for(let i=0;i<L.targets.length;i++) if(r.lit[i]) burst(L.targets[i].x,L.targets[i].y, L.targets[i].hue==null?'#9fe6ff':hueColor(L.targets[i].hue,80,60));
+  winChord();
+  document.getElementById('winTitle').textContent='「'+L.name+'」点亮';
+  document.getElementById('winStars').textContent='★'.repeat(stars)+'☆'.repeat(3-stars);
+  const best=save.best[levelIdx];
+  document.getElementById('winInfo').textContent=`用了 ${moveCount} 步（标准 ${L.par} 步，最佳 ${best} 步）`;
+  document.getElementById('winLine').textContent= WIN_LINES[levelIdx%WIN_LINES.length];
+  document.getElementById('btnNext').style.display = levelIdx<LEVELS.length-1?'':'none';
+  show('ovWin');
+}
+const WIN_LINES=[
+  '光不走直线，但总归会找到该亮的去处。',
+  '你摆好的每一面镜子，都在替光做决定。',
+  '一条路若能穿过所有灯，它就不再是绕远。',
+  '暗处只是还没被照到——你把它连起来了。',
+  '折射不是拐弯，是换一种方式笔直。',
+  '九曲之后，光还是那道光。',
+];
+
+// ====================== 选关 / 开始 / 按钮 ======================
+function show(id){document.getElementById(id).classList.add('show');}
+function hide(id){document.getElementById(id).classList.remove('show');}
+function buildGrid(){
+  const g=document.getElementById('lvGrid'); g.innerHTML='';
+  for(let i=0;i<LEVELS.length;i++){
+    const unlocked = i===0 || save.best[i-1]!=null;
+    const d=document.createElement('div');
+    d.className='lv'+(unlocked?'':' lock');
+    const st = save.best[i]!=null ? '★'.repeat(starsFor(save.best[i],LEVELS[i].par)) : '';
+    d.innerHTML=`<div class="n">第 ${i+1} 关</div><div class="nm">${LEVELS[i].name}</div><div class="st">${unlocked?(st||'未通关'):'🔒'}</div>`;
+    if(unlocked) d.onclick=()=>{initLevel(i);};
+    g.appendChild(d);
+  }
+}
+document.getElementById('btnPlay').onclick=()=>{initLevel(0);};
+document.getElementById('btnSel').onclick=()=>{buildGrid();show('ovSel');};
+document.getElementById('btnSel2').onclick=()=>{buildGrid();show('ovSel');};
+document.getElementById('btnSelClose').onclick=()=>hide('ovSel');
+document.getElementById('btnWinSel').onclick=()=>{buildGrid();show('ovSel');};
+document.getElementById('btnNext').onclick=()=>{if(levelIdx<LEVELS.length-1)initLevel(levelIdx+1);};
+document.getElementById('btnReplay').onclick=()=>initLevel(levelIdx);
+document.getElementById('btnReset').onclick=()=>initLevel(levelIdx);
+document.getElementById('btnHint').onclick=()=>{showHint=!showHint; flash(showHint?'已显示解法幽灵（金色虚线）':'已隐藏提示');};
+document.getElementById('btnMute').onclick=()=>{
+  save.mute=!save.mute; persist();
+  document.getElementById('btnMute').textContent=save.mute?'♪ 关':'♪ 开';
+};
+document.getElementById('btnMute').textContent=save.mute?'♪ 关':'♪ 开';
+
+let tipTimer=null;
+function flash(msg){
+  const t=document.getElementById('tip'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(tipTimer); tipTimer=setTimeout(()=>t.classList.remove('show'),1600);
+}
+
+// ====================== 音频 ======================
+let actx=null;
+function ensureAudio(){ if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}} if(actx&&actx.state==='suspended')actx.resume(); }
+function blip(freq,dur,type,gv){
+  if(save.mute)return; ensureAudio(); if(!actx)return;
+  const o=actx.createOscillator(),g=actx.createGain();
+  o.type=type||'sine'; o.frequency.value=freq; o.connect(g); g.connect(actx.destination);
+  const t=actx.currentTime; g.gain.setValueAtTime(0,t);
+  g.gain.linearRampToValueAtTime(gv||0.12,t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.18));
+  o.start(t); o.stop(t+(dur||0.2));
+}
+function winChord(){
+  if(save.mute)return; ensureAudio(); if(!actx)return;
+  [523,659,784,1047].forEach((f,i)=>setTimeout(()=>blip(f,0.4,'triangle',0.13),i*90));
+}
+
+// 今日挑战标签
+(function(){
+  const doy=Math.floor((Date.now()-Date.UTC(2026,0,1))/86400000)%LEVELS.length;
+  document.getElementById('dailyTag').textContent='今日折光 #'+(doy+1)+' · '+LEVELS[doy].name;
+})();
+
+// 把胜利检测挂进主循环（每帧渲染 + 定时判定）
+let _lf=0;
+function loop(){
+  draw();
+  if(performance.now()-_lf>120){ _lf=performance.now(); winCheck(); }
+  requestAnimationFrame(loop);
+}
+// 启动：先绘制开始界面背景
+initLevel(0); show('ovStart');
+loop();
+</script>
+</body>
+</html>

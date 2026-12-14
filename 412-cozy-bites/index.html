@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>暖食小铺 · Cozy Bites</title>
+<style>
+  :root{ --glass:rgba(255,255,255,.16); --glass2:rgba(255,255,255,.10);
+         --line:rgba(255,255,255,.30); --ink:#4a2f23; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; overflow:hidden; background:#2a1a12;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink); user-select:none; -webkit-user-select:none; touch-action:none; }
+  #app{ position:fixed; inset:0; display:flex; flex-direction:column; }
+  /* ---- HUD ---- */
+  #hud{ flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:8px 12px;
+    background:linear-gradient(180deg,rgba(60,34,22,.92),rgba(60,34,22,.66));
+    border-bottom:1px solid rgba(255,255,255,.14); color:#ffe9d6; font-size:13px; }
+  #hud .stat{ display:flex; flex-direction:column; line-height:1.15; min-width:46px; }
+  #hud .stat b{ font-size:15px; font-weight:800; letter-spacing:.3px; }
+  #hud .stat span{ font-size:10px; opacity:.72; }
+  #hud .spacer{ flex:1; }
+  #warmWrap{ flex:0 0 120px; }
+  #warmBar{ height:9px; border-radius:6px; background:rgba(0,0,0,.28); overflow:hidden; margin-top:3px; }
+  #warmFill{ height:100%; width:0%; background:linear-gradient(90deg,#ffb86b,#ff7aa8); transition:width .18s; }
+  .iconbtn{ width:38px; height:38px; border-radius:11px; border:1px solid rgba(255,255,255,.22);
+    background:rgba(255,255,255,.12); color:#ffe9d6; font-size:17px; cursor:pointer; }
+  .iconbtn:active{ transform:scale(.94); }
+  /* ---- canvas ---- */
+  #stage{ position:relative; flex:1 1 auto; min-height:0; }
+  #gameCanvas{ display:block; width:100%; height:100%; }
+  #hint{ position:absolute; left:50%; bottom:14px; transform:translateX(-50%);
+    background:rgba(40,22,14,.74); color:#ffe9d6; padding:7px 14px; border-radius:20px;
+    font-size:13px; pointer-events:none; opacity:0; transition:opacity .4s; white-space:nowrap; }
+  /* ---- cook bar ---- */
+  #cookbar{ flex:0 0 auto; display:flex; gap:8px; justify-content:center; align-items:stretch;
+    padding:10px 10px calc(10px + env(safe-area-inset-bottom)); flex-wrap:wrap;
+    background:linear-gradient(0deg,rgba(60,34,22,.92),rgba(60,34,22,.5)); }
+  .cook-btn{ position:relative; width:64px; min-height:64px; border-radius:16px; overflow:hidden;
+    border:1px solid rgba(255,255,255,.24); background:rgba(255,255,255,.14);
+    color:#fff; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .cook-btn canvas{ width:46px; height:46px; }
+  .cook-btn .nm{ font-size:10px; margin-top:1px; opacity:.9; }
+  .cook-btn .prog{ position:absolute; left:0; bottom:0; width:100%; height:0%;
+    background:rgba(255,122,168,.45); transition:height .08s linear; }
+  .cook-btn.disabled{ opacity:.4; }
+  .cook-btn:active{ transform:scale(.95); }
+  /* ---- overlays ---- */
+  .overlay{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:14px; padding:24px; text-align:center;
+    background:radial-gradient(120% 120% at 50% 30%,rgba(74,44,28,.86),rgba(36,20,12,.96));
+    color:#ffe9d6; z-index:20; }
+  .overlay.hidden{ display:none; }
+  .overlay h1{ margin:0; font-size:34px; letter-spacing:2px;
+    background:linear-gradient(90deg,#ffd166,#ff7aa8); -webkit-background-clip:text;
+    background-clip:text; color:transparent; }
+  .overlay h2{ margin:0; font-size:24px; }
+  .overlay p{ margin:0; max-width:460px; font-size:14px; line-height:1.6; opacity:.9; }
+  .btn{ padding:13px 30px; border-radius:30px; border:none; cursor:pointer; font-size:16px; font-weight:700;
+    background:linear-gradient(90deg,#ffb86b,#ff7aa8); color:#4a2f23; box-shadow:0 6px 18px rgba(255,122,168,.36); }
+  .btn.ghost{ background:rgba(255,255,255,.14); color:#ffe9d6; box-shadow:none; border:1px solid rgba(255,255,255,.28); }
+  .btn:active{ transform:scale(.96); }
+  .row{ display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+  .stats{ display:flex; gap:22px; flex-wrap:wrap; justify-content:center; }
+  .stats .s b{ display:block; font-size:26px; color:#ffd166; }
+  .stats .s span{ font-size:12px; opacity:.78; }
+  /* recipe book */
+  #recipe .grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; max-width:560px; width:100%; }
+  .rcard{ background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.2); border-radius:14px;
+    padding:10px; display:flex; flex-direction:column; align-items:center; gap:6px; }
+  .rcard canvas{ width:60px; height:60px; }
+  .rcard .rn{ font-size:13px; }
+  .rcard .rd{ font-size:11px; opacity:.7; }
+  .rcard.locked{ opacity:.42; filter:grayscale(.7); }
+  html.autoshot .overlay{ display:none !important; }
+  .badge{ position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) scale(.6);
+    font-size:30px; font-weight:900; color:#ffd166; text-shadow:0 2px 10px rgba(0,0,0,.5);
+    opacity:0; pointer-events:none; z-index:15; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div class="stat"><b id="hDay">第 1 天</b><span>DAY</span></div>
+    <div class="stat"><b id="hCoins">0</b><span>今日金币</span></div>
+    <div class="stat"><b id="hBest">0</b><span>最佳单日</span></div>
+    <div class="stat"><b id="hCombo">×1.0</b><span>连击</span></div>
+    <div id="warmWrap" class="stat"><b style="font-size:11px">暖心值</b><span>COMBO PAD</span>
+      <div id="warmBar"><div id="warmFill"></div></div></div>
+    <div class="spacer"></div>
+    <button class="iconbtn" id="btnPause" title="暂停">⏸</button>
+    <button class="iconbtn" id="btnMute" title="静音">🔊</button>
+    <button class="iconbtn" id="btnBook" title="食谱">📖</button>
+  </div>
+
+  <div id="stage">
+    <canvas id="gameCanvas"></canvas>
+    <div id="hint">点下方按钮做菜，再点客人上菜</div>
+    <div class="badge" id="badge"></div>
+  </div>
+
+  <div id="cookbar"></div>
+
+  <!-- menu -->
+  <div class="overlay" id="menu">
+    <h1>暖食小铺</h1>
+    <p>街角有间小小的食铺。客人来了，点单、做菜、上菜——把热乎乎的好味道递到手里，日子就一天天暖起来。<br>没有失败，只有越做越顺手。</p>
+    <div class="stats">
+      <div class="s"><b id="mBest">0</b><span>最佳单日金币</span></div>
+      <div class="s"><b id="mDay">1</b><span>到达天数</span></div>
+    </div>
+    <div class="row">
+      <button class="btn" id="btnStart">开店营业</button>
+      <button class="btn ghost" id="btnBook2">📖 食谱图鉴</button>
+    </div>
+  </div>
+
+  <!-- day end -->
+  <div class="overlay hidden" id="dayend">
+    <h2 id="deTitle">第 1 天 打烊啦</h2>
+    <div class="stats">
+      <div class="s"><b id="deCoins">0</b><span>今日金币</span></div>
+      <div class="s"><b id="deServed">0</b><span>服务客人</span></div>
+      <div class="s"><b id="deAcc">0%</b><span>好评率</span></div>
+    </div>
+    <p id="deMsg"></p>
+    <div class="row">
+      <button class="btn" id="btnNext">迎接第 2 天</button>
+      <button class="btn ghost" id="btnMenu">回菜单</button>
+    </div>
+  </div>
+
+  <!-- pause -->
+  <div class="overlay hidden" id="pause">
+    <h2>歇口气</h2>
+    <div class="row">
+      <button class="btn" id="btnResume">继续营业</button>
+      <button class="btn ghost" id="btnRestart">重开本日</button>
+      <button class="btn ghost" id="btnToMenu">回菜单</button>
+    </div>
+  </div>
+
+  <!-- recipe -->
+  <div class="overlay hidden" id="recipe">
+    <h2>食谱图鉴</h2>
+    <p>随着天数推进，越来越多拿手菜会解锁。</p>
+    <div class="grid" id="recipeGrid"></div>
+    <button class="btn ghost" id="btnBookClose">返回</button>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+/* ============================================================
+   暖食小铺 · Cozy Bites  —  单文件 / 零依赖 / 零 CDN / 离线不白屏
+   世界(Canvas2D) + 界面(DOM/CSS)
+   ============================================================ */
+var LW=720, LH=1180;            // 仅用于比例参考，实际按容器自适应
+var TRAY_SIZE=5, COOK_SLOTS=3;
+var saveKey='cozybites_v1';
+
+var canvas=document.getElementById('gameCanvas');
+var ctx=canvas.getContext('2d');
+var DPR=1, W=360, H=640;
+var stage=document.getElementById('stage');
+
+/* ---------- 持久化 ---------- */
+function loadSave(){
+  try{ return Object.assign({best:0,maxDay:1,muted:false}, JSON.parse(localStorage.getItem(saveKey)||'{}')); }
+  catch(e){ return {best:0,maxDay:1,muted:false}; }
+}
+function persist(){ try{ localStorage.setItem(saveKey, JSON.stringify(save)); }catch(e){} }
+var save=loadSave();
+
+/* ---------- 音频（五声 + 静音） ---------- */
+var actx=null, master=null;
+var PENTA=[523.25,587.33,659.25,783.99,880.00];
+function audioInit(){
+  if(actx) return;
+  try{ actx=new (window.AudioContext||window.webkitAudioContext)();
+    master=actx.createGain(); master.gain.value=save.muted?0:0.5; master.connect(actx.destination);
+  }catch(e){ actx=null; }
+}
+function tone(freq,dur,type,vol,when){
+  if(!actx) return;
+  var t0=actx.currentTime+(when||0);
+  var o=actx.createOscillator(), g=actx.createGain();
+  o.type=type||'sine'; o.frequency.value=freq;
+  g.gain.setValueAtTime(0.0001,t0);
+  g.gain.exponentialRampToValueAtTime(vol||0.2,t0+0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0+dur+0.02);
+}
+function sfxCook(){ tone(330,0.10,'triangle',0.18); tone(440,0.12,'sine',0.10,0.04); }
+function sfxServe(combo){ var n=Math.min(4,Math.floor(combo/2)); tone(PENTA[n],0.16,'sine',0.22); tone(PENTA[Math.min(4,n+1)],0.18,'sine',0.12,0.05); }
+function sfxLeave(){ tone(196,0.22,'sine',0.16); tone(147,0.26,'sine',0.12,0.05); }
+function sfxDay(){ [523.25,659.25,783.99,1046.5].forEach(function(f,i){ tone(f,0.22,'sine',0.18,i*0.09); }); }
+function sfxUI(){ tone(660,0.08,'triangle',0.14); }
+
+/* ---------- 菜品定义 ---------- */
+var DISHES=[
+  {id:0,name:'拉面',unlock:1,c1:'#f4d9a8',c2:'#e8a85c',c3:'#f7e4b8'},
+  {id:1,name:'香茶',unlock:1,c1:'#ffffff',c2:'#c8743a',c3:'#f0e0c8'},
+  {id:2,name:'饺子',unlock:2,c1:'#f3e2b8',c2:'#d9b87a',c3:'#caa86a'},
+  {id:3,name:'蛋糕',unlock:3,c1:'#f7c8d8',c2:'#ffffff',c3:'#e0476b'},
+  {id:4,name:'包子',unlock:4,c1:'#f2d9a8',c2:'#d9b87a',c3:'#caa86a'},
+  {id:5,name:'寿司',unlock:5,c1:'#ffffff',c2:'#ff8a5c',c3:'#2c3e50'}
+];
+
+/* 在 (cx,cy) 以半径 r 画一道菜（卡通可爱） */
+function drawDish(c,id,cx,cy,r){
+  c.save(); c.translate(cx,cy);
+  if(id===0){ // 拉面
+    c.fillStyle='#fff'; c.beginPath(); c.arc(0,6,r*0.92,0,7); c.fill();
+    c.fillStyle='#f4d9a8'; c.beginPath(); c.arc(0,6,r*0.92,0.15,Math.PI-0.15,false); c.lineTo(r*0.86,6); c.lineTo(-r*0.86,6); c.closePath(); c.fill();
+    c.strokeStyle='#e8a85c'; c.lineWidth=r*0.16; c.beginPath();
+    for(var i=-2;i<=2;i++){ c.moveTo(i*r*0.28,-r*0.2); c.quadraticCurveTo(i*r*0.28+r*0.1,r*0.1,i*r*0.28,-r*0.05);} c.stroke();
+    c.fillStyle='#ffd23f'; c.beginPath(); c.arc(r*0.3,-r*0.18,r*0.22,0,7); c.fill();
+  } else if(id===1){ // 香茶
+    c.fillStyle=DISHES[1].c3; c.beginPath(); c.ellipse(0,r*0.7,r*0.95,r*0.32,0,0,7); c.fill();
+    c.fillStyle='#fff'; c.beginPath(); c.moveTo(-r*0.6,-r*0.55); c.lineTo(r*0.6,-r*0.55); c.lineTo(r*0.45,r*0.5); c.lineTo(-r*0.45,r*0.5); c.closePath(); c.fill();
+    c.fillStyle='#c8743a'; c.beginPath(); c.moveTo(-r*0.52,-r*0.4); c.lineTo(r*0.52,-r*0.4); c.lineTo(r*0.4,r*0.3); c.lineTo(-r*0.4,r*0.3); c.closePath(); c.fill();
+    c.strokeStyle='#fff'; c.lineWidth=r*0.14; c.beginPath(); c.arc(r*0.6,-r*0.05,r*0.32,-0.6,2.2); c.stroke();
+  } else if(id===2){ // 饺子
+    c.fillStyle='#f3e2b8'; c.beginPath(); c.arc(0,0,r*0.95,Math.PI,0,false); c.closePath(); c.fill();
+    c.strokeStyle='#caa86a'; c.lineWidth=r*0.1;
+    for(var k=-1;k<=1;k++){ c.beginPath(); c.moveTo(k*r*0.32,r*0.2); c.quadraticCurveTo(k*r*0.32,0,k*r*0.32,-r*0.55); c.stroke(); }
+  } else if(id===3){ // 蛋糕
+    c.fillStyle='#f7c8d8'; c.beginPath(); c.moveTo(-r*0.8,r*0.6); c.lineTo(r*0.8,r*0.6); c.lineTo(0,-r*0.7); c.closePath(); c.fill();
+    c.fillStyle='#fff'; c.beginPath(); c.moveTo(-r*0.55,r*0.35); c.lineTo(r*0.55,r*0.35); c.lineTo(0,-r*0.45); c.closePath(); c.fill();
+    c.fillStyle='#e0476b'; c.beginPath(); c.arc(0,-r*0.55,r*0.2,0,7); c.fill();
+  } else if(id===4){ // 包子
+    c.fillStyle='#f2d9a8'; c.beginPath(); c.ellipse(0,r*0.1,r*0.85,r*0.75,0,0,7); c.fill();
+    c.strokeStyle='#caa86a'; c.lineWidth=r*0.09;
+    for(var p=-2;p<=2;p++){ c.beginPath(); c.moveTo(p*r*0.22,r*0.1); c.quadraticCurveTo(0,-r*0.5,0,-r*0.5); } 
+    c.beginPath(); c.moveTo(0,-r*0.5); for(p=-2;p<=2;p++){ c.lineTo(p*r*0.22,r*0.1);} c.stroke();
+  } else { // 寿司
+    c.fillStyle='#fff'; c.beginPath(); c.roundRect? c.roundRect(-r*0.85,-r*0.18,r*1.7,r*0.7,r*0.18):c.rect(-r*0.85,-r*0.18,r*1.7,r*0.7); c.fill();
+    c.fillStyle='#ff8a5c'; c.beginPath(); c.roundRect? c.roundRect(-r*0.85,-r*0.5,r*1.7,r*0.4,r*0.18):c.rect(-r*0.85,-r*0.5,r*1.7,r*0.4); c.fill();
+    c.fillStyle='#2c3e50'; c.fillRect(-r*0.22,-r*0.5,r*0.44,r*0.95);
+  }
+  c.restore();
+}
+
+/* ---------- 游戏状态 ---------- */
+var state=null;
+function freshState(){
+  return { phase:'menu', day:1, coinsToday:0, best:save.best, combo:0, mult:1,
+    warmth:0, buffT:0, seats:[], customers:[], toSpawn:0, spawnTimer:0,
+    tray:[], cooking:[], served:0, mistakes:0, unlocked:2,
+    pmax:12, spawnGap:2.2, cookDur:0.6, popped:[], shaken:[], firstServe:true, paused:false };
+}
+state=freshState();
+
+function seatLayout(n){
+  var cols=Math.min(n,3), rows=Math.ceil(n/cols);
+  // 顶部留足「客人 + 头顶订单气泡」的高度，避免气泡被画布顶边裁掉
+  var R=Math.min(W,H)*0.085;
+  var top=Math.max(H*0.16, R*2.6+14);
+  var bot=H*0.54;
+  var arr=[];
+  for(var i=0;i<n;i++){
+    var col=i%cols, row=Math.floor(i/cols);
+    arr.push({ x:W*((col+1)/(cols+1)), y: top+(rows<=1?0:(bot-top)*row/(rows-1)) });
+  }
+  return arr;
+}
+
+function startDay(day){
+  day=Math.max(1,day||1);
+  var s=freshState();
+  s.day=day; s.best=save.best;
+  s.unlocked=Math.min(2+(day-1),DISHES.length);
+  s.pmax=Math.max(8,13-day*0.5);
+  s.spawnGap=Math.max(0.9,2.4-day*0.07);
+  s.toSpawn=Math.min(6+day*2,30);
+  s.spawnTimer=0.4;
+  s.seats=seatLayout(Math.min(3+Math.floor((day-1)/2),6));
+  // 避免首帧 references to null
+  state=s; state.phase='play'; state.paused=false;
+  hideAllOverlays();
+  buildCookbar();
+  updateHUD();
+  showHint(true);
+}
+
+/* ---------- 顾客 ---------- */
+function freeSeat(){
+  var occ={}; for(var i=0;i<state.customers.length;i++){ if(state.customers[i].state!=='gone') occ[state.customers[i].seat]=1; }
+  for(var j=0;j<state.seats.length;j++){ if(!occ[j]) return j; } return -1;
+}
+function spawnCustomer(){
+  var seat=freeSeat(); if(seat<0) return false;
+  var order=Math.floor(Math.random()*state.unlocked);
+  state.customers.push({ seat:seat, order:order, patience:1, pmax:state.pmax,
+    state:'waiting', t:0, happy:false, bob:Math.random()*6.28, shake:0 });
+  return true;
+}
+function spawnForce(n){
+  for(var i=0;i<(n||3);i++){ if(state.toSpawn<=0) break; if(!spawnCustomer()) break; state.toSpawn--; }
+}
+
+/* ---------- 做菜 / 上菜 ---------- */
+function doCook(id){
+  if(!state||state.phase!=='play'||state.paused) return false;
+  if(id<0||id>=state.unlocked) return false;
+  if(state.cooking.length>=COOK_SLOTS) return false;
+  if(state.tray.length>=TRAY_SIZE) return false;
+  state.cooking.push({dish:id,t:0,dur:state.cookDur});
+  sfxCook();
+  return true;
+}
+function doServe(seat){
+  if(!state||state.phase!=='play'||state.paused) return false;
+  var cu=null; for(var i=0;i<state.customers.length;i++){ if(state.customers[i].seat===seat&&state.customers[i].state==='waiting'){ cu=state.customers[i]; break; } }
+  if(!cu) return false;
+  var idx=state.tray.indexOf(cu.order);
+  if(idx<0){ cu.shake=0.35; sfxUI(); return false; }
+  state.tray.splice(idx,1);
+  state.combo++; state.mult=1+Math.min(state.combo,20)*0.1;
+  var gain=Math.round(10*state.mult*(state.buffT>0?2:1));
+  state.coinsToday+=gain; state.served++;
+  state.warmth=Math.min(100,state.warmth+8);
+  cu.state='leaving'; cu.happy=true; cu.t=0;
+  sfxServe(state.combo);
+  if(state.firstServe){ state.firstServe=false; showHint(false); }
+  triggerPop(seat);
+  if(state.warmth>=100 && state.buffT<=0){ state.buffT=6; state.warmth=0; flashBadge('暖心时刻 ×2'); }
+  updateHUD();
+  return true;
+}
+function triggerPop(seat){ if(!state.popped[seat]) state.popped[seat]=0; state.popped[seat]=0.45; }
+
+function customerLeaveSad(cu){
+  cu.state='leaving'; cu.happy=false; cu.t=0;
+  state.combo=0; state.mult=1; state.mistakes++;
+  state.warmth=Math.max(0,state.warmth-20);
+  sfxLeave();
+  updateHUD();
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  // 生成顾客
+  state.spawnTimer-=dt;
+  if(state.toSpawn>0 && state.spawnTimer<=0){
+    if(spawnCustomer()){ state.toSpawn--; state.spawnTimer=state.spawnGap*(0.8+Math.random()*0.5); }
+    else state.spawnTimer=0.3;
+  }
+  // 顾客耐心
+  var pdrain = state.buffT>0?0.5:1;
+  for(var i=state.customers.length-1;i>=0;i--){
+    var cu=state.customers[i];
+    if(cu.state==='waiting'){
+      cu.bob+=dt*2; cu.patience-=dt/(cu.pmax)*pdrain;
+      if(cu.shake>0) cu.shake-=dt;
+      if(cu.patience<=0){ customerLeaveSad(cu); }
+    } else { // leaving
+      cu.t+=dt; if(cu.t>0.6){ state.customers.splice(i,1); }
+    }
+  }
+  // 做菜
+  for(var j=state.cooking.length-1;j>=0;j--){
+    var ck=state.cooking[j]; ck.t+=dt;
+    if(ck.t>=ck.dur){ state.cooking.splice(j,1);
+      if(state.tray.length<TRAY_SIZE) state.tray.push(ck.dish); }
+  }
+  // 上菜 pop 动画
+  for(var s in state.popped){ if(state.popped[s]>0) state.popped[s]-=dt; }
+  // 暖心 buff
+  if(state.buffT>0){ state.buffT-=dt; if(state.buffT<0) state.buffT=0; }
+  // 结束判定
+  if(state.toSpawn===0 && state.customers.length===0 && state.cooking.length===0){
+    endDay();
+  }
+}
+
+function endDay(){
+  state.phase='dayend';
+  if(state.coinsToday>save.best){ save.best=state.coinsToday; }
+  if(state.day>save.maxDay){ save.maxDay=state.day; }
+  persist();
+  var total=state.served+state.mistakes;
+  var acc= total>0? Math.round(state.served/total*100):100;
+  document.getElementById('deTitle').textContent='第 '+state.day+' 天 打烊啦';
+  document.getElementById('deCoins').textContent=state.coinsToday;
+  document.getElementById('deServed').textContent=state.served;
+  document.getElementById('deAcc').textContent=acc+'%';
+  var msg = state.day===1? '第一天开张，手有点生也挺好。明天客人会更多～'
+    : '今天伺候了 '+state.served+' 位客人，暖心值攒得不错。';
+  document.getElementById('deMsg').textContent=msg;
+  document.getElementById('btnNext').textContent='迎接第 '+(state.day+1)+' 天';
+  showOverlay('dayend');
+  sfxDay();
+}
+
+/* ---------- 渲染 ---------- */
+var particles=[];
+function initParticles(){
+  particles=[];
+  for(var i=0;i<20;i++){ particles.push({x:Math.random(),y:Math.random(),
+    r:1+Math.random()*2.5, a:0.05+Math.random()*0.12, vy:-(0.01+Math.random()*0.02)}); }
+}
+function render(){
+  // 背景铺满（设备像素）
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  var bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,'#3a2417'); bg.addColorStop(0.5,'#5a3a23'); bg.addColorStop(1,'#7a4e2c');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+  // 暖光晕
+  var rg=ctx.createRadialGradient(W*0.5,H*0.32,10,W*0.5,H*0.32,Math.max(W,H)*0.6);
+  rg.addColorStop(0,'rgba(255,210,140,.30)'); rg.addColorStop(1,'rgba(255,210,140,0)');
+  ctx.fillStyle=rg; ctx.fillRect(0,0,W,H);
+  // 漂浮粒子
+  for(var i=0;i<particles.length;i++){ var p=particles[i];
+    p.y+=p.vy*0.016; if(p.y<-0.05){ p.y=1.05; p.x=Math.random(); }
+    ctx.fillStyle='rgba(255,240,210,'+p.a+')';
+    ctx.beginPath(); ctx.arc(p.x*W,p.y*H,p.r,0,7); ctx.fill();
+  }
+  if(!state){ return; }
+  // 柜台
+  var counterY=H*0.80;
+  var cg=ctx.createLinearGradient(0,counterY-30,0,H);
+  cg.addColorStop(0,'#8a5a34'); cg.addColorStop(1,'#5c3a20');
+  ctx.fillStyle=cg; ctx.fillRect(0,counterY-26,W,H-counterY+26);
+  ctx.fillStyle='rgba(255,255,255,.10)'; ctx.fillRect(0,counterY-26,W,4);
+
+  // 顾客
+  for(var k=0;k<state.customers.length;k++){
+    var cu=state.customers[k];
+    if(cu.state==='gone') continue;
+    var seat=state.seats[cu.seat]; if(!seat) continue;
+    var leaving=cu.state==='leaving';
+    var sc= leaving? (cu.happy? (1+Math.sin(Math.min(cu.t/0.6,1)*Math.PI)*0.2) : 1) : 1;
+    var alpha= leaving? Math.max(0,1-cu.t/0.6) : 1;
+    var bob= leaving?0: Math.sin(cu.bob)*3;
+    var shx= cu.shake>0? Math.sin(cu.shake*40)*4:0;
+    drawCustomer(seat.x+shx, seat.y+bob, sc, alpha, cu);
+  }
+  // 托盘（出餐口）
+  drawTray(counterY);
+  // 暖心 buff 提示
+  if(state.buffT>0){ ctx.fillStyle='rgba(255,200,120,'+(0.5+0.3*Math.sin(Date.now()/150))+')';
+    ctx.font='bold 16px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('暖心时刻 ×2  剩余 '+state.buffT.toFixed(1)+'s', W/2, H*0.70); }
+}
+
+function drawCustomer(x,y,sc,alpha,cu){
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(x,y); ctx.scale(sc,sc);
+  var R=Math.min(W,H)*0.085;
+  // 身体（圆润 blob）
+  var body= ctx.createLinearGradient(0,-R,0,R);
+  body.addColorStop(0,'#ffd9b8'); body.addColorStop(1,'#f3b78a');
+  ctx.fillStyle=body;
+  ctx.beginPath(); ctx.arc(0,0,R,0,7); ctx.fill();
+  // 腮红
+  ctx.fillStyle='rgba(255,120,120,.35)';
+  ctx.beginPath(); ctx.arc(-R*0.5,R*0.18,R*0.22,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(R*0.5,R*0.18,R*0.22,0,7); ctx.fill();
+  // 眼睛
+  ctx.fillStyle='#5a3a23';
+  var ey=cu.happy?-R*0.05:R*0.02;
+  ctx.beginPath(); ctx.arc(-R*0.32,ey,R*0.12,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(R*0.32,ey,R*0.12,0,7); ctx.fill();
+  // 嘴
+  ctx.strokeStyle='#5a3a23'; ctx.lineWidth=R*0.08; ctx.beginPath();
+  if(cu.happy||cu.state==='waiting'){ ctx.arc(0,R*0.22,R*0.2,0.15*Math.PI,0.85*Math.PI); }
+  else { ctx.arc(0,R*0.5,R*0.2,1.15*Math.PI,1.85*Math.PI); }
+  ctx.stroke();
+  // 耐心环
+  if(cu.state==='waiting'){
+    var pr=cu.patience; var col= pr>0.5? '#7bd88f' : pr>0.25? '#ffcf6b' : '#ff7a7a';
+    ctx.strokeStyle='rgba(0,0,0,.18)'; ctx.lineWidth=R*0.16;
+    ctx.beginPath(); ctx.arc(0,0,R+R*0.22,0,7); ctx.stroke();
+    ctx.strokeStyle=col; ctx.lineWidth=R*0.16;
+    ctx.beginPath(); ctx.arc(0,0,R+R*0.22,-Math.PI/2, -Math.PI/2+pr*Math.PI*2); ctx.stroke();
+  }
+  // 心情标记
+  if(cu.state==='leaving'){
+    ctx.font=(R*0.7)+'px sans-serif'; ctx.textAlign='center'; ctx.fillStyle='#fff';
+    ctx.fillText(cu.happy?'♥':'×', 0, -R*1.15);
+  }
+  ctx.restore();
+  // 订单气泡（不缩放，稳定大小）
+  if(cu.state==='waiting'){
+    var bx=x, by=y-R*1.9;
+    var bw=R*1.7, bh=R*1.1;
+    if(by-bh/2<4) by=bh/2+4;   // 安全兜底：气泡绝不越出画布顶边
+    ctx.save(); ctx.globalAlpha=alpha;
+    ctx.fillStyle='rgba(255,255,255,.95)';
+    ctx.beginPath(); roundRectPath(bx-bw/2,by-bh/2,bw,bh,bh*0.3); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(bx-6,by+bh/2-2); ctx.lineTo(bx+6,by+bh/2-2); ctx.lineTo(bx,by+bh/2+10); ctx.closePath(); ctx.fill();
+    drawDish(ctx,cu.order,bx,by,bh*0.42);
+    ctx.restore();
+  }
+}
+
+function drawTray(counterY){
+  var slotR=Math.min(W,H)*0.05;
+  var gap=slotR*2.5; var startX=W/2 - (TRAY_SIZE-1)*gap/2;
+  var y=counterY+ (H-counterY)*0.42;
+  for(var i=0;i<TRAY_SIZE;i++){
+    var x=startX+i*gap;
+    // 盘子
+    ctx.fillStyle='rgba(255,255,255,.85)';
+    ctx.beginPath(); ctx.ellipse(x,y,slotR,slotR*0.6,0,0,7); ctx.fill();
+    ctx.fillStyle='rgba(0,0,0,.06)';
+    ctx.beginPath(); ctx.ellipse(x,y+2,slotR*0.7,slotR*0.4,0,0,7); ctx.fill();
+    if(i<state.tray.length){
+      var pop= state.popped[i]||0;
+      var ps= 1+ (pop>0? Math.sin((1-pop/0.45)*Math.PI)*0.25:0);
+      ctx.save(); ctx.translate(x,y); ctx.scale(ps,ps); drawDish(ctx,state.tray[i],0,-slotR*0.1,slotR*0.62); ctx.restore();
+    }
+  }
+  // 标签
+  ctx.fillStyle='rgba(255,255,255,.7)'; ctx.font='12px sans-serif'; ctx.textAlign='center';
+  ctx.fillText('出餐口  '+state.tray.length+' / '+TRAY_SIZE, W/2, y+slotR*0.9);
+}
+
+function roundRectPath(x,y,w,h,r){ ctx.beginPath();
+  if(ctx.roundRect){ ctx.roundRect(x,y,w,h,r); return; }
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+/* ---------- HUD ---------- */
+function updateHUD(){
+  if(!state) return;
+  document.getElementById('hDay').textContent='第 '+state.day+' 天';
+  document.getElementById('hCoins').textContent=state.coinsToday;
+  document.getElementById('hBest').textContent=save.best;
+  document.getElementById('hCombo').textContent='×'+state.mult.toFixed(1);
+  document.getElementById('warmFill').style.width=state.warmth+'%';
+  document.getElementById('btnMute').textContent=save.muted?'🔇':'🔊';
+}
+
+/* ---------- cookbar ---------- */
+function buildCookbar(){
+  var bar=document.getElementById('cookbar'); bar.innerHTML='';
+  for(var i=0;i<state.unlocked;i++){
+    var d=DISHES[i];
+    var b=document.createElement('div'); b.className='cook-btn'; b.dataset.dish=i;
+    var cv=document.createElement('canvas'); cv.width=92; cv.height=92;
+    var cc=cv.getContext('2d'); cc.setTransform(2,0,0,2,0,0); drawDish(cc,i,23,23,18);
+    b.appendChild(cv);
+    var nm=document.createElement('div'); nm.className='nm'; nm.textContent=d.name; b.appendChild(nm);
+    var pr=document.createElement('div'); pr.className='prog'; b.appendChild(pr);
+    b.addEventListener('pointerdown',function(e){ e.preventDefault(); audioInit(); doCook(parseInt(this.dataset.dish,10)); });
+    bar.appendChild(b);
+  }
+}
+function updateCookbar(){
+  if(!state) return;
+  var bar=document.getElementById('cookbar');
+  var btns=bar.children;
+  for(var i=0;i<btns.length;i++){
+    var b=btns[i]; var id=parseInt(b.dataset.dish,10);
+    var prog=0, busy=false;
+    for(var j=0;j<state.cooking.length;j++){ if(state.cooking[j].dish===id){ prog=state.cooking[j].t/state.cooking[j].dur; busy=true; } }
+    b.querySelector('.prog').style.height=(prog*100)+'%';
+    var full = state.tray.length>=TRAY_SIZE || (state.cooking.length>=COOK_SLOTS && !busy);
+    b.classList.toggle('disabled', full);
+  }
+}
+
+/* ---------- overlays ---------- */
+function showOverlay(id){ document.getElementById(id).classList.remove('hidden'); }
+function hideOverlay(id){ document.getElementById(id).classList.add('hidden'); }
+function hideAllOverlays(){ ['menu','dayend','pause','recipe'].forEach(hideOverlay); }
+function showHint(on){ var h=document.getElementById('hint'); h.style.opacity= on?'1':'0'; }
+function flashBadge(txt){ var b=document.getElementById('badge'); b.textContent=txt;
+  b.style.transition='none'; b.style.opacity='1'; b.style.transform='translate(-50%,-50%) scale(1)';
+  setTimeout(function(){ b.style.transition='opacity .8s, transform .8s'; b.style.opacity='0'; b.style.transform='translate(-50%,-50%) scale(1.4)'; },60); }
+
+/* ---------- 输入：点顾客上菜 ---------- */
+canvas.addEventListener('pointerdown',function(e){
+  audioInit();
+  if(!state||state.phase!=='play'||state.paused) return;
+  var rect=canvas.getBoundingClientRect();
+  var px=e.clientX-rect.left, py=e.clientY-rect.top;
+  var R=Math.min(W,H)*0.085;
+  var best=-1, bestD=1e9;
+  for(var i=0;i<state.customers.length;i++){ var cu=state.customers[i];
+    if(cu.state!=='waiting') continue; var seat=state.seats[cu.seat]; if(!seat) continue;
+    var d=Math.hypot(px-seat.x, py-seat.y); if(d<R*1.3 && d<bestD){ bestD=d; best=cu.seat; } }
+  if(best>=0) doServe(best);
+});
+
+/* ---------- 按钮 ---------- */
+document.getElementById('btnStart').addEventListener('click',function(){ audioInit(); startDay(1); });
+document.getElementById('btnNext').addEventListener('click',function(){ audioInit(); startDay(state.day+1); });
+document.getElementById('btnMenu').addEventListener('click',function(){ state.phase='menu'; state.best=save.best; hideAllOverlays(); showOverlay('menu'); refreshMenu(); });
+document.getElementById('btnPause').addEventListener('click',function(){ if(state.phase==='play'){ state.paused=true; showOverlay('pause'); } });
+document.getElementById('btnResume').addEventListener('click',function(){ state.paused=false; hideOverlay('pause'); });
+document.getElementById('btnRestart').addEventListener('click',function(){ startDay(state.day); });
+document.getElementById('btnToMenu').addEventListener('click',function(){ state.phase='menu'; hideAllOverlays(); showOverlay('menu'); refreshMenu(); });
+document.getElementById('btnMute').addEventListener('click',function(){ save.muted=!save.muted; persist(); if(master) master.gain.value=save.muted?0:0.5; updateHUD(); });
+document.getElementById('btnBook').addEventListener('click',function(){ openRecipe(); });
+document.getElementById('btnBook2').addEventListener('click',function(){ openRecipe(); });
+document.getElementById('btnBookClose').addEventListener('click',function(){ hideOverlay('recipe'); if(state.phase==='menu') showOverlay('menu'); });
+
+function refreshMenu(){ document.getElementById('mBest').textContent=save.best; document.getElementById('mDay').textContent=save.maxDay; }
+function openRecipe(){
+  var grid=document.getElementById('recipeGrid'); grid.innerHTML='';
+  var day= state? state.day : 1;
+  for(var i=0;i<DISHES.length;i++){ var d=DISHES[i];
+    var locked= d.unlock>Math.max(day, save.maxDay? day:1) && d.unlock>1 && (state&&state.unlocked<=i);
+    // 解锁判定：已到达过的天数里只要 >=unlock 即解锁
+    var unlocked = d.unlock<=Math.max(day, save.maxDay);
+    var card=document.createElement('div'); card.className='rcard'+(unlocked?'':' locked');
+    var cv=document.createElement('canvas'); cv.width=120; cv.height=120;
+    var cc=cv.getContext('2d'); cc.setTransform(2,0,0,2,0,0);
+    if(unlocked) drawDish(cc,i,30,30,24); else { cc.fillStyle='#999'; cc.font='30px sans-serif'; cc.textAlign='center'; cc.fillText('?',30,40); }
+    card.appendChild(cv);
+    var nm=document.createElement('div'); nm.className='rn'; nm.textContent=unlocked?d.name:'未解锁';
+    var rd=document.createElement('div'); rd.className='rd'; rd.textContent=unlocked?('第 '+d.unlock+' 天解锁'):('第 '+d.unlock+' 天解锁');
+    card.appendChild(nm); card.appendChild(rd); grid.appendChild(card);
+  }
+  hideOverlay('menu'); showOverlay('recipe');
+}
+
+/* ---------- resize ---------- */
+function resize(){
+  var rect=stage.getBoundingClientRect();
+  W=Math.max(240,rect.width); H=Math.max(320,rect.height);
+  DPR=Math.min(window.devicePixelRatio||1,2.6);
+  canvas.width=Math.round(W*DPR); canvas.height=Math.round(H*DPR);
+  canvas.style.width=W+'px'; canvas.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  if(state&&state.seats&&state.seats.length) state.seats=seatLayout(state.seats.length);
+}
+window.addEventListener('resize',resize);
+
+/* ---------- 主循环 ---------- */
+var last=performance.now();
+function frame(now){
+  var dt=(now-last)/1000; last=now; if(dt>0.05)dt=0.05; if(dt<0)dt=0;
+  if(state && state.phase==='play' && !state.paused){ update(dt); }
+  updateCookbar();
+  render();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 启动 ---------- */
+function boot(){
+  resize(); initParticles(); refreshMenu();
+  if(/\bauto=1\b/.test(location.search)){
+    document.documentElement.classList.add('autoshot');
+    state.phase='play'; state.paused=false; hideAllOverlays();
+    startDay(1); spawnForce(3); doCook(0); doCook(1);
+  }
+  requestAnimationFrame(frame);
+}
+boot();
+
+/* ---------- 测试钩子 ---------- */
+window.__COZY={
+  get state(){ return state; },
+  start:function(d){ audioInit(); startDay(d||1); },
+  cook:function(id){ return doCook(id); },
+  serve:function(seat){ return doServe(seat); },
+  spawnForce:function(n){ spawnForce(n); },
+  endDay:endDay,
+  tick:function(dt){ update(dt); },
+  render:render,
+  tray:function(){ return state? state.tray.slice():[]; },
+  customers:function(){ return state? state.customers.length:0; },
+  seatCount:function(){ return state? state.seats.length:0; },
+  forceServe:function(){ // 自动给所有等待客人上菜（测试用）
+    if(!state) return 0; var n=0;
+    for(var i=0;i<state.customers.length;i++){ var cu=state.customers[i];
+      if(cu.state==='waiting'){ if(state.tray.indexOf(cu.order)<0) state.tray.push(cu.order);
+        state.customers[i].seat; doServe(cu.seat); n++; } }
+    return n;
+  }
+};
+})();
+</script>
+</body>
+</html>

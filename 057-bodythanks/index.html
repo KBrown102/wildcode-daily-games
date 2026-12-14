@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b0f1e">
+<title>身 · 谢谢你撑着我</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0b0f1e;overflow:hidden;
+    font-family:"Noto Serif SC","Songti SC","STSong",serif;}
+  #c{display:block;width:100vw;height:100vh;touch-action:none;cursor:none}
+  #snd{position:fixed;right:14px;top:14px;z-index:9;width:38px;height:38px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;font-size:16px;
+    color:rgba(214,205,190,.55);border:1px solid rgba(214,205,190,.18);
+    background:rgba(20,26,46,.35);cursor:pointer;user-select:none;-webkit-user-select:none;}
+  #snd.on{color:rgba(240,214,170,.9);border-color:rgba(240,214,170,.4)}
+  #hud{position:fixed;left:18px;bottom:14px;z-index:9;color:rgba(210,200,186,.5);
+    font-size:12.5px;letter-spacing:.12em;line-height:1.9;pointer-events:none}
+  #tip{position:fixed;left:0;right:0;top:9%;z-index:9;text-align:center;pointer-events:none;
+    color:rgba(214,205,192,.62);font-size:14.5px;letter-spacing:.28em;
+    transition:opacity 2.4s ease;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="snd" title="声音">♪</div>
+<div id="tip">今天也躺下了。把光轻轻停在身体上，谢谢它一处一处</div>
+<div id="hud"></div>
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('c'),ctx=cv.getContext('2d');
+var sndBtn=document.getElementById('snd'),hud=document.getElementById('hud'),tip=document.getElementById('tip');
+var W=0,H=0,DPR=1,MIN=0;
+
+function clamp(v,a,b){return v<a?a:v>b?b:v}
+function lerp(a,b,t){return a+(b-a)*t}
+function rgba(r,g,b,a){a=(a==null||isNaN(a))?0:+(+a).toFixed(3);if(a<0)a=0;if(a>1)a=1;
+  return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a+')'}
+function h2(i,j){var n=Math.sin(i*127.1+j*311.7)*43758.5453;return n-Math.floor(n)}
+
+/* ---------- 状态 ---------- */
+var state={t:0,calm:0,thanked:0,poemA:0,together:0,tipGone:false};
+var pointer={x:-999,y:-999,lx:-999,ly:-999,seen:0,down:false};
+var ripples=[],dusts=[],floats=[],flies=[];
+
+/* ---------- 身体部位（沿身体 u:头-0.5→脚+0.5，v 纵向偏移） ---------- */
+var SPOTS=[
+ {u:-0.470,v:-0.16,rr:0.085,name:'脑袋', line:'想了一整天的脑袋，可以关灯了。'},
+ {u:-0.415,v:-0.045,rr:0.06, name:'眼睛', line:'看了一天的眼睛，可以闭上了。'},
+ {u:-0.285,v:-0.09,rr:0.085,name:'肩膀', line:'扛了一天的肩膀，放下来吧。'},
+ {u:-0.185,v:-0.01,rr:0.08, name:'心口', line:'今天，心跳了将近十万次，一次也没停。',heart:true},
+ {u:-0.075,v:-0.05,rr:0.085,name:'呼吸', line:'这口气，从出生起，就一直陪着你。',lung:true},
+ {u: 0.045,v: 0.02,rr:0.08, name:'胃',   line:'匆匆吃下的饭，它都替你好好收着了。'},
+ {u: 0.175,v: 0.07,rr:0.08, name:'手',   line:'这双手，今天又做了那么多事。'},
+ {u: 0.430,v: 0.03,rr:0.09, name:'脚',   line:'这双脚，又稳稳地，走了一天。'}
+];
+for(var i=0;i<SPOTS.length;i++){var s=SPOTS[i];s.care=0;s.done=false;s.glow=0;s.x=0;s.y=0;s.r=40;}
+
+/* ---------- 布局 ---------- */
+var fig={x:0,y:0,L:0,bh:0,headR:0};
+function layout(){
+  fig.L=Math.min(W*0.62,540);
+  fig.bh=fig.L*0.235;
+  fig.headR=fig.L*0.106;
+  fig.x=W*0.5; fig.y=H*0.615;
+  for(var i=0;i<SPOTS.length;i++){var s=SPOTS[i];
+    s.x=fig.x+s.u*fig.L;
+    s.y=fig.y+s.v*fig.L;
+    s.r=Math.max(34,s.rr*fig.L);
+  }
+}
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth;H=window.innerHeight;MIN=Math.min(W,H);
+  cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  layout();
+}
+window.addEventListener('resize',resize);
+resize();
+
+/* ---------- 声音（默认静音，五声叮） ---------- */
+var audioOn=false,AC=null;
+var PENTA=[523.25,587.33,659.25,783.99,880.0];
+function ensureAC(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){AC=null}}
+  if(AC&&AC.state==='suspended'){try{AC.resume()}catch(e){}}}
+function ding(idx,vol){
+  if(!audioOn||!AC)return;
+  try{
+    var t0=AC.currentTime,f=PENTA[idx%PENTA.length];
+    var o=AC.createOscillator(),g=AC.createGain();
+    o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,t0);
+    g.gain.linearRampToValueAtTime(vol||0.05,t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+1.6);
+    o.connect(g);g.connect(AC.destination);
+    o.start(t0);o.stop(t0+1.7);
+    var o2=AC.createOscillator(),g2=AC.createGain();
+    o2.type='sine';o2.frequency.value=f*2;
+    g2.gain.setValueAtTime(0,t0);
+    g2.gain.linearRampToValueAtTime((vol||0.05)*0.28,t0+0.012);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t0+0.9);
+    o2.connect(g2);g2.connect(AC.destination);
+    o2.start(t0);o2.stop(t0+1.0);
+  }catch(e){}
+}
+sndBtn.addEventListener('click',function(){
+  audioOn=!audioOn;
+  sndBtn.classList.toggle('on',audioOn);
+  if(audioOn){ensureAC();ding(2,0.04);}
+});
+
+/* ---------- 输入 ---------- */
+function setPointer(e){
+  pointer.x=e.clientX;pointer.y=e.clientY;pointer.seen=state.t;
+}
+cv.addEventListener('pointermove',function(e){setPointer(e)});
+cv.addEventListener('pointerdown',function(e){
+  setPointer(e);pointer.down=true;
+  ensureAC();
+  /* 轻点部位 = 轻轻揉一下，多给一点温柔 */
+  for(var i=0;i<SPOTS.length;i++){var s=SPOTS[i];
+    if(!s.done&&Math.hypot(e.clientX-s.x,e.clientY-s.y)<s.r*1.15){
+      s.care=clamp(s.care+0.26,0,1);
+      addRipple(s.x,s.y,s.r*0.5,0.22);
+      break;
+    }
+  }
+});
+window.addEventListener('pointerup',function(){pointer.down=false});
+window.addEventListener('pointercancel',function(){pointer.down=false});
+
+/* ---------- 小系统 ---------- */
+function addRipple(x,y,r,a){ripples.push({x:x,y:y,r:r,a:a||0.2,age:0,life:1.5});
+  if(ripples.length>24)ripples.shift();}
+function addDust(x,y,n){
+  for(var i=0;i<n;i++){
+    dusts.push({x:x+(h2(i,state.t*60)-0.5)*30,y:y+(h2(i+9,state.t*60)-0.5)*16,
+      vy:-(8+h2(i,3)*14),age:0,life:2.6+h2(i,7)*2,sz:1+h2(i,11)*1.8});
+  }
+  if(dusts.length>200)dusts.splice(0,dusts.length-200);
+}
+function addFloat(x,y,txt){floats.push({x:x,y:y,txt:txt,age:0,life:5.2});
+  if(floats.length>6)floats.shift();}
+
+/* ---------- 更新 ---------- */
+function thankSpot(s){
+  s.done=true;s.glow=1;state.thanked++;
+  addRipple(s.x,s.y,s.r*0.6,0.3);
+  addDust(s.x,s.y,10);
+  addFloat(s.x,clamp(s.y-s.r-26,60,H),s.line);
+  ding(state.thanked%5,0.055);
+  if(!state.tipGone){state.tipGone=true;tip.style.opacity='0';}
+}
+function update(dt){
+  state.t+=dt;state.together+=dt;
+  /* 光慢半拍跟随 */
+  if(pointer.lx<-500){pointer.lx=pointer.x;pointer.ly=pointer.y;}
+  pointer.lx=lerp(pointer.lx,pointer.x,1-Math.pow(0.0018,dt));
+  pointer.ly=lerp(pointer.ly,pointer.y,1-Math.pow(0.0018,dt));
+
+  /* 轻抚：光停在部位附近（悬停或按住皆可）便缓缓积累温柔 */
+  var recent=(state.t-pointer.seen)<4;
+  for(var i=0;i<SPOTS.length;i++){var s=SPOTS[i];
+    if(s.done){s.glow=Math.min(1,s.glow+dt*0.5);continue;}
+    if(recent&&Math.hypot(pointer.lx-s.x,pointer.ly-s.y)<s.r*1.2){
+      s.care=clamp(s.care+dt*0.34,0,1);
+      if(h2(i,(state.t*8)|0)<dt*3)addDust(s.x,s.y,1);
+    }
+    if(s.care>=1&&!s.done)thankSpot(s);
+  }
+
+  /* calm 弧线：道谢 + 静静陪着 */
+  var target=state.thanked/SPOTS.length*0.82+clamp(state.together/420,0,1)*0.18;
+  state.calm=lerp(state.calm,target,1-Math.pow(0.35,dt));
+
+  /* 萤火：谢过 4 处后慢慢来（计时器确定性生成，约 2.6s 一只） */
+  var want=state.thanked>=4?Math.min(9,(state.thanked-3)*2+1):0;
+  if(flies.length<want){
+    state.flyT=(state.flyT||0)+dt;
+    if(state.flyT>2.6){state.flyT=0;
+      flies.push({a:h2(flies.length,50)*6.28,r:fig.L*(0.35+h2(flies.length,51)*0.35),
+        sp:0.2+h2(flies.length,52)*0.25,ph:h2(flies.length,53)*6.28});
+    }
+  }
+  for(var f=0;f<flies.length;f++){flies[f].a+=flies[f].sp*dt;}
+
+  for(var r2=ripples.length-1;r2>=0;r2--){var rp=ripples[r2];rp.age+=dt;rp.r+=dt*54;
+    if(rp.age>rp.life)ripples.splice(r2,1);}
+  for(var d2=dusts.length-1;d2>=0;d2--){var du=dusts[d2];du.age+=dt;du.y+=du.vy*dt;
+    if(du.age>du.life)dusts.splice(d2,1);}
+  for(var f2=floats.length-1;f2>=0;f2--){var fl=floats[f2];fl.age+=dt;fl.y-=dt*7;
+    if(fl.age>fl.life)floats.splice(f2,1);}
+
+  if(state.thanked>=SPOTS.length)state.poemA=clamp(state.poemA+dt*0.22,0,1);
+
+  /* HUD */
+  var mm=Math.floor(state.together/60),ss=Math.floor(state.together%60);
+  hud.textContent='道过谢的地方 · '+state.thanked+' / '+SPOTS.length+
+    '　　陪身体歇着 · '+(mm<10?'0':'')+mm+':'+(ss<10?'0':'')+ss;
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  ctx.fillStyle='#0b0f1e';ctx.fillRect(0,0,W,H); /* 硬清屏 */
+  var c=state.calm;
+
+  /* 夜空：冷靛 → 暖暮 */
+  var g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,rgba(lerp(11,30,c),lerp(15,22,c),lerp(32,44,c),1));
+  g.addColorStop(0.62,rgba(lerp(17,52,c),lerp(21,34,c),lerp(42,54,c),1));
+  g.addColorStop(1,rgba(lerp(22,66,c),lerp(26,44,c),lerp(48,60,c),1));
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+  /* 稀星 */
+  for(var i=0;i<70;i++){
+    var sx=h2(i,1)*W,sy=h2(i,2)*H*0.55;
+    var tw=0.25+0.35*Math.sin(state.t*(0.4+h2(i,3)*0.7)+i);
+    ctx.fillStyle=rgba(215,220,235,tw*(1-c*0.35));
+    ctx.fillRect(sx,sy,1.4,1.4);
+  }
+  /* 月 */
+  var mx=W*0.80,my=H*0.16,mr=MIN*0.045;
+  var mg=ctx.createRadialGradient(mx,my,0,mx,my,mr*5);
+  mg.addColorStop(0,rgba(235,228,208,0.85));
+  mg.addColorStop(0.12,rgba(235,228,208,0.5));
+  mg.addColorStop(1,rgba(235,228,208,0));
+  ctx.fillStyle=mg;ctx.beginPath();ctx.arc(mx,my,mr*5,0,6.29);ctx.fill();
+
+  /* 地面软丘 */
+  ctx.beginPath();ctx.ellipse(W*0.5,H*0.98,W*0.85,H*0.30,0,0,6.29);
+  ctx.fillStyle=rgba(lerp(16,40,c),lerp(19,30,c),lerp(36,44,c),1);ctx.fill();
+
+  drawFigure(c);
+
+  /* 涟漪 */
+  for(var r=0;r<ripples.length;r++){var rp=ripples[r];
+    var ra=rp.a*(1-rp.age/rp.life);
+    ctx.strokeStyle=rgba(240,214,170,ra);ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.arc(rp.x,rp.y,rp.r,0,6.29);ctx.stroke();}
+
+  /* 暖尘 */
+  for(var d=0;d<dusts.length;d++){var du=dusts[d];
+    var da=0.5*(1-du.age/du.life);
+    ctx.fillStyle=rgba(242,216,176,da);
+    ctx.beginPath();ctx.arc(du.x,du.y,du.sz,0,6.29);ctx.fill();}
+
+  /* 萤火 */
+  for(var f=0;f<flies.length;f++){var fl=flies[f];
+    var fx=fig.x+Math.cos(fl.a)*fl.r,fy=fig.y-fig.bh*0.4+Math.sin(fl.a*1.3+fl.ph)*fl.r*0.34;
+    var fa=0.4+0.3*Math.sin(state.t*2.2+fl.ph);
+    var fg=ctx.createRadialGradient(fx,fy,0,fx,fy,10);
+    fg.addColorStop(0,rgba(248,226,168,fa));fg.addColorStop(1,rgba(248,226,168,0));
+    ctx.fillStyle=fg;ctx.beginPath();ctx.arc(fx,fy,10,0,6.29);ctx.fill();
+    ctx.fillStyle=rgba(255,240,196,fa+0.2);
+    ctx.beginPath();ctx.arc(fx,fy,1.6,0,6.29);ctx.fill();}
+
+  /* 浮字 */
+  ctx.textAlign='center';
+  for(var t2=0;t2<floats.length;t2++){var flo=floats[t2];
+    var p=flo.age/flo.life,fa2=p<0.12?p/0.12:(p>0.75?(1-p)/0.25:1);
+    ctx.font='14.5px "Noto Serif SC",serif';
+    ctx.fillStyle=rgba(226,212,190,0.85*fa2);
+    ctx.fillText(flo.txt,clamp(flo.x,W*0.18,W*0.82),flo.y);}
+
+  /* 诗 */
+  if(state.poemA>0.01){
+    ctx.font=(MIN>560?17:14.5)+'px "Noto Serif SC",serif';
+    ctx.fillStyle=rgba(232,216,188,0.9*state.poemA);
+    ctx.fillText('谢谢你啊，身体——我总忘了，一直是你，撑着我走到今天。',W/2,H*0.90);
+  }
+
+  /* 指尖柔光（慢半拍） */
+  if(pointer.lx>-500&&(state.t-pointer.seen)<6){
+    var pg=ctx.createRadialGradient(pointer.lx,pointer.ly,0,pointer.lx,pointer.ly,34);
+    pg.addColorStop(0,rgba(248,226,178,0.5));
+    pg.addColorStop(1,rgba(248,226,178,0));
+    ctx.fillStyle=pg;ctx.beginPath();ctx.arc(pointer.lx,pointer.ly,34,0,6.29);ctx.fill();
+    ctx.fillStyle=rgba(255,242,208,0.85);
+    ctx.beginPath();ctx.arc(pointer.lx,pointer.ly,2.2,0,6.29);ctx.fill();
+  }
+}
+
+function drawFigure(c){
+  var breathP=lerp(3.4,5.8,c);                 /* 呼吸随安宁变慢变深 */
+  var br=Math.sin(state.t*6.283/breathP);
+  var bh=fig.bh*(1+0.028*br);
+
+  /* 身下暖光池 */
+  var poolA=0.10+c*0.28;
+  var pool=ctx.createRadialGradient(fig.x,fig.y+bh*0.4,0,fig.x,fig.y+bh*0.4,fig.L*0.72);
+  pool.addColorStop(0,rgba(216,168,118,poolA));
+  pool.addColorStop(1,rgba(216,168,118,0));
+  ctx.fillStyle=pool;ctx.beginPath();
+  ctx.ellipse(fig.x,fig.y+bh*0.42,fig.L*0.72,fig.L*0.30,0,0,6.29);ctx.fill();
+
+  /* 侧躺的身体（软豆形）：颜色随 calm 由冷转暖 */
+  var R1=lerp(84,150,c),G1=lerp(96,122,c),B1=lerp(128,102,c);
+  ctx.fillStyle=rgba(R1,G1,B1,0.95);
+  ctx.beginPath();
+  ctx.ellipse(fig.x+fig.L*0.04,fig.y,fig.L*0.46,bh*0.5,0,0,6.29);
+  ctx.fill();
+  /* 臀/腿微隆起，让侧躺更像蜷着 */
+  ctx.beginPath();
+  ctx.ellipse(fig.x+fig.L*0.22,fig.y-bh*0.06,fig.L*0.20,bh*0.46,0.08,0,6.29);
+  ctx.fill();
+  /* 头 */
+  ctx.beginPath();
+  ctx.arc(fig.x-fig.L*0.455,fig.y-fig.L*0.115,fig.headR,0,6.29);
+  ctx.fill();
+  /* 顶部月光轮廓 */
+  ctx.strokeStyle=rgba(226,222,232,0.16+c*0.12);
+  ctx.lineWidth=1.6;
+  ctx.beginPath();
+  ctx.ellipse(fig.x+fig.L*0.04,fig.y,fig.L*0.46,bh*0.5,0,Math.PI*1.05,Math.PI*1.95);
+  ctx.stroke();
+
+  /* 各部位 */
+  var prev=ctx.globalCompositeOperation;
+  ctx.globalCompositeOperation='lighter';
+  for(var i=0;i<SPOTS.length;i++){var s=SPOTS[i];
+    var pulse=1;
+    if(s.heart){var hp=lerp(0.95,1.25,c);
+      pulse=0.75+0.45*Math.max(0,Math.sin(state.t*6.283/hp))*(1-c*0.35);}
+    if(s.lung){pulse=0.8+0.3*Math.max(0,br);}
+    if(!s.done){
+      /* 未谢：怯怯的冷光呼吸提示 + care 进度转暖 */
+      var hintA=(0.06+0.05*Math.sin(state.t*1.6+i*1.7))*pulse;
+      var ca=s.care;
+      var rr=s.r*(0.55+0.25*ca);
+      var hg=ctx.createRadialGradient(s.x,s.y,0,s.x,s.y,rr);
+      hg.addColorStop(0,rgba(lerp(150,246,ca),lerp(170,212,ca),lerp(215,160,ca),hintA+ca*0.30));
+      hg.addColorStop(1,rgba(150,170,215,0));
+      ctx.fillStyle=hg;ctx.beginPath();ctx.arc(s.x,s.y,rr,0,6.29);ctx.fill();
+    }else{
+      /* 已谢：安稳的暖烬长明 */
+      var wa=(0.20+0.13*Math.sin(state.t*1.2+i))*s.glow*pulse;
+      var wg=ctx.createRadialGradient(s.x,s.y,0,s.x,s.y,s.r*0.85);
+      wg.addColorStop(0,rgba(246,206,150,wa+0.18));
+      wg.addColorStop(1,rgba(246,206,150,0));
+      ctx.fillStyle=wg;ctx.beginPath();ctx.arc(s.x,s.y,s.r*0.85,0,6.29);ctx.fill();
+      ctx.fillStyle=rgba(255,232,190,0.5*s.glow);
+      ctx.beginPath();ctx.arc(s.x,s.y,2.4,0,6.29);ctx.fill();
+    }
+  }
+  ctx.globalCompositeOperation=prev;
+}
+
+/* ---------- 主循环 ---------- */
+var lastT=0;
+function loop(ts){
+  if(!lastT)lastT=ts;
+  var dt=clamp((ts-lastT)/1000,0,0.05);
+  lastT=ts;
+  update(dt);draw();
+  requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange',function(){if(!document.hidden)lastT=0;});
+requestAnimationFrame(loop);
+
+/* ---------- 测试钩子 ---------- */
+window.__G={state:state,spots:SPOTS,pointer:pointer,fig:fig,
+  update:update,draw:draw,thankSpot:thankSpot,
+  spotPos:function(i){return{x:SPOTS[i].x,y:SPOTS[i].y,r:SPOTS[i].r}},
+  flies:flies,ripples:ripples,floats:floats};
+})();
+</script>
+</body>
+</html>

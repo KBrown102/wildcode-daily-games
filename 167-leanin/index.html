@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>靠一靠</title>
+<style>
+  html,body{margin:0;height:100%;background:#0a0c12;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#cfc9bd;}
+  #c{display:block;touch-action:none;}
+  /* 顶部提示 */
+  .hint{position:fixed;left:0;right:0;top:max(22px,env(safe-area-inset-top));
+    text-align:center;font-size:13px;letter-spacing:2px;opacity:.42;
+    pointer-events:none;transition:opacity 1.4s;z-index:4;}
+  /* 右上角重来 */
+  .reset{position:fixed;right:14px;top:max(16px,env(safe-area-inset-top));
+    width:46px;height:46px;border-radius:14px;font-size:20px;line-height:1;
+    background:rgba(20,22,28,.5);border:1px solid rgba(184,178,166,.2);
+    color:#b8b2a6;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);transition:.25s;z-index:6;}
+  .reset:hover{border-color:rgba(184,178,166,.5);}
+  /* 暗角留白（CSS 合成层，不占 canvas 每帧开销） */
+  .vig{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(120% 120% at 50% 42%,rgba(0,0,0,0) 52%,rgba(6,8,12,.55) 100%);}
+  /* 开场遮罩 */
+  .mask{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:26px;
+    background:radial-gradient(120% 120% at 50% 45%,#11151e,#080a10);
+    transition:opacity 1s ease;}
+  .mask .t{font-size:26px;letter-spacing:8px;color:#d9d2c5;font-weight:500;}
+  .mask .d{font-size:13px;letter-spacing:1px;line-height:2;color:#8f897e;
+    max-width:300px;text-align:center;padding:0 24px;}
+  .mask button{margin-top:8px;background:rgba(232,201,138,.12);
+    border:1px solid rgba(232,201,138,.5);color:#ecd9a8;border-radius:999px;
+    padding:11px 30px;font-size:14px;letter-spacing:3px;cursor:pointer;
+    transition:.3s;backdrop-filter:blur(4px);}
+  .mask button:hover{background:rgba(232,201,138,.22);}
+  /* 终章 */
+  .fin{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.2s ease;
+    background:radial-gradient(120% 120% at 50% 45%,rgba(12,15,22,.0),rgba(8,10,16,.78));}
+  .fin.show{opacity:1;}
+  .fin .box{max-width:340px;text-align:center;padding:0 28px;}
+  .fin .ft{font-size:17px;letter-spacing:2px;line-height:2.1;color:#e6ddcb;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="vig"></div>
+<div class="hint" id="hint">按住，把自己轻轻靠向任意一团光</div>
+<button class="reset" id="reset" title="重来">↺</button>
+
+<div class="fin" id="fin"><div class="box"><div class="ft" id="finTx"></div></div></div>
+
+<div class="mask" id="mask">
+  <div class="t">靠一靠</div>
+  <div class="d">夜色里漂着几团柔光，它们愿意被你靠近。<br>你以为靠近是在添麻烦——其实不是。</div>
+  <button id="bStart">轻轻开始</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const resetBtn=document.getElementById('reset');
+  const mask=document.getElementById('mask'), bStart=document.getElementById('bStart');
+  const fin=document.getElementById('fin'), finTx=document.getElementById('finTx');
+
+  let W=0,H=0,DPR=1;
+  const stars=[];
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    // 静星（归一化缓存）
+    stars.length=0;
+    const n=Math.round(Math.min(60,W*H/26000));
+    for(let i=0;i<n;i++) stars.push({x:Math.random(),y:Math.random()*0.82,a:0.05+Math.random()*0.18,s:Math.random()*1.2+0.4});
+    layout();
+  }
+
+  // 状态
+  let S=null;
+  const N=5;
+  const MSGS=[
+    "你靠过来，我挺高兴的",
+    "不麻烦，真的",
+    "你在这儿，正好",
+    "我也想有人靠靠",
+    "靠一会儿吧，我不赶"
+  ];
+  const HUES=[ "#e8c98a", "#e6a98c", "#a9d3b0", "#9fc3e0", "#c4a9e0" ];
+
+  function makeState(){
+    return {
+      started:false,
+      self:{x:0,y:0,tx:0,ty:0,r:13,warm:0,dragging:false},
+      others:[],
+      t:0,
+      idleShown:false,
+      finShown:false,
+      finT:0,
+      connectR:120
+    };
+  }
+
+  function layout(){
+    if(!S) S=makeState();
+    S.connectR=Math.max(96,Math.min(W,H)*0.17);
+    S.self.x=S.self.tx=W*0.5;
+    S.self.y=S.self.ty=H*0.82;
+    const oh=S.others;
+    for(let i=0;i<N;i++){
+      const o=oh[i]||(oh[i]={x:0,y:0,ax:0,ay:0,warm:0,connected:false,pulse:0,msg:MSGS[i],hue:HUES[i],phase:Math.random()*6.28,seed:Math.random()*1000});
+      const fx=(i+0.5)/N;
+      o.ax=W*(0.16+0.68*fx);
+      o.ay=H*(0.30+0.16*Math.sin(fx*3.14));
+      if(o.x===0&&o.y===0){ o.x=o.ax; o.y=o.ay; }
+      o.bx=o.ax; o.by=o.ay;
+    }
+  }
+
+  // 音频
+  let actx=null;
+  function initAudio(){ if(actx) return; try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; } }
+  function chime(i){
+    if(!actx) return;
+    try{
+      const t=actx.currentTime;
+      const freqs=[523.25,587.33,659.25,783.99,880.0];
+      const f=freqs[i%freqs.length];
+      const o=actx.createOscillator(), g=actx.createGain();
+      o.type='sine'; o.frequency.value=f;
+      g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.16,t+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+      o.connect(g).connect(actx.destination); o.start(t); o.stop(t+1.5);
+      const o2=actx.createOscillator(), g2=actx.createGain();
+      o2.type='sine'; o2.frequency.value=f*2;
+      g2.gain.setValueAtTime(0,t); g2.gain.linearRampToValueAtTime(0.045,t+0.02);
+      g2.gain.exponentialRampToValueAtTime(0.0001,t+1.0);
+      o2.connect(g2).connect(actx.destination); o2.start(t); o2.stop(t+1.1);
+    }catch(e){}
+  }
+
+  // 更新
+  function update(dt){
+    S.t+=dt;
+    const self=S.self;
+    self.x+=(self.tx-self.x)*Math.min(1,dt*6);
+    self.y+=(self.ty-self.y)*Math.min(1,dt*6);
+    self.warm+=( (self.dragging?1:0.25) - self.warm)*Math.min(1,dt*2.5);
+
+    let connected=0;
+    for(let i=0;i<N;i++){
+      const o=S.others[i];
+      // 缓慢游走
+      o.x=o.bx+Math.sin(S.t*0.28+o.phase)*Math.min(W,H)*0.045;
+      o.y=o.by+Math.cos(S.t*0.22+o.phase*1.3)*Math.min(W,H)*0.03;
+      const d=Math.hypot(self.x-o.x,self.y-o.y);
+      if(d<S.connectR){
+        if(!o.connected){ o.connected=true; o.pulse=1; chime(i); }
+        o.warm+=(1-o.warm)*Math.min(1,dt*1.6);
+      }else if(o.connected){
+        o.warm+=(0.85-o.warm)*Math.min(1,dt*0.5); // 你靠过，它记着，一直亮着
+      }else{
+        o.warm+=(0-o.warm)*Math.min(1,dt*0.4);
+      }
+      o.pulse*=Math.pow(0.5,dt*2.2);
+      if(o.warm>0.55) connected++;
+    }
+
+    // 闲置彩蛋
+    if(!S.idleShown && S.connectedCount===0 && connected===0 && S.t>13){
+      S.idleShown=true;
+      hint.textContent="你在这儿陪着，就够了";
+      hint.style.opacity=".5";
+    }
+
+    // 终章：都靠过且都暖着、静下来一会儿
+    if(!S.finShown && connected===N){
+      if(!self.dragging){ S.finT+=dt; } else { S.finT=0; }
+      if(S.finT>3){
+        S.finShown=true;
+        finTx.textContent="你慢慢靠过去，发现他们都没塌——\n你以为自己是麻烦，\n其实他们都愿意被你靠一靠。";
+        fin.classList.add('show');
+      }
+    }
+    S.connectedCount=connected;
+  }
+
+  // 绘制
+  function glow(x,y,r,color,a){
+    const g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,color);
+    g.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.globalAlpha=a; ctx.fillStyle=g;
+    ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.fill();
+    ctx.globalAlpha=1;
+  }
+
+  function draw(){
+    // 首行硬清屏
+    const bg=ctx.createLinearGradient(0,0,0,H);
+    bg.addColorStop(0,'#0a0c12'); bg.addColorStop(1,'#0e1119');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+    // 静星
+    for(const s of stars){
+      ctx.globalAlpha=s.a*(0.6+0.4*Math.sin((S.t*0.6)+s.x*30));
+      ctx.fillStyle='#cfd6e6';
+      ctx.fillRect(s.x*W,s.y*H,s.s,s.s);
+    }
+    ctx.globalAlpha=1;
+
+    // 整体暖意（靠得越满，画面越暖）
+    const together=S.connectedCount/N;
+    if(together>0.02){
+      glow(W*0.5,H*0.45,Math.max(W,H)*0.6,'rgba(232,201,138,0.10)',together*0.9);
+    }
+
+    // 光丝
+    const self=S.self;
+    for(let i=0;i<N;i++){
+      const o=S.others[i];
+      if(o.warm>0.05){
+        ctx.strokeStyle='rgba(236,217,168,'+(o.warm*0.45)+')';
+        ctx.lineWidth=1.4;
+        ctx.beginPath(); ctx.moveTo(self.x,self.y); ctx.lineTo(o.x,o.y); ctx.stroke();
+      }
+    }
+
+    // 其他光
+    for(let i=0;i<N;i++){
+      const o=S.others[i];
+      const rr=o.r||24;
+      const breath=1+0.05*Math.sin(S.t*0.9+o.phase);
+      glow(o.x,o.y,(rr*3.2)*(1+o.pulse*0.4),o.hue,0.10+o.warm*0.55);
+      // 核心
+      ctx.globalAlpha=0.55+o.warm*0.4;
+      ctx.fillStyle=o.hue;
+      ctx.beginPath(); ctx.arc(o.x,o.y,rr*breath*(0.5+o.warm*0.5),0,6.2832); ctx.fill();
+      ctx.globalAlpha=1;
+      // 被靠到时浮出的话
+      if(o.warm>0.5){
+        ctx.globalAlpha=(o.warm-0.5)*1.6;
+        ctx.fillStyle='#e9e1cf';
+        ctx.font='13px system-ui,"PingFang SC",sans-serif';
+        ctx.textAlign='center';
+        ctx.fillText(o.msg,o.x,o.y-rr-14);
+        ctx.globalAlpha=1;
+      }
+    }
+
+    // 自己
+    const sr=self.r;
+    glow(self.x,self.y,sr*3.6*(1+self.warm*0.5),'#fff3d6',0.18+self.warm*0.32);
+    ctx.globalAlpha=0.85+self.warm*0.15;
+    ctx.fillStyle='#fff3d6';
+    ctx.beginPath(); ctx.arc(self.x,self.y,sr,0,6.2832); ctx.fill();
+    ctx.globalAlpha=1;
+  }
+
+  // 主循环
+  let last=0, raf=0;
+  function frame(ts){
+    if(!last) last=ts;
+    let dt=(ts-last)/1000; last=ts;
+    if(dt>0.05) dt=0.05; if(dt<0) dt=0;
+    if(S.started) update(dt);
+    draw();
+    raf=requestAnimationFrame(frame);
+  }
+
+  // 交互
+  let lastDownT=0;
+  function getXY(e){
+    const r=cv.getBoundingClientRect();
+    const p=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0])||e;
+    return {x:p.clientX-r.left, y:p.clientY-r.top};
+  }
+  function onDown(e){
+    if(!S.started) return;
+    const now=performance.now();
+    if(now-lastDownT<70) return; // 防抖，避免单击变双击
+    lastDownT=now;
+    const p=getXY(e);
+    S.self.dragging=true;
+    S.self.tx=p.x; S.self.ty=p.y;
+    if(hint.style.opacity!=="0"){ hint.style.opacity="0"; }
+  }
+  function onMove(e){
+    if(!S.started||!S.self.dragging) return;
+    const p=getXY(e);
+    S.self.tx=p.x; S.self.ty=p.y;
+  }
+  function onUp(){ if(S.self) S.self.dragging=false; }
+
+  cv.addEventListener('pointerdown',onDown);
+  window.addEventListener('pointermove',onMove);
+  window.addEventListener('pointerup',onUp);
+  window.addEventListener('pointercancel',onUp);
+
+  // 开始
+  function start(){
+    if(S.started) return;
+    initAudio();
+    if(actx&&actx.state==='suspended'){ try{actx.resume();}catch(e){} }
+    S.started=true;
+    mask.style.opacity='0';
+    setTimeout(function(){ mask.style.pointerEvents='none'; },1000);
+  }
+  bStart.addEventListener('click',start);
+
+  // 重来
+  function reset(){
+    // 复位自己与全部进度；其它光保留位置，但收回暖意与记忆
+    for(let i=0;i<N;i++){ const o=S.others[i]; if(o){ o.connected=false; o.warm=0; o.pulse=0; } }
+    S.self.dragging=false; S.self.warm=0;
+    S.t=0; S.idleShown=false; S.finShown=false; S.finT=0; S.connectedCount=0;
+    S.self.x=S.self.tx=W*0.5; S.self.y=S.self.ty=H*0.82;
+    fin.classList.remove('show');
+    hint.textContent="按住，把自己轻轻靠向任意一团光";
+    hint.style.opacity=".42";
+  }
+  resetBtn.addEventListener('click',reset);
+
+  window.addEventListener('resize',resize);
+  resize();
+  S=makeState(); layout();
+  raf=requestAnimationFrame(frame);
+
+  // 测试探针（无害，生产不影响）
+  if(typeof window!=='undefined'){
+    window.__G={
+      get S(){return S;},
+      update:function(dt){update(dt);},
+      draw:function(){draw();},
+      start:function(){start();},
+      down:function(x,y){S.self.dragging=true;S.self.tx=x;S.self.ty=y;},
+      move:function(x,y){S.self.tx=x;S.self.ty=y;},
+      up:function(){S.self.dragging=false;},
+      reset:function(){reset();},
+      N:N
+    };
+  }
+})();
+</script>
+</body>
+</html>

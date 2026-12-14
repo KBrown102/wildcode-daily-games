@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0a0e1c">
+<title>休 · 不响的拍子</title>
+<style>
+html,body{margin:0;padding:0;overflow:hidden;background:#0a0e1c;height:100%;-webkit-user-select:none;user-select:none}
+#cv{display:block;touch-action:none}
+#sndBtn{position:fixed;top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
+z-index:9;background:rgba(255,255,255,0.06);color:rgba(255,236,200,0.75);border:1px solid rgba(255,255,255,0.14);
+border-radius:16px;padding:6px 14px;font-size:13px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+cursor:pointer;backdrop-filter:blur(4px);outline:none}
+#sndBtn:active{transform:scale(0.96)}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="sndBtn">♪ 声音 开</button>
+<script>
+'use strict';
+const TAU=Math.PI*2;
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+let W=innerWidth,H=innerHeight,DPR=Math.min(2,devicePixelRatio||1);
+function resize(){
+  W=innerWidth;H=innerHeight;DPR=Math.min(2,devicePixelRatio||1);
+  cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener('resize',resize);resize();
+
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const rnd=mulberry32(65065);
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function rgba(r,g,b,a){a=clamp(a,0,1);if(!isFinite(a))a=0;return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a.toFixed(3)+')';}
+function mix(a,b,t){return a+(b-a)*t;}
+
+/* ---------- 旋律：C 宫五声，16 拍，一开始每拍都响（有点满） ---------- */
+const F={A3:220,C4:261.63,D4:293.66,E4:329.63,G4:392,A4:440};
+const MELODY=[F.E4,F.D4,F.C4,F.D4, F.E4,F.G4,F.E4,F.G4, F.A4,F.G4,F.E4,F.D4, F.C4,F.D4,F.C4,F.A3];
+
+/* ---------- 音频（首次交互解锁；右上角开关，铁律13） ---------- */
+let AC=null,master=null,delayNode=null,wetGain=null,windGain=null;
+let soundOn=true;
+function initAudio(){
+  if(AC)return;
+  try{
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    master=AC.createGain();master.gain.value=0.5;master.connect(AC.destination);
+    delayNode=AC.createDelay(1.5);delayNode.delayTime.value=0.42;
+    const fb=AC.createGain();fb.gain.value=0.38;
+    delayNode.connect(fb);fb.connect(delayNode);
+    wetGain=AC.createGain();wetGain.gain.value=0.10;
+    delayNode.connect(wetGain);wetGain.connect(master);
+    const dur=2,buf=AC.createBuffer(1,Math.round(AC.sampleRate*dur),AC.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*0.4;
+    const src=AC.createBufferSource();src.buffer=buf;src.loop=true;
+    const lp=AC.createBiquadFilter();lp.type='lowpass';lp.frequency.value=420;
+    windGain=AC.createGain();windGain.gain.value=0;
+    src.connect(lp);lp.connect(windGain);windGain.connect(master);
+    src.start();
+  }catch(e){AC=null;}
+}
+function pluck(f,vol){
+  if(!AC||!soundOn)return;
+  try{
+    const t=AC.currentTime;
+    const rel=0.55+state.calm*0.75;
+    const o=AC.createOscillator();o.type='sine';o.frequency.value=f;
+    const o2=AC.createOscillator();o2.type='triangle';o2.frequency.value=f*2;
+    const g=AC.createGain(),g2=AC.createGain();
+    g2.gain.value=0.16;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol,t+0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+rel);
+    o.connect(g);o2.connect(g2);g2.connect(g);
+    g.connect(master);g.connect(delayNode);
+    o.start(t);o2.start(t);o.stop(t+rel+0.1);o2.stop(t+rel+0.1);
+  }catch(e){}
+}
+const sndBtn=document.getElementById('sndBtn');
+sndBtn.addEventListener('click',()=>{
+  soundOn=!soundOn;
+  sndBtn.textContent=soundOn?'♪ 声音 开':'♪ 声音 关';
+  initAudio();
+  if(AC&&AC.state==='suspended')AC.resume();
+});
+
+/* ---------- 状态 ---------- */
+const state={
+  t:0,listen:0,step:-1,stepT:0,stepDur:0.46,
+  restedN:0,calm:0,warmth:0,poemA:0,
+  eggDone:false,eggA:0,firstWake:false,started:false,
+  hintA:1
+};
+const slots=[];
+for(let i=0;i<16;i++)slots.push({i,u:(i+0.5)/16,rest:false,restA:0,pulse:0,glow:0});
+const stars=[];   // {slot,u,v,a,dying,tw,ph,r}
+const dusts=[],ripples=[],floats=[];
+const eggStars=[];// 彩蛋满天星（归一化坐标）
+for(let i=0;i<44;i++)eggStars.push({u:rnd(),v:rnd()*0.62,r:0.5+rnd()*1.1,ph:rnd()*TAU});
+
+const WHISPERS={
+  1:'这一拍没响。歌，好像松了口气。',
+  4:'空出来的地方，长出了星星。',
+  8:'少了一半的音。歌还在，更轻了。',
+  12:'快要全空了。别担心，星星都记着谱。'
+};
+function addFloat(text,x,y){
+  floats.push({text,x,y,a:0,age:0,life:5.2});
+  if(floats.length>6)floats.shift();
+}
+function addRipple(x,y,max,a){
+  ripples.push({x,y,r:6,max,a,age:0,life:1.2});
+  if(ripples.length>20)ripples.shift();
+}
+function addDust(x,y,warmClr){
+  dusts.push({x,y,vx:(rnd()-0.5)*6,vy:-8-rnd()*14,r:0.8+rnd()*1.6,age:0,life:2.6+rnd()*2,warm:warmClr?1:0});
+  if(dusts.length>160)dusts.shift();
+}
+
+function slotPos(s){
+  const x=W*0.08+s.u*W*0.84;
+  const y=H*0.72-Math.sin(s.u*Math.PI)*H*0.03+Math.sin(state.t*0.7+s.i*0.8)*2.2;
+  return {x,y};
+}
+
+/* ---------- 交互：轻点音符=让它歇一拍 / 再点=唤醒（可逆，无惩罚） ---------- */
+function toggleSlot(i){
+  const s=slots[i];if(!s)return;
+  const p=slotPos(s);
+  s.rest=!s.rest;
+  if(s.rest){
+    state.restedN++;
+    stars.push({slot:i,u:s.u+(rnd()-0.5)*0.03,v:0.10+rnd()*0.40,a:0,dying:false,tw:0,ph:rnd()*TAU,r:1.1+rnd()*0.9});
+    addRipple(p.x,p.y,54,0.35);
+    for(let k=0;k<5;k++)addDust(p.x+(rnd()-0.5)*14,p.y-4,false);
+    pluck(MELODY[i]/2,0.07);
+    const w=WHISPERS[state.restedN];
+    if(w)addFloat(w,W/2,H*0.30);
+    if(state.restedN===16&&!state.eggDone){
+      state.eggDone=true;
+      addFloat('你把整首歌都放了假。听——全世界替它响着。',W/2,H*0.36);
+    }
+  }else{
+    state.restedN--;
+    for(const st of stars)if(st.slot===i&&!st.dying)st.dying=true;
+    s.pulse=1;
+    addRipple(p.x,p.y,40,0.28);
+    pluck(MELODY[i],0.10);
+    if(!state.firstWake){
+      state.firstWake=true;
+      addFloat('想响的时候，随时回来。',W/2,H*0.30);
+    }
+  }
+  state.started=true;
+}
+
+let lastDownT=0;
+cv.addEventListener('pointerdown',e=>{
+  const now=performance.now();
+  if(now-lastDownT<70)return;   // 防双击（铁律12）
+  lastDownT=now;
+  initAudio();
+  if(AC&&AC.state==='suspended')AC.resume();
+  const x=e.clientX,y=e.clientY;
+  let best=-1,bd=1e9;
+  for(const s of slots){
+    const p=slotPos(s),d=Math.hypot(x-p.x,y-p.y);
+    if(d<bd){bd=d;best=s.i;}
+  }
+  const hitR=Math.max(30,(W*0.84/16)*0.48);
+  if(best>=0&&bd<hitR)toggleSlot(best);
+  else addRipple(x,y,44,0.16); // 点空白也有一圈极淡涟漪：世界听见你了
+});
+document.addEventListener('visibilitychange',()=>{lastT=performance.now();});
+
+/* ---------- 每一拍 ---------- */
+function onStep(i){
+  const s=slots[i],p=slotPos(s);
+  if(s.rest){
+    addRipple(p.x,p.y,34,0.14);           // 不响的拍子：一圈安静的涟漪
+    for(const st of stars)if(st.slot===i&&!st.dying)st.tw=1; // 天上那颗替它亮
+  }else{
+    pluck(MELODY[i],0.20);
+    s.pulse=1;
+    if(rnd()<0.6)addDust(p.x,p.y-6,true);
+  }
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  state.t+=dt;state.listen+=dt;
+  const calmTarget=state.restedN/16;
+  state.calm+=(calmTarget-state.calm)*Math.min(1,dt*0.8);
+  state.stepDur=0.46+state.calm*0.12;
+  state.stepT+=dt;
+  if(state.stepT>=state.stepDur){
+    state.stepT-=state.stepDur;
+    state.step=(state.step+1)%16;
+    onStep(state.step);
+  }
+  if(state.restedN>=3&&state.warmth<1)state.warmth=Math.min(1,state.warmth+dt/45);
+  if(state.warmth>=1)state.poemA=Math.min(1,state.poemA+dt*0.5);
+  const eggTarget=(state.restedN===16)?1:0;
+  state.eggA+=(eggTarget-state.eggA)*Math.min(1,dt*0.9);
+  if(AC&&windGain){
+    const wTarget=(state.restedN===16&&soundOn)?0.22:0;
+    windGain.gain.value+=(wTarget-windGain.gain.value)*Math.min(1,dt*1.5);
+    if(wetGain)wetGain.gain.value=0.10+state.calm*0.24;
+  }
+  if(state.started)state.hintA=Math.max(0,state.hintA-dt*0.4);
+  else if(state.t>14)state.hintA=Math.max(0.35,state.hintA-dt*0.1);
+
+  for(const s of slots){
+    s.restA+=((s.rest?1:0)-s.restA)*Math.min(1,dt*4);
+    s.pulse=Math.max(0,s.pulse-dt*2.2);
+    s.glow=Math.max(0,s.glow-dt*1.5);
+  }
+  for(let i=stars.length-1;i>=0;i--){
+    const st=stars[i];
+    if(st.dying){st.a-=dt*0.8;if(st.a<=0){stars.splice(i,1);continue;}}
+    else st.a=Math.min(1,st.a+dt*0.7);
+    st.tw=Math.max(0,st.tw-dt*1.4);
+  }
+  for(let i=ripples.length-1;i>=0;i--){
+    const r=ripples[i];r.age+=dt;r.r=6+(r.max-6)*(r.age/r.life);
+    if(r.age>=r.life)ripples.splice(i,1);
+  }
+  for(let i=dusts.length-1;i>=0;i--){
+    const d=dusts[i];d.age+=dt;d.x+=d.vx*dt;d.y+=d.vy*dt;
+    if(d.age>=d.life)dusts.splice(i,1);
+  }
+  for(let i=floats.length-1;i>=0;i--){
+    const f=floats[i];f.age+=dt;
+    f.a=f.age<0.8?f.age/0.8:(f.age>f.life-1.2?Math.max(0,(f.life-f.age)/1.2):1);
+    f.y-=dt*4;
+    if(f.age>=f.life)floats.splice(i,1);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  ctx.fillStyle='#0a0e1c';ctx.fillRect(0,0,W,H); // 硬清屏（铁律1）
+  const wm=state.warmth;
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,rgba(mix(10,24,wm),mix(14,20,wm),mix(28,42,wm),1));
+  g.addColorStop(0.6,rgba(mix(13,32,wm),mix(18,26,wm),mix(36,50,wm),1));
+  g.addColorStop(1,rgba(mix(16,44,wm),mix(22,34,wm),mix(42,58,wm),1));
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+  // 月亮（小小的，不喧哗）
+  const mx=W*0.14,my=H*0.15,mr=Math.min(W,H)*0.035;
+  ctx.beginPath();ctx.arc(mx,my,mr,0,TAU);
+  ctx.arc(mx+mr*0.45,my-mr*0.12,mr*0.82,0,TAU,true);
+  ctx.fillStyle=rgba(235,228,205,0.5+wm*0.2);ctx.fill();
+
+  // 彩蛋满天星
+  if(state.eggA>0.01){
+    for(const es of eggStars){
+      const a=state.eggA*(0.25+0.35*(0.5+0.5*Math.sin(state.t*1.2+es.ph)));
+      ctx.beginPath();ctx.arc(es.u*W,es.v*H,es.r,0,TAU);
+      ctx.fillStyle=rgba(240,238,220,a);ctx.fill();
+    }
+  }
+  // 休止长出的星
+  for(const st of stars){
+    const x=st.u*W,y=st.v*H;
+    const twk=0.5+0.5*Math.sin(state.t*1.6+st.ph);
+    const a=st.a*(0.45+0.35*twk)+st.tw*0.5;
+    ctx.beginPath();ctx.arc(x,y,st.r+st.tw*1.6,0,TAU);
+    ctx.fillStyle=rgba(255,240,210,clamp(a,0,1));ctx.fill();
+    if(st.tw>0.02){
+      ctx.beginPath();ctx.arc(x,y,st.r+6+st.tw*10,0,TAU);
+      ctx.strokeStyle=rgba(255,240,210,st.tw*0.25);ctx.lineWidth=1;ctx.stroke();
+    }
+  }
+
+  // 谱线（轻轻一条弧）
+  ctx.beginPath();
+  for(let i=0;i<=32;i++){
+    const u=i/32,x=W*0.08+u*W*0.84;
+    const y=H*0.72-Math.sin(u*Math.PI)*H*0.03;
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  }
+  ctx.strokeStyle=rgba(255,255,255,0.10+wm*0.04);ctx.lineWidth=1;ctx.stroke();
+
+  // 走谱的光（playhead）
+  if(state.step>=0){
+    const su=((state.step+state.stepT/state.stepDur)%16)/16;
+    const px=W*0.08+(su+0.5/16*0)*W*0.84;
+    const grad=ctx.createLinearGradient(px-26,0,px+26,0);
+    grad.addColorStop(0,rgba(255,222,170,0));
+    grad.addColorStop(0.5,rgba(255,222,170,0.05+state.calm*0.03));
+    grad.addColorStop(1,rgba(255,222,170,0));
+    ctx.fillStyle=grad;ctx.fillRect(px-26,H*0.52,52,H*0.34);
+  }
+
+  // 音符 / 休止符
+  const pr=Math.max(5,Math.min(9,W/110));
+  for(const s of slots){
+    const p=slotPos(s);
+    const ra=s.restA;
+    if(ra<0.98){
+      const a=(1-ra)*(0.55+s.pulse*0.45);
+      ctx.beginPath();ctx.arc(p.x,p.y,pr+s.pulse*3.5,0,TAU);
+      ctx.fillStyle=rgba(255,232,190,a);ctx.fill();
+      if(s.pulse>0.02){
+        ctx.beginPath();ctx.arc(p.x,p.y,pr+6+s.pulse*12,0,TAU);
+        ctx.strokeStyle=rgba(255,232,190,s.pulse*0.3*(1-ra));ctx.lineWidth=1;ctx.stroke();
+      }
+    }
+    if(ra>0.02){
+      // 月牙休止符
+      const r2=pr*1.05;
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,r2,0,TAU);
+      ctx.arc(p.x+r2*0.5,p.y-r2*0.12,r2*0.8,0,TAU,true);
+      ctx.fillStyle=rgba(182,192,232,ra*0.8);ctx.fill();
+    }
+  }
+
+  // 涟漪
+  for(const r of ripples){
+    const a=r.a*(1-r.age/r.life);
+    ctx.beginPath();ctx.arc(r.x,r.y,r.r,0,TAU);
+    ctx.strokeStyle=rgba(230,232,250,a);ctx.lineWidth=1.2;ctx.stroke();
+  }
+  // 光尘
+  for(const d of dusts){
+    const a=0.35*(1-d.age/d.life);
+    ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,TAU);
+    ctx.fillStyle=d.warm?rgba(255,226,180,a):rgba(210,218,245,a);ctx.fill();
+  }
+  // 浮字
+  ctx.textAlign='center';
+  for(const f of floats){
+    ctx.font=Math.max(13,Math.min(17,W/44))+'px "PingFang SC","Microsoft YaHei",serif';
+    ctx.fillStyle=rgba(235,230,215,f.a*0.85);
+    ctx.fillText(f.text,f.x,f.y);
+  }
+
+  // 标题与提示
+  if(state.hintA>0.01){
+    ctx.font=Math.max(20,Math.min(30,W/26))+'px "PingFang SC","Microsoft YaHei",serif';
+    ctx.fillStyle=rgba(235,230,215,state.hintA*0.9);
+    ctx.fillText('休 · 不响的拍子',W/2,H*0.16);
+    ctx.font=Math.max(12,Math.min(15,W/56))+'px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillStyle=rgba(235,230,215,state.hintA*0.55);
+    ctx.fillText('这首歌有点满。轻点一颗音符，让它歇一拍',W/2,H*0.16+30);
+  }
+
+  // 诗
+  if(state.poemA>0.01){
+    ctx.font=Math.max(14,Math.min(18,W/40))+'px "PingFang SC","Microsoft YaHei",serif';
+    ctx.fillStyle=rgba(240,232,210,state.poemA*0.9);
+    ctx.fillText('歌好听，不是因为每一拍都响。',W/2,H*0.88);
+    ctx.fillStyle=rgba(240,232,210,state.poemA*0.75);
+    ctx.fillText('日子也一样——空着的地方，是呼吸的位置。',W/2,H*0.88+26);
+  }
+
+  // HUD
+  const mm=Math.floor(state.listen/60),ss=Math.floor(state.listen%60);
+  ctx.textAlign='left';
+  ctx.font='12px "PingFang SC","Microsoft YaHei",sans-serif';
+  ctx.fillStyle=rgba(220,222,235,0.4);
+  ctx.fillText('歇着的拍子 · '+state.restedN+'/16',14,24);
+  ctx.fillText('听着 · '+(mm<10?'0':'')+mm+':'+(ss<10?'0':'')+ss,14,42);
+  ctx.textAlign='center';
+}
+
+/* ---------- 主循环 ---------- */
+let lastT=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-lastT)/1000);
+  lastT=now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* 测试钩子 */
+globalThis.__G={state,slots,stars,dusts,ripples,floats,update,draw,toggleSlot,slotPos,resize,onStep};
+</script>
+</body>
+</html>

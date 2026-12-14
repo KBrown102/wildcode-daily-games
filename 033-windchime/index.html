@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>风铃 · 听风</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;overflow:hidden;background:#161a2e;}
+  body{font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;}
+  #c{display:block;touch-action:none;cursor:default;}
+  .hud{position:fixed;top:18px;left:20px;color:rgba(232,224,210,.72);
+    font-size:13px;letter-spacing:2px;font-weight:300;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.5);}
+  .hint{position:fixed;top:20px;left:50%;transform:translateX(-50%);
+    color:rgba(232,224,210,.5);font-size:12.5px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;transition:opacity 1.2s ease;text-shadow:0 1px 8px rgba(0,0,0,.5);
+    max-width:90vw;}
+  .poem{position:fixed;bottom:44px;left:50%;transform:translateX(-50%);
+    color:rgba(255,228,190,.92);font-size:15px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;opacity:0;transition:opacity 1.8s ease;
+    text-shadow:0 2px 16px rgba(0,0,0,.55);max-width:86vw;line-height:1.7;}
+  .snd{position:fixed;right:18px;top:18px;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+    color:rgba(232,224,210,.7);font-size:12px;letter-spacing:2px;font-weight:300;
+    padding:7px 13px;border-radius:999px;cursor:pointer;backdrop-filter:blur(4px);
+    transition:background .3s,color .3s,border-color .3s;user-select:none;}
+  .snd:hover{background:rgba(255,255,255,.12);}
+  .snd.on{background:rgba(255,210,150,.16);border-color:rgba(255,210,150,.4);color:rgba(255,228,190,.95);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud" id="hud">今夜听风 · 0</div>
+<div class="hint" id="hint">风会来。轻轻拨一下，听它响；不拨，看它自己晃着，也很好。</div>
+<div class="poem" id="poem">风碰了你一下，你就响了起来——<br>这不是太敏感，这是你还好好地活着。</div>
+<div class="snd" id="snd">♪ 声</div>
+<script>
+(function(){
+  'use strict';
+  var cv = document.getElementById('c');
+  var ctx = cv.getContext('2d');
+  var hud = document.getElementById('hud');
+  var hint = document.getElementById('hint');
+  var poem = document.getElementById('poem');
+  var sndBtn = document.getElementById('snd');
+
+  var W=0, H=0, DPR=1;
+  function rgba(r,g,b,a){ return 'rgba('+r+','+g+','+b+','+a+')'; }
+
+  var anchorX=0, anchorY=0, hubLen=0, tubeW=8, capW=26;
+  var stars=[], tubes=[], rings=[], flies=[];
+  var TAU = Math.PI*2;
+
+  function buildTubes(){
+    var defs = [
+      {ang:-0.34, len:0.118, note:1046.5},
+      {ang:-0.20, len:0.150, note:783.99},
+      {ang:-0.07, len:0.172, note:659.25},
+      {ang: 0.07, len:0.172, note:587.33},
+      {ang: 0.20, len:0.150, note:523.25},
+      {ang: 0.34, len:0.118, note:880.0}
+    ];
+    tubes = defs.map(function(d){
+      return { ang:d.ang, len:d.len, note:d.note, glow:0 };
+    });
+  }
+
+  function buildStars(){
+    stars = [];
+    var n = Math.floor((W*H)/14000);
+    for(var i=0;i<n;i++){
+      stars.push({
+        x: Math.random()*W,
+        y: Math.random()*H*0.82,
+        r: 0.5 + Math.random()*1.3,
+        ph: Math.random()*TAU,
+        sp: 0.4 + Math.random()*1.1
+      });
+    }
+  }
+
+  function layout(){
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    anchorX = W/2;
+    anchorY = H*0.13;
+    hubLen = Math.min(H*0.30, 300);
+    tubeW = Math.max(6, Math.min(W,H)*0.013);
+    capW = tubeW*3.6;
+    buildStars();
+  }
+  window.addEventListener('resize', layout);
+
+  // ── state ──
+  var swing=0, swingV=0;       // pendulum around anchor (radians)
+  var windPhase=0, gustT=0, gustV=0;
+  var fond=0;                  // 0..1, only rises
+  var count=0;                 // 今夜听风（你拨响的次数）
+  var clapperPh=0;
+  var lastT = (typeof performance!=='undefined'?performance.now():Date.now());
+  var lastChime=-10, hintFaded=false;
+  var soundOn=false;
+
+  buildTubes();
+  layout();
+
+  // ── audio (lazy) ──
+  var actx=null, ambSrc=null, ambGain=null;
+  function initAudio(){
+    if(actx) return;
+    try { actx = new (window.AudioContext||window.webkitAudioContext)(); }
+    catch(e){ actx = null; }
+  }
+  function startAmb(){
+    if(!actx || ambSrc) return;
+    var len = Math.floor(actx.sampleRate*2);
+    var buf = actx.createBuffer(1, len, actx.sampleRate);
+    var ch = buf.getChannelData(0);
+    for(var i=0;i<len;i++) ch[i] = Math.random()*2-1;
+    ambSrc = actx.createBufferSource(); ambSrc.buffer = buf; ambSrc.loop = true;
+    var bp = actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=520; bp.Q.value=0.5;
+    ambGain = actx.createGain(); ambGain.gain.value = 0.03;
+    ambSrc.connect(bp); bp.connect(ambGain); ambGain.connect(actx.destination);
+    ambSrc.start();
+  }
+  function stopAmb(){
+    if(ambSrc){ try{ ambSrc.stop(); }catch(e){} try{ ambSrc.disconnect(); }catch(e){} ambSrc=null; }
+  }
+  function playChime(note, vol){
+    if(!soundOn || !actx) return;
+    var now = actx.currentTime;
+    if(now - lastChime < 0.06) return;
+    lastChime = now;
+    var o = actx.createOscillator(); o.type='sine'; o.frequency.value=note;
+    var o2 = actx.createOscillator(); o2.type='triangle'; o2.frequency.value=note*2.01;
+    var g = actx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(vol, now+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+0.9);
+    var g2 = actx.createGain(); g2.gain.value=0.22;
+    var lp = actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2600;
+    o.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(actx.destination);
+    o.start(now); o.stop(now+0.95);
+    o2.start(now); o2.stop(now+0.5);
+  }
+
+  // ── trigger a chime (ring + sound + tube glow) ──
+  function hubPos(){
+    return { x: anchorX + Math.sin(swing)*hubLen, y: anchorY + Math.cos(swing)*hubLen };
+  }
+  function triggerChime(user){
+    var hub = hubPos();
+    rings.push({ x:hub.x, y:hub.y, r:6, max: Math.min(W,H)*0.34, a: user?0.42:0.22 });
+    var t = tubes[(Math.random()*tubes.length)|0];
+    t.glow = 1;
+    if(user){
+      // nearest neighbour also stirs
+      var idx = tubes.indexOf(t);
+      if(tubes[idx+1]) tubes[idx+1].glow = 0.6;
+      if(tubes[idx-1]) tubes[idx-1].glow = 0.6;
+      playChime(t.note, 0.075);
+    } else {
+      playChime(t.note, 0.04);
+    }
+  }
+
+  // ── input: any tap = you gently flick the chime ──
+  function fadeHint(){
+    if(hintFaded) return;
+    hintFaded = true;
+    hint.style.opacity = '0';
+  }
+  cv.addEventListener('pointerdown', function(e){
+    initAudio();
+    fadeHint();
+    swingV += 1.7;                 // a soft flick
+    triggerChime(true);
+    count++;
+    fond = Math.min(1, fond + 0.035);
+  });
+
+  sndBtn.addEventListener('click', function(){
+    initAudio();
+    soundOn = !soundOn;
+    if(soundOn){
+      if(actx && actx.state === 'suspended') actx.resume();
+      startAmb();
+      sndBtn.textContent = '♪ 声·开';
+      sndBtn.classList.add('on');
+    } else {
+      stopAmb();
+      sndBtn.textContent = '♪ 声';
+      sndBtn.classList.remove('on');
+    }
+  });
+
+  // ── update ──
+  function update(dt){
+    // wind: slow sway + occasional gust
+    windPhase += dt*0.55;
+    gustT -= dt;
+    if(gustT <= 0){ gustT = 4 + Math.random()*6; gustV = 2.4 + Math.random()*1.8; }
+    gustV *= Math.pow(0.06, dt);  // decay quickly
+    var wind = Math.sin(windPhase)*0.55 + gustV;
+
+    // pendulum
+    var k = 6.0, c = 0.9;
+    var a = -k*swing - c*swingV + wind;
+    swingV += a*dt;
+    swing += swingV*dt;
+    if(swing > 0.5){ swing=0.5; swingV*=-0.4; }
+    if(swing < -0.5){ swing=-0.5; swingV*=-0.4; }
+
+    // a gust that just fired produces a natural chime (watching is rewarding too)
+    if(gustV > 2.0 && !update._gusted){
+      update._gusted = true;
+      triggerChime(false);
+      fond = Math.min(1, fond + 0.006);
+    }
+    if(gustV < 0.5) update._gusted = false;
+
+    // tube glow decay
+    for(var i=0;i<tubes.length;i++){ tubes[i].glow *= Math.pow(0.02, dt); }
+    clapperPh += dt*2.0;
+
+    // rings
+    for(var r=rings.length-1;r>=0;r--){
+      var rg = rings[r];
+      rg.r += (rg.max - rg.r) * dt * 1.4;
+      rg.a -= dt*0.55;
+      if(rg.a <= 0) rings.splice(r,1);
+    }
+
+    // fireflies — appear as fond grows
+    var target = fond>0.30 ? Math.min(6, Math.floor(fond*7)) : 0;
+    while(flies.length < target){
+      flies.push({ ang:Math.random()*TAU, rad:(0.6+Math.random()*0.5),
+        sp:(0.3+Math.random()*0.5)*(Math.random()<0.5?-1:1), ph:Math.random()*TAU,
+        size:1.4+Math.random()*1.6, wob:Math.random()*TAU });
+    }
+    while(flies.length > target){ flies.pop(); }
+    var hub = hubPos();
+    for(var f=0;f<flies.length;f++){
+      var fl = flies[f];
+      fl.ang += fl.sp*dt;
+      fl.wob += dt*1.5;
+      fl.x = hub.x + Math.cos(fl.ang)*(30+fl.rad*60 + Math.sin(fl.wob)*8);
+      fl.y = hub.y + (24+fl.rad*44) + Math.sin(fl.ang)*26;
+    }
+  }
+  update._gusted = false;
+
+  // ── draw ──
+  function drawBg(){
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, rgba(20,24,46,1));
+    g.addColorStop(0.55, rgba(30,30,54,1));
+    g.addColorStop(0.82, rgba(44,36,52,1));
+    g.addColorStop(1, rgba(58,44,48,1));
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    // warm pool behind chime, grows with fond
+    var hub = hubPos();
+    var wg = ctx.createRadialGradient(hub.x, hub.y, 8, hub.x, hub.y, Math.min(W,H)*0.5);
+    wg.addColorStop(0, rgba(255,200,150, 0.04 + 0.16*fond));
+    wg.addColorStop(1, rgba(255,200,150, 0));
+    ctx.fillStyle = wg; ctx.fillRect(0,0,W,H);
+  }
+  function drawStars(t){
+    for(var i=0;i<stars.length;i++){
+      var s = stars[i];
+      var a = 0.25 + 0.45*(0.5+0.5*Math.sin(t*0.0006*s.sp + s.ph));
+      ctx.fillStyle = rgba(220,228,250, a*0.7);
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
+    }
+  }
+  function drawMoon(){
+    var mx = W*0.82, my = H*0.16, mr = Math.min(W,H)*0.05;
+    var g = ctx.createRadialGradient(mx,my,mr*0.3, mx,my,mr*2.2);
+    g.addColorStop(0, rgba(255,238,205, 0.5));
+    g.addColorStop(0.3, rgba(245,225,190, 0.22));
+    g.addColorStop(1, rgba(245,225,190, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(mx,my,mr*2.2,0,TAU); ctx.fill();
+    ctx.fillStyle = rgba(250,242,222, 0.85);
+    ctx.beginPath(); ctx.arc(mx,my,mr,0,TAU); ctx.fill();
+  }
+  function drawBranch(){
+    // a slender overhead branch from which the chime hangs
+    var y0 = anchorY;
+    ctx.strokeStyle = rgba(60,52,66,0.9);
+    ctx.lineWidth = Math.max(5, tubeW*0.8);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-10, y0 - H*0.02);
+    ctx.quadraticCurveTo(W*0.5, y0 - H*0.05, W+10, y0 - H*0.015);
+    ctx.stroke();
+    // a couple of small twigs
+    ctx.strokeStyle = rgba(54,46,60,0.8);
+    ctx.lineWidth = Math.max(3, tubeW*0.5);
+    ctx.beginPath();
+    ctx.moveTo(W*0.22, y0-H*0.04);
+    ctx.quadraticCurveTo(W*0.18, y0-H*0.09, W*0.14, y0-H*0.10);
+    ctx.moveTo(W*0.70, y0-H*0.045);
+    ctx.quadraticCurveTo(W*0.75, y0-H*0.10, W*0.80, y0-H*0.11);
+    ctx.stroke();
+  }
+  function drawChime(){
+    ctx.save();
+    ctx.translate(anchorX, anchorY);
+    ctx.rotate(swing);
+    // cord
+    ctx.strokeStyle = rgba(150,150,170,0.5);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0, hubLen); ctx.stroke();
+    // top cap
+    var cg = ctx.createLinearGradient(0,hubLen-capW, 0,hubLen+capW);
+    cg.addColorStop(0, rgba(150,138,120,0.95));
+    cg.addColorStop(1, rgba(96,86,76,0.95));
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.ellipse(0, hubLen, capW, capW*0.42, 0, 0, TAU);
+    ctx.fill();
+    // tubes
+    for(var i=0;i<tubes.length;i++){
+      var tb = tubes[i];
+      var sx = Math.sin(tb.ang)*capW*0.5;
+      var sy = hubLen + 2;
+      var ex = Math.sin(tb.ang)*(capW*0.5) + Math.sin(tb.ang)*tb.len*H*0.9;
+      var ey = sy + Math.cos(tb.ang)*tb.len*H*0.9;
+      // glow halo
+      if(tb.glow > 0.02){
+        ctx.strokeStyle = rgba(255,214,150, tb.glow*0.55);
+        ctx.lineWidth = tubeW + 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey); ctx.stroke();
+      }
+      // body
+      var tg = ctx.createLinearGradient(sx,sy,ex,ey);
+      tg.addColorStop(0, rgba(150,158,178,0.95));
+      tg.addColorStop(0.5, rgba(112,120,142,0.95));
+      tg.addColorStop(1, rgba(82,90,110,0.95));
+      ctx.strokeStyle = tg;
+      ctx.lineWidth = tubeW;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey); ctx.stroke();
+      // highlight
+      ctx.strokeStyle = rgba(210,218,235, 0.5*tb.glow + 0.18);
+      ctx.lineWidth = Math.max(1.4, tubeW*0.28);
+      ctx.beginPath();
+      ctx.moveTo(sx - tubeW*0.22, sy); ctx.lineTo(ex - tubeW*0.22, ey);
+      ctx.stroke();
+      // tassel
+      ctx.strokeStyle = rgba(196,150,120, 0.7);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(ex,ey); ctx.lineTo(ex, ey + tubeW*1.4); ctx.stroke();
+      ctx.fillStyle = rgba(210,170,140, 0.85);
+      ctx.beginPath(); ctx.arc(ex, ey + tubeW*1.7, tubeW*0.4, 0, TAU); ctx.fill();
+    }
+    // clapper (铃舌) — hangs at center, sways a touch more
+    var cs = swing*0.18;
+    var clx = Math.sin(cs)*(tubeW*0.6);
+    var clLen = hubLen*0.92;
+    ctx.strokeStyle = rgba(150,150,170,0.45);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(0, hubLen); ctx.lineTo(clx, clLen); ctx.stroke();
+    var bg = ctx.createRadialGradient(clx, clLen+5, 1, clx, clLen+5, tubeW*1.6);
+    bg.addColorStop(0, rgba(235,205,150, 0.95));
+    bg.addColorStop(1, rgba(170,140,100, 0.9));
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.arc(clx, clLen+5, tubeW*0.9, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  function drawRings(){
+    for(var i=0;i<rings.length;i++){
+      var rg = rings[i];
+      ctx.strokeStyle = rgba(255,222,170, rg.a);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(rg.x, rg.y, rg.r, rg.r*0.72, 0, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  function drawFlies(t){
+    for(var i=0;i<flies.length;i++){
+      var fl = flies[i];
+      var pulse = 0.55 + 0.45*Math.sin(t*0.004 + fl.ph);
+      var g = ctx.createRadialGradient(fl.x, fl.y, 0, fl.x, fl.y, fl.size*5);
+      g.addColorStop(0, rgba(255,236,170, 0.9*pulse));
+      g.addColorStop(1, rgba(255,210,130, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(fl.x, fl.y, fl.size*5, 0, TAU); ctx.fill();
+      ctx.fillStyle = rgba(255,245,210, 0.95*pulse);
+      ctx.beginPath(); ctx.arc(fl.x, fl.y, fl.size*0.7, 0, TAU); ctx.fill();
+    }
+  }
+
+  // ── loop ──
+  function frame(now){
+    var dt = Math.min(0.05, (now - lastT)/1000); lastT = now;
+    update(dt);
+
+    drawBg();
+    drawStars(now);
+    drawMoon();
+    drawBranch();
+    drawChime();
+    drawRings();
+    drawFlies(now);
+
+    hud.textContent = '今夜听风 · ' + count;
+    var po = Math.max(0, Math.min(1, (fond - 0.82)/0.14));
+    poem.style.opacity = po.toFixed(3);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

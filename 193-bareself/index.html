@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>袒 · 把壳放下歇会儿</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0d18;}
+  *{-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;cursor:pointer;}
+  /* 静态暗角：CSS 合成层，避免每帧整屏重绘 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+       background:radial-gradient(120% 100% at 50% 46%,rgba(0,0,0,0) 38%,rgba(0,0,0,.55) 100%);
+       opacity:.5;transition:opacity .9s ease;}
+  /* 终章浮层 */
+  #fin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 8vw;}
+  #fin .fin-in{color:#ffe7c4;font:300 clamp(18px,4.2vw,30px)/2 "Songti SC","STSong",serif;
+       letter-spacing:.12em;text-shadow:0 0 22px rgba(255,200,140,.45);white-space:pre-line;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        flex-direction:column;gap:22px;background:radial-gradient(120% 120% at 50% 40%,#13111c,#05050b);
+        transition:opacity .9s ease;z-index:5;}
+  #mask h1{margin:0;color:#f3e6d2;font:300 clamp(27px,7vw,50px)/1.3 "Songti SC","STSong",serif;
+        letter-spacing:.18em;text-shadow:0 0 30px rgba(255,200,150,.35);}
+  #mask p{margin:0;max-width:560px;color:#b9b2a8;font:300 clamp(14px,3.4vw,17px)/2 "Songti SC","STSong",serif;
+        letter-spacing:.05em;padding:0 22px;text-align:center;white-space:pre-line;}
+  #bStart{margin-top:6px;padding:13px 40px;border:1px solid rgba(255,210,160,.45);border-radius:40px;
+        background:rgba(255,200,150,.08);color:#ffe7c4;font:300 16px/1 "Songti SC","STSong",serif;
+        letter-spacing:.28em;cursor:pointer;transition:.35s;}
+  #bStart:hover{background:rgba(255,200,150,.18);}
+  /* 顶部控制：仅「重新开始」，fixed 右上角 */
+  #restart{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:4;
+        padding:8px 16px;border:1px solid rgba(255,210,160,.28);border-radius:30px;
+        background:rgba(20,20,30,.35);color:#cdc6ba;font:300 13px/1 "Songti SC","STSong",serif;
+        letter-spacing:.16em;cursor:pointer;backdrop-filter:blur(4px);}
+  #restart:hover{color:#ffe7c4;border-color:rgba(255,210,160,.5);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="fin"><div class="fin-in"></div></div>
+<div id="mask">
+  <h1>袒 · 把壳放下歇会儿</h1>
+  <p>你一直替所有人撑着，把壳举得高高的，好像一松手天就塌。\n其实，偶尔把壳放下来、让自己软一小会儿，也没事。\n按住屏幕，把一直撑着的壳慢慢卸下——松手它也不会立刻弹回去。</p>
+  <button id="bStart">轻轻开始</button>
+</div>
+<button id="restart">重新开始</button>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 常量 ---------- */
+const GOAL_SOFT  = 0.85;   // 软到这个程度，再歇一会儿就到终章
+const FIN_IDLE   = 3;      // 软下来后，静静待一会儿
+const EGG_T      = 16;     // 闲置多少秒触发彩蛋
+const EGG_NUDGE  = 0.03;   // 彩蛋：身体自己也想歇，壳松一点点
+const MAX_MOTES  = 26;     // 暖尘上限
+const HOLD_RATE  = 0.32;   // 按住时，壳以这个速度卸下（guard ↓）
+const REST_GUARD = 0.12;   // 松手后，壳最多自己蠕回这么一点（几乎不回弹）
+const REST_RATE  = 0.16;   // 松手后壳蠕回的速度（很慢）
+const WARM_C     = [255,206,150];  // 软下来的暖
+const COOL_C     = [150,168,200];  // 还撑着的冷
+const CORE_C     = [255,244,224];
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){t=clamp(t,0,1);return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgb(c){return 'rgb('+c[0]+','+c[1]+','+c[2]+')';}
+function rgba(c,a){return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+function lerp(a,b,t){return a+(b-a)*t;}
+
+/* ---------- DOM ---------- */
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const mask = document.getElementById('mask');
+const bStart = document.getElementById('bStart');
+const fin  = document.getElementById('fin');
+const finIn= fin.querySelector('.fin-in');
+const restart = document.getElementById('restart');
+
+let W=0,H=0,DPR=1;
+let S=null;
+let mx=0,my=0;            // 跨 handler 共享指针坐标（防首点 ReferenceError）
+let marginX=0;
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return {
+    started:false,
+    t0:0,
+    guard:1,            // 1=全副武装，0=完全卸下（软）
+    holding:false,      // 是否正按住
+    fin:{show:false,t:0},
+    finRest:0,          // 软下来后静静待着的计时
+    br:Math.random()*7, // 呼吸相位
+    motes:[],
+    rings:[],
+    spawnT:0,
+    idleT:0,
+    holdToneT:0,        // 按住时柔和音的间隔
+    lastTone:0,
+    pmx:0, pmy:0,
+    pw:0, ph:0,
+    s:1
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零依赖） ---------- */
+let AC=null, master=null;
+function initAudio(){
+  if(AC) return;
+  try{
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if(!Ctor) return;
+    AC = new Ctor();
+    master = AC.createGain();
+    master.gain.value = 0.42;
+    master.connect(AC.destination);
+    if(AC.resume) AC.resume();
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,vol,type){
+  if(!AC) return;
+  try{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    const t=AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.18,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+function chime(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  const sc=[294,330,392,440,523];
+  tone(sc[(Math.random()*sc.length)|0],0.6,0.10,'sine');
+}
+function finTone(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  tone(262,0.9,0.09,'sine');
+  tone(349,1.1,0.05,'sine');
+}
+
+/* ---------- 布局（resize 重算一切） ---------- */
+function layout(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  const ow=S.pw||window.innerWidth, oh=S.ph||window.innerHeight;
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.s = Math.max(0.7, Math.min(W,H)/820);
+  marginX = Math.max(30, W*0.10);
+  if(S.pw && S.ph && S.pw>0){
+    const rx=W/ow, ry=H/oh;
+    for(const m of S.motes){ m.x*=rx; m.y*=ry; }
+    mx*=rx; my*=ry;
+  }
+  S.pw=W; S.ph=H;
+}
+
+/* ---------- 几何（每帧现算，rule 9） ---------- */
+function geo(){
+  const cx=W*0.5;
+  const oy=H*0.50;
+  const r=(28+1.4*Math.sin(S.br*0.8))*S.s;
+  return {cx, oy, r};
+}
+
+/* ---------- 元素生成 ---------- */
+function spawnMote(){
+  if(S.motes.length>=MAX_MOTES) return;
+  const g=geo();
+  const ang=Math.random()*7, rad=(18+Math.random()*90)*S.s;
+  S.motes.push({x:g.cx+Math.cos(ang)*rad, y:g.oy - 24*S.s + Math.sin(ang)*rad*0.5,
+                vx:(Math.random()-0.5)*4*S.s, vy:(7+Math.random()*9)*S.s,
+                r:1.3+Math.random()*1.8, ph:Math.random()*7});
+}
+function addRing(x,y,maxR,col){
+  if(S.rings.length>=18) S.rings.shift();
+  S.rings.push({x:x,y:y,r:4,maxR:maxR,life:1.1,col:col});
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  S.t0 += dt;
+  S.br += dt*0.9;
+
+  if(!S.started){ stepRings(dt); return; }
+
+  const soft = 1 - S.guard;
+
+  // 壳的动态：按住就卸下；松手只蠕回一点点（几乎不回弹，非惩罚）
+  if(S.holding){
+    S.guard -= HOLD_RATE*dt;
+    S.holdToneT += dt;
+    if(S.holdToneT>0.55){ S.holdToneT=0; chime(); }   // 卸下的过程有柔和音反馈
+  } else if(S.guard < REST_GUARD){
+    S.guard += (REST_GUARD - S.guard)*Math.min(1, dt*REST_RATE);
+  }
+  S.guard = clamp(S.guard, 0, 1);
+
+  // 暖尘：越软，身边越亮越多（封顶）
+  const soft2 = 1 - S.guard;
+  S.spawnT += dt;
+  const target=Math.floor(soft2*MAX_MOTES);
+  if(S.motes.length<target && Math.random()<0.05) spawnMote();
+  for(const m of S.motes){
+    m.x+=m.vx*dt; m.y+=m.vy*dt;
+    if(m.x<marginX){m.x=marginX;m.vx*=-1;}
+    if(m.x>W-marginX){m.x=W-marginX;m.vx*=-1;}
+    if(m.y>H*0.92){m.y=H*0.92;m.vy*=-0.6;m.vx*=0.9;}
+  }
+
+  // 终章：软到一定程度 + 静静待着（不要求一直按住）
+  if(S.started && !S.fin.show){
+    if(soft2>=GOAL_SOFT){
+      S.finRest += dt;
+      if(S.finRest>FIN_IDLE){ S.fin.show=true; S.fin.t=0; showFin(); }
+    } else S.finRest=0;
+  }
+  if(S.fin.show) S.fin.t += dt;
+
+  // 闲置彩蛋：你只是静静在，身体自己也想歇，壳松一点点（解耦 idle，离场归零）
+  S.idleT += dt;
+  if(S.started && !S.fin.show && S.idleT>EGG_T){
+    S.idleT=0;
+    S.guard = clamp(S.guard - EGG_NUDGE, 0, 1);   // 只是松一点，不清 lastInteract
+    spawnMote();
+    chime();
+  }
+
+  stepRings(dt);
+}
+function stepRings(dt){
+  for(let i=S.rings.length-1;i>=0;i--){
+    const r=S.rings[i];
+    r.r += (r.maxR-r.r)*Math.min(1,dt*3);
+    r.life -= dt;
+    if(r.life<=0) S.rings.splice(i,1);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  const soft = 1 - S.guard;
+  const g=geo();
+
+  // 背景：撑着的冷 ↔ 软下来的暖
+  const top=mix([16,20,36],[46,36,42],soft);
+  const bot=mix([8,10,18],[25,19,25],soft);
+  const bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0, rgb(top));
+  bg.addColorStop(1, rgb(bot));
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);   // 首行硬清屏
+
+  // 暖晕：越软越涨
+  const breathe=1+0.04*Math.sin(S.br);
+  const ambR=(34+150*soft)*S.s*breathe;
+  if(ambR>1){
+    const ag=ctx.createRadialGradient(g.cx,g.oy,0,g.cx,g.oy,ambR);
+    ag.addColorStop(0, rgba(WARM_C, 0.06+0.20*soft));
+    ag.addColorStop(0.55, rgba([255,190,150],0.04*(0.4+0.6*soft)));
+    ag.addColorStop(1, rgba([255,190,150],0));
+    ctx.fillStyle=ag; ctx.beginPath(); ctx.arc(g.cx,g.oy,ambR,0,7); ctx.fill();
+  }
+
+  // 软下来的「自己」：核心
+  const bcol=mix(COOL_C,WARM_C,soft);
+  const R=g.r*breathe;
+  const bg2=ctx.createRadialGradient(g.cx,g.oy,0,g.cx,g.oy,R*2.4);
+  bg2.addColorStop(0, rgba(bcol, 0.50+0.40*soft));
+  bg2.addColorStop(0.6, rgba(bcol, 0.12+0.12*soft));
+  bg2.addColorStop(1, rgba(bcol,0));
+  ctx.fillStyle=bg2; ctx.beginPath(); ctx.arc(g.cx,g.oy,R*2.4,0,7); ctx.fill();
+  ctx.fillStyle=rgba(CORE_C, 0.45+0.40*soft);
+  ctx.beginPath(); ctx.arc(g.cx,g.oy,R*0.55,0,7); ctx.fill();
+
+  // 「壳」：一直举着的铠甲——随 guard 卸下而抬离、淡去
+  const shellLift = soft * 30*S.s;            // 软下来，壳往上飘走
+  const shellR = R*2.05;
+  const sx=g.cx, sy=g.oy - R*0.10 - shellLift;
+  if(S.guard>0.02){
+    const sa=S.guard;
+    const sg=ctx.createRadialGradient(sx,sy,0,sx,sy,shellR*1.4);
+    sg.addColorStop(0, rgba(COOL_C, 0.03+0.09*sa));
+    sg.addColorStop(0.7, rgba(COOL_C, 0.09+0.18*sa));
+    sg.addColorStop(1, rgba(COOL_C,0));
+    ctx.fillStyle=sg; ctx.beginPath(); ctx.arc(sx,sy,shellR*1.4,0,7); ctx.fill();
+    // 壳的弧线（像一直撑着的那层保护）
+    ctx.strokeStyle=rgba([185,198,222], 0.26+0.34*sa);
+    ctx.lineWidth=2.4*S.s;
+    ctx.beginPath(); ctx.arc(sx,sy,shellR,0,7); ctx.stroke();
+    // 几道「甲片」提示，越撑着越明显
+    ctx.strokeStyle=rgba([200,212,232], 0.10+0.18*sa);
+    ctx.lineWidth=1.4*S.s;
+    const segs=6;
+    for(let i=0;i<segs;i++){
+      const a=(i/segs)*7 + S.br*0.05;
+      ctx.beginPath();
+      ctx.moveTo(sx+Math.cos(a)*shellR*0.5, sy+Math.sin(a)*shellR*0.5);
+      ctx.lineTo(sx+Math.cos(a)*shellR, sy+Math.sin(a)*shellR);
+      ctx.stroke();
+    }
+  }
+
+  // 暖尘
+  for(const m of S.motes){
+    const tw=0.5+0.5*Math.sin(S.t0*1.2+m.ph);
+    const rr2=m.r*S.s;
+    const mg=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,rr2*3);
+    mg.addColorStop(0, rgba(WARM_C, 0.22+0.30*tw));
+    mg.addColorStop(1, rgba(WARM_C,0));
+    ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(m.x,m.y,rr2*3,0,7); ctx.fill();
+  }
+
+  // 按住时的柔和「托着」光点（即时反馈：你在轻轻接着它）
+  if(S.holding){
+    const ps=ctx.createRadialGradient(mx,my,0,mx,my,18*S.s);
+    ps.addColorStop(0, rgba(CORE_C,0.30));
+    ps.addColorStop(1, rgba(CORE_C,0));
+    ctx.fillStyle=ps; ctx.beginPath(); ctx.arc(mx,my,18*S.s,0,7); ctx.fill();
+  }
+
+  // 进度弧：已经软下来多少
+  if(soft>0.001){
+    const ar=g.r+12*S.s;
+    ctx.strokeStyle=rgba(CORE_C,0.45);
+    ctx.lineWidth=2.2*S.s;
+    ctx.beginPath();
+    ctx.arc(g.cx,g.oy,ar,-Math.PI/2,-Math.PI/2+Math.PI*2*clamp(soft/GOAL_SOFT,0,1));
+    ctx.stroke();
+  }
+
+  // 落地柔环
+  for(const r of S.rings){
+    ctx.globalAlpha=clamp(r.life/1.1,0,1);
+    ctx.strokeStyle=r.col;
+    ctx.lineWidth=1.6*S.s;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,7); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function frame(ts){
+  if(!last) last=ts;
+  let dt=(ts-last)/1000; last=ts;
+  if(dt>0.05) dt=0.05; if(dt<=0) dt=1/60;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 交互（pointer 单绑定 + 70ms 防抖） ---------- */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  const cx=(e.clientX!=null)?e.clientX:0;
+  const cy=(e.clientY!=null)?e.clientY:0;
+  return {x:cx-r.left, y:cy-r.top};
+}
+function onDown(e){
+  if(!S) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.idleT=0;
+  if(S.fin.show){ S.fin.show=false; S.holding=false; hideFin(); S.finRest=0; return; }
+  if(!S.started) return;
+  S.holding=true;
+  chime();                                   // 一声轻应，确认你开始卸下
+  addRing(mx,my,28*S.s, rgba(WARM_C,0.34));
+  if(e.cancelable) e.preventDefault();
+}
+function onMove(e){
+  if(!S) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.idleT=0;
+  if(e.cancelable) e.preventDefault();
+}
+function onUp(e){
+  if(!S) return;
+  S.idleT=0;
+  S.holding=false;
+  if(1-S.guard>=GOAL_SOFT) finTone();
+}
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointermove',onMove,{passive:false});
+window.addEventListener('pointerup',onUp,{passive:false});
+window.addEventListener('pointercancel',onUp);
+
+/* ---------- 流程 ---------- */
+function startGame(){
+  if(S.started) return;
+  S.started=true;
+  initAudio();
+}
+function showFin(){
+  finIn.innerHTML='你不必一直撑着。\n把壳放下来，软一小会儿，也没事。';
+  fin.style.opacity='1';
+}
+function hideFin(){
+  fin.style.transition='none';
+  fin.style.opacity='0';
+  void fin.offsetWidth;        // 强制回流，瞬间清零
+  fin.style.transition='';
+}
+function reset(){
+  const ns=freshState();
+  ns.started=true;
+  S=ns;
+  mx=W*0.5; my=H*0.5;
+  layout();
+  hideFin();
+}
+
+bStart.addEventListener('click',()=>{
+  mask.style.opacity='0';
+  mask.style.pointerEvents='none';   // 淡出同时立即放开点击
+  startGame();
+});
+restart.addEventListener('click',()=>{ reset(); });
+
+window.addEventListener('resize',()=>{ if(S) layout(); });
+
+/* ---------- 启动 ---------- */
+S=freshState();
+layout();
+mx=W*0.5; my=H*0.5;
+S.pmx=mx; S.pmy=my;
+requestAnimationFrame(frame);
+
+/* ---------- 测试探针（无头冒烟用） ---------- */
+if(typeof globalThis!=='undefined'){
+  globalThis.__G={ get S(){return S;} };
+  globalThis.__api={
+    start:startGame, update, draw, reset, layout,
+    onDown, onMove, onUp, geo, spawnMote, addRing,
+    setPos:(x,y)=>{mx=x;my=y;},
+    setHold:(v)=>{S.holding=!!v;},
+    state:()=>S
+  };
+}
+
+})();
+</script>
+</body>
+</html>

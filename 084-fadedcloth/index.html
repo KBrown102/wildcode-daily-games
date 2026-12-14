@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>褪 · 它染过你</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#e6e2d8;
+    font-family:"Songti SC","STSong","Noto Serif CJK SC","SimSun",serif;
+    -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;}
+  #snd{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    z-index:20;width:34px;height:34px;border-radius:50%;border:1px solid rgba(90,80,66,0.28);
+    background:rgba(255,252,246,0.55);color:#6c6152;font-size:14px;line-height:1;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;padding:0;transition:opacity .4s;}
+  #snd:hover{background:rgba(255,252,246,0.85);}
+  #mask{position:fixed;inset:0;z-index:30;background:#e8e4da;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;transition:opacity 1.1s ease;}
+  #mask h1{font-size:26px;font-weight:normal;color:#5d5445;letter-spacing:.32em;margin:0 0 14px 0;}
+  #mask p{font-size:13px;color:#8a8071;letter-spacing:.14em;margin:0 0 30px 0;line-height:2.1;text-align:center;padding:0 26px;}
+  #bStart{border:1px solid rgba(93,84,69,0.4);background:transparent;color:#5d5445;
+    font-family:inherit;font-size:13px;letter-spacing:.28em;padding:10px 26px;border-radius:2px;cursor:pointer;transition:.4s;}
+  #bStart:hover{background:rgba(93,84,69,0.07);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="snd" title="声音">♪</button>
+<div id="mask">
+  <h1>褪</h1>
+  <p>你不再喜欢它们了。<br>那不是背叛，颜色只是换了地方待着。</p>
+  <button id="bStart">晾 起 来</button>
+</div>
+<script>
+"use strict";
+/* ---------- 顶层共享变量（铁律：跨 handler 必须顶层声明） ---------- */
+var cv=null, ctx=null, W=0, H=0, DPR=1, S=null, G=null;
+var mx=0, my=0, downX=0, downY=0, lastDownT=-9999, dragging=false, started=false;
+var AC=null, master=null, muted=false;
+var lastT=0, rafId=0;
+
+/* ---------- 颜色工具（认 #rgb / #rrggbb / rgb() ） ---------- */
+function pc(c){
+  if(typeof c!=="string") return [0,0,0];
+  c=c.trim();
+  if(c[0]==="#"){
+    if(c.length===4) return [parseInt(c[1]+c[1],16),parseInt(c[2]+c[2],16),parseInt(c[3]+c[3],16)];
+    return [parseInt(c.slice(1,3),16),parseInt(c.slice(3,5),16),parseInt(c.slice(5,7),16)];
+  }
+  var m=c.match(/rgba?\(([^)]+)\)/);
+  if(m){ var a=m[1].split(","); return [parseFloat(a[0])|0,parseFloat(a[1])|0,parseFloat(a[2])|0]; }
+  return [0,0,0];
+}
+function mixc(a,b,t){
+  t=t<0?0:(t>1?1:t);
+  var A=pc(a),B=pc(b);
+  return "rgb("+Math.round(A[0]+(B[0]-A[0])*t)+","+Math.round(A[1]+(B[1]-A[1])*t)+","+Math.round(A[2]+(B[2]-A[2])*t)+")";
+}
+function rgba(c,a){
+  var A=pc(c);
+  a=a<0?0:(a>1?1:a);
+  return "rgba("+A[0]+","+A[1]+","+A[2]+","+(Math.round(a*1000)/1000)+")";
+}
+function cl(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function ease(t){ return t<0?0:(t>1?1:t*t*(3-2*t)); }
+
+/* ---------- 八节 · 八色 · 八件旧衣（齐套） ---------- */
+var JIE = [
+  {jie:"立春", col:"#8fb0a8", thing:"那把吉他", line:"你按到指尖起了茧",     echo:"手指记得，弦不响也记得。"},
+  {jie:"春分", col:"#e0a099", thing:"那本小说", line:"写到第七章就停住了",   echo:"停在第七章，也是一个结尾。"},
+  {jie:"立夏", col:"#a8c28d", thing:"那双球鞋", line:"你跑到鞋底磨平",       echo:"跑过的路，没有退回去。"},
+  {jie:"夏至", col:"#d5806a", thing:"那台望远镜",line:"整个夏天你都在抬头",  echo:"你抬头的次数，天空都收着。"},
+  {jie:"立秋", col:"#d4b878", thing:"那盒颜料", line:"挤到最后一点也没舍得扔",echo:"颜色干在盒子里，也干在你眼睛里。"},
+  {jie:"秋分", col:"#b39ebd", thing:"那条舞裙", line:"只在自己房间里穿过",   echo:"没人看见的舞，也是跳过的。"},
+  {jie:"立冬", col:"#7f93a9", thing:"那副围棋", line:"你下到过天亮",         echo:"那些夜里的安静，你学下来了。"},
+  {jie:"冬至", col:"#b3886a", thing:"那些歌词本",line:"你一句一句抄下来",    echo:"抄过的句子，早变成你说话的样子。"}
+];
+var PENTA=[261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.26];
+
+/* ---------- 音频 ---------- */
+function initAudio(){
+  if(AC) return;
+  try{
+    var C=window.AudioContext||window.webkitAudioContext;
+    if(!C) return;
+    AC=new C();
+    master=AC.createGain();
+    master.gain.value=0.5;
+    master.connect(AC.destination);
+  }catch(e){ AC=null; }
+}
+function tone(f,dur,vol,type,detune){
+  if(!AC||muted||!master) return;
+  try{
+    var o=AC.createOscillator(), g=AC.createGain(), t=AC.currentTime;
+    o.type=type||"sine"; o.frequency.value=f;
+    if(detune) o.detune.value=detune;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol),t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+dur+0.05);
+  }catch(e){}
+}
+function noise(dur,vol,f0,f1){
+  if(!AC||muted||!master) return;
+  try{
+    var n=Math.floor(AC.sampleRate*dur);
+    if(n<8) n=8;
+    var buf=AC.createBuffer(1,n,AC.sampleRate), d=buf.getChannelData(0);
+    for(var i=0;i<n;i++){ d[i]=(Math.random()*2-1)*(1-i/n); }
+    var src=AC.createBufferSource(); src.buffer=buf;
+    var bp=AC.createBiquadFilter(); bp.type="bandpass"; bp.Q=0.8;
+    bp.frequency.setValueAtTime(f0||700,AC.currentTime);
+    bp.frequency.linearRampToValueAtTime(f1||420,AC.currentTime+dur);
+    var g=AC.createGain(); g.gain.value=vol||0.05;
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(); src.stop(AC.currentTime+dur+0.02);
+  }catch(e){}
+}
+
+/* ---------- 状态 ---------- */
+function newState(){
+  var cs=[];
+  for(var i=0;i<8;i++){
+    cs.push({
+      i:i, fade:0, sway:(i%2?0.06:-0.05), swayV:0,
+      touched:false, done:false, lift:0,
+      phase:i*0.8, echoed:false, seen:0
+    });
+  }
+  return {
+    t:0, idle:0, silent:0, phase:"play", endT:0, riseT:0,
+    clothes:cs,
+    motes:[], dust:[], echoes:[], birds:[], neigh:[], rings:[],
+    fig:{ c:[0,0,0,0,0,0,0,0], glow:0, breath:0 },
+    wind:0, windT:0, windGust:0,
+    pressIdx:-1, pressing:false,
+    windCount:0, tapFig:0,
+    hint:1, hidden:0, restart:0
+  };
+}
+
+/* ---------- 几何（每帧现算，全部归一化） ---------- */
+function geo(){
+  var m=Math.min(W,H);
+  var two = (W/H) < 0.86;
+  var per = two?4:8;
+  var mgx = two? W*0.085 : W*0.075;
+  var span = W-mgx*2;
+  var cw = Math.min(span/per*0.60, m*(two?0.135:0.105));
+  var ch = cw*1.62;
+  var ropes = two? [H*0.185, H*0.375] : [H*0.215];
+  var figH = m*(two?0.30:0.30);
+  var figY = H*(two?0.90:0.88);
+  return {m:m, two:two, per:per, mgx:mgx, span:span, cw:cw, ch:ch, ropes:ropes,
+          figH:figH, figY:figY, figX:W*0.5};
+}
+function clothPos(g,i){
+  var row = g.two? (i<4?0:1) : 0;
+  var col = g.two? (i%4) : i;
+  var x = g.mgx + g.span*(col+0.5)/g.per;
+  var y = g.ropes[row];
+  var sag = Math.sin(Math.PI*(col+0.5)/g.per)*g.m*0.012;
+  return {x:x, y:y+sag, row:row};
+}
+
+/* ---------- 输入 ---------- */
+function hitCloth(g,x,y){
+  for(var i=0;i<8;i++){
+    var p=clothPos(g,i);
+    if(x>p.x-g.cw*0.72 && x<p.x+g.cw*0.72 && y>p.y-g.m*0.02 && y<p.y+g.ch*1.12) return i;
+  }
+  return -1;
+}
+function hitFigure(g,x,y){
+  var top=g.figY-g.figH;
+  return (x>g.figX-g.figH*0.42 && x<g.figX+g.figH*0.42 && y>top-g.figH*0.12 && y<g.figY+g.figH*0.06);
+}
+function onDown(x,y){
+  if(!S) return;
+  var now=(typeof performance!=="undefined"&&performance.now)?performance.now():Date.now();
+  if(now-lastDownT<70) return;
+  lastDownT=now;
+  downX=x; downY=y; dragging=false;
+  S.idle=0; S.silent=0; S.hint=0;
+  if(S.phase==="finale"){
+    if(S.endT>7.5){ S.restart=1; }
+    return;
+  }
+  if(S.phase!=="play") return;
+  var g=geo();
+  var ci=hitCloth(g,x,y);
+  if(ci>=0){
+    S.pressIdx=ci; S.pressing=true;
+    var c=S.clothes[ci];
+    c.touched=true; c.seen++;
+    c.swayV += (x<clothPos(g,ci).x? 0.5:-0.5);
+    noise(0.22,0.035,900,520);
+    return;
+  }
+  if(hitFigure(g,x,y)){
+    S.fig.breath=1; S.tapFig++;
+    var lit=0;
+    for(var i=0;i<8;i++) if(S.fig.c[i]>0.1) lit++;
+    S.rings.push({r:0,a:0.5,t:0});
+    if(S.rings.length>8) S.rings.shift();
+    tone(PENTA[Math.min(7,lit)]*0.5,1.6,0.05,"sine");
+    return;
+  }
+  /* 空处：起一阵风 */
+  gust((x<W*0.5)?1:-1);
+}
+function gust(dir){
+  if(!S) return;
+  S.windT = dir*(0.55+Math.random()*0.45);
+  S.windGust = 1;
+  S.windCount++;
+  noise(1.5,0.05,520,260);
+  var g=geo();
+  for(var k=0;k<14;k++){
+    if(S.dust.length>150) break;
+    S.dust.push({x:(dir>0?-0.04:1.04)*W+Math.random()*W*0.2*(dir>0?1:-1),
+      y:H*(0.16+Math.random()*0.62), v:dir*(60+Math.random()*90), a:0.10+Math.random()*0.14,
+      r:g.m*(0.0016+Math.random()*0.004), age:0, life:4+Math.random()*3});
+  }
+}
+function onMove(x,y){
+  mx=x; my=y;
+  if(!S) return;
+  if(Math.abs(x-downX)>8 || Math.abs(y-downY)>8) dragging=true;
+  if(S.pressing && S.phase==="play"){
+    var g=geo(), ci=hitCloth(g,x,y);
+    if(ci>=0 && ci!==S.pressIdx){ S.pressIdx=ci; S.clothes[ci].touched=true; }
+  }
+}
+function onUp(){
+  if(!S) return;
+  S.pressing=false; S.pressIdx=-1;
+}
+
+/* ---------- 更新 ---------- */
+function spawnMote(g,i,strong){
+  if(S.motes.length>260) return;
+  var p=clothPos(g,i), c=S.clothes[i];
+  var ang=c.sway;
+  var bx=p.x+Math.sin(ang)*g.ch*0.9, by=p.y+Math.cos(ang)*g.ch*0.95;
+  S.motes.push({
+    x:bx+(Math.random()-0.5)*g.cw*0.7,
+    y:by+(Math.random()-0.5)*g.m*0.01,
+    vx:(Math.random()-0.5)*g.m*0.012, vy:H*(0.012+Math.random()*0.016),
+    idx:i, col:JIE[i].col, age:0, life:8+Math.random()*3,
+    r:g.m*(0.0032+Math.random()*0.0042), sw:Math.random()*6.28
+  });
+  if(strong && Math.random()<0.35) tone(PENTA[i]*2, 0.5, 0.012, "sine", (Math.random()-0.5)*24);
+}
+function update(dt){
+  if(!S) return;
+  if(dt>0.05) dt=0.05;
+  S.t+=dt; S.idle+=dt; S.silent+=dt;
+  var g=geo();
+
+  /* 风 */
+  S.windT *= Math.pow(0.35, dt);
+  S.wind += (S.windT-S.wind)*Math.min(1,dt*1.8);
+  S.windGust *= Math.pow(0.5,dt);
+  var amb = Math.sin(S.t*0.31)*0.10 + Math.sin(S.t*0.17+1.3)*0.06;
+
+  /* 衣物 */
+  var allDone=true, anyTouched=false, sumFade=0;
+  for(var i=0;i<8;i++){
+    var c=S.clothes[i];
+    if(c.touched) anyTouched=true;
+    var target = (amb + S.wind*0.55) * (0.6 + c.fade*0.75);
+    c.swayV += (target-c.sway)*dt*5.5;
+    c.swayV *= Math.pow(0.12,dt);
+    c.sway += c.swayV*dt;
+    if(c.sway>0.9) c.sway=0.9;
+    if(c.sway<-0.9) c.sway=-0.9;
+
+    if(S.phase==="play"){
+      var d=0;
+      if(S.pressing && S.pressIdx===i) d = dt*0.30;
+      else if(c.touched && c.fade<1) d = dt*0.011;           /* 已起头则极慢自渗 */
+      if(S.windGust>0.25 && c.touched && c.fade<1) d += dt*0.012;
+      if(d>0){
+        var was=c.fade;
+        c.fade=cl(c.fade+d,0,1);
+        var rate = (S.pressing && S.pressIdx===i)? 0.055 : 0.4;
+        if(Math.floor(c.fade/rate)!==Math.floor(was/rate)) spawnMote(g,i,S.pressing&&S.pressIdx===i);
+        if(c.fade>=1 && !c.done){
+          c.done=true;
+          c.lift=1;
+          tone(PENTA[i],2.4,0.055,"sine");
+          tone(PENTA[i]*2,1.4,0.018,"sine",6);
+          for(var k=0;k<7;k++) spawnMote(g,i,false);
+          S.echoes.push({txt:JIE[i].echo, x:clothPos(g,i).x, y:clothPos(g,i).y+g.ch*1.25, age:0, life:7.5});
+          if(S.echoes.length>4) S.echoes.shift();
+        }
+      }
+    }
+    c.lift*=Math.pow(0.55,dt);
+    if(c.fade<1) allDone=false;
+    sumFade+=c.fade;
+  }
+  S.sumFade=sumFade;
+
+  /* 色粒 */
+  var figTop=g.figY-g.figH;
+  for(var mi=S.motes.length-1;mi>=0;mi--){
+    var mo=S.motes[mi];
+    mo.age+=dt; mo.sw+=dt*1.7;
+    mo.vx += (S.wind*g.m*0.045-mo.vx)*dt*0.9;
+    mo.vy += (H*0.078-mo.vy)*dt*0.8;
+    /* 向人形轻轻收拢 */
+    var pull=(mo.y>figTop-g.figH*0.5)?1.6:0.45;
+    mo.vx += (g.figX-mo.x)*dt*pull*0.5;
+    mo.x += (mo.vx+Math.sin(mo.sw)*g.m*0.011)*dt;
+    mo.y += mo.vy*dt;
+    var inside = (mo.y>figTop+g.figH*0.06) && Math.abs(mo.x-g.figX)<g.figH*0.34;
+    if(inside || mo.age>mo.life || mo.y>H*1.05){
+      if(inside){
+        S.fig.c[mo.idx]=cl(S.fig.c[mo.idx]+0.075,0,1);
+        S.fig.breath=Math.max(S.fig.breath,0.35);
+        if(Math.random()<0.16) tone(PENTA[mo.idx]*0.5,1.1,0.014,"sine");
+      }
+      S.motes.splice(mi,1);
+    }
+  }
+  if(S.motes.length>260) S.motes.splice(0,S.motes.length-260);
+
+  /* 人形 */
+  var sc=0; for(var q=0;q<8;q++) sc+=S.fig.c[q];
+  S.fig.glow += (sc/8 - S.fig.glow)*Math.min(1,dt*1.4);
+  S.fig.breath *= Math.pow(0.28,dt);
+
+  for(var ri=S.rings.length-1;ri>=0;ri--){
+    var rr=S.rings[ri]; rr.t+=dt; rr.r+=dt*g.figH*0.9; rr.a-=dt*0.35;
+    if(rr.a<=0) S.rings.splice(ri,1);
+  }
+
+  /* 尘 */
+  for(var di=S.dust.length-1;di>=0;di--){
+    var du=S.dust[di]; du.age+=dt;
+    du.x+=du.v*dt; du.y+=Math.sin(du.age*1.6+du.x*0.01)*7*dt;
+    if(du.age>du.life||du.x<-W*0.1||du.x>W*1.1) S.dust.splice(di,1);
+  }
+  if(S.dust.length>150) S.dust.splice(0,S.dust.length-150);
+
+  /* 回声字 */
+  for(var ei=S.echoes.length-1;ei>=0;ei--){
+    var ec=S.echoes[ei]; ec.age+=dt; ec.y-=dt*g.m*0.006;
+    if(ec.age>ec.life) S.echoes.splice(ei,1);
+  }
+
+  /* 彩蛋：鸟停绳上 / 邻家也晾了衣服 */
+  if(S.phase==="play" && S.idle>18 && S.birds.length===0 && S.neigh.length===0){
+    if(Math.random()<0.5){
+      S.birds.push({x:W*(0.2+Math.random()*0.6), y:g.ropes[0], age:0, life:13+Math.random()*5, hop:0, row:0});
+      tone(880,0.16,0.02,"sine"); tone(1320,0.12,0.012,"sine");
+    }else{
+      S.neigh.push({x:W*(Math.random()<0.5?0.09:0.9), age:0, life:16, n:2+((Math.random()*2)|0)});
+    }
+    S.idle=0;                                  /* 铁律：离场/生成时归零 */
+  }
+  for(var bi=S.birds.length-1;bi>=0;bi--){
+    var b=S.birds[bi]; b.age+=dt; b.hop+=dt;
+    if(b.hop>2.4+Math.random()){ b.hop=0; b.x+=(Math.random()-0.5)*W*0.05; }
+    if(b.age>b.life){ S.birds.splice(bi,1); S.idle=0; }
+  }
+  for(var ni=S.neigh.length-1;ni>=0;ni--){
+    var ne=S.neigh[ni]; ne.age+=dt;
+    if(ne.age>ne.life){ S.neigh.splice(ni,1); S.idle=0; }
+  }
+
+  /* 隐藏句 */
+  if(S.phase==="play" && S.silent>52 && S.hidden<1) S.hidden=cl(S.hidden+dt*0.5,0,1);
+  else if(S.silent<52 && S.hidden>0) S.hidden=cl(S.hidden-dt*1.2,0,1);
+
+  /* 阶段推进 */
+  if(S.phase==="play" && allDone && anyTouched){
+    var gl=true;
+    for(var gi=0;gi<8;gi++) if(S.fig.c[gi]<0.82) gl=false;
+    if(gl){
+      S.phase="rise"; S.riseT=0;
+      S.windT=1.15; S.windGust=1;
+      noise(3.2,0.07,460,200);
+      for(var t2=0;t2<8;t2++) tone(PENTA[t2],3.6,0.028,"sine",(t2-4)*3);
+    }
+  }
+  if(S.phase==="rise"){
+    S.riseT+=dt;
+    if(S.riseT>0.9) S.windT=Math.max(S.windT,0.7);
+    for(var li=0;li<8;li++) S.clothes[li].lift=Math.min(1,S.clothes[li].lift+dt*0.5);
+    if(S.riseT>3.2){ S.phase="finale"; S.endT=0; tone(130.81,6,0.05,"sine"); tone(196,5,0.02,"sine"); }
+  }
+  if(S.phase==="finale"){
+    S.endT+=dt;
+    if(S.restart===1 && S.endT>7.5){ doRestart(); }
+  }
+}
+function doRestart(){
+  S=newState();
+}
+
+/* ---------- 绘制 ---------- */
+function drawCloth(g,i){
+  var c=S.clothes[i], p=clothPos(g,i), J=JIE[i];
+  var cw=g.cw, ch=g.ch;
+  var col=mixc(J.col,"#efece3",Math.pow(c.fade,0.85)*0.94);
+  ctx.save();
+  ctx.translate(p.x,p.y);
+  ctx.rotate(c.sway*0.55 + c.lift*S.wind*0.22);
+  var flap=Math.sin(S.t*(1.1+i*0.13)+c.phase)*(0.02+Math.abs(S.wind)*0.06+c.fade*0.02);
+  var lift=c.lift*ch*0.16;
+  /* 衣夹 */
+  ctx.fillStyle="rgba(122,108,90,0.55)";
+  ctx.fillRect(-cw*0.40,-g.m*0.008,cw*0.075,g.m*0.019);
+  ctx.fillRect( cw*0.33,-g.m*0.008,cw*0.075,g.m*0.019);
+  /* 布面 */
+  ctx.beginPath();
+  ctx.moveTo(-cw*0.44,0);
+  ctx.lineTo(cw*0.44,0);
+  ctx.quadraticCurveTo(cw*0.52, ch*0.42, cw*0.40+flap*cw, ch*0.86-lift);
+  ctx.quadraticCurveTo(cw*0.16, ch*(1.02+flap), 0, ch*0.94-lift*1.2);
+  ctx.quadraticCurveTo(-cw*0.18, ch*(0.86-flap), -cw*0.42+flap*cw*0.6, ch*0.88-lift);
+  ctx.quadraticCurveTo(-cw*0.52, ch*0.42, -cw*0.44, 0);
+  ctx.closePath();
+  ctx.fillStyle=col;
+  ctx.fill();
+  /* 布纹 */
+  ctx.save(); ctx.clip();
+  ctx.strokeStyle=rgba("#ffffff",0.10+0.10*c.fade);
+  ctx.lineWidth=Math.max(1,g.m*0.0016);
+  for(var k=1;k<5;k++){
+    ctx.beginPath();
+    ctx.moveTo(-cw*0.5, ch*k*0.19+flap*ch*0.1);
+    ctx.quadraticCurveTo(0, ch*k*0.19+ch*0.03, cw*0.5, ch*k*0.19-flap*ch*0.1);
+    ctx.stroke();
+  }
+  /* 未褪部分的余色沉在下摆 */
+  if(c.fade<1){
+    var gd=ctx.createLinearGradient(0,ch*0.3,0,ch*1.0);
+    gd.addColorStop(0,rgba(J.col,0));
+    gd.addColorStop(1,rgba(J.col,0.30*(1-c.fade)));
+    ctx.fillStyle=gd;
+    ctx.fillRect(-cw*0.6,0,cw*1.2,ch*1.1);
+  }
+  ctx.restore();
+  ctx.strokeStyle=rgba("#6d6252",0.16);
+  ctx.lineWidth=Math.max(1,g.m*0.0012);
+  ctx.stroke();
+  ctx.restore();
+
+  /* 名称 / 正在抚过时的自述 */
+  var showName = (S.pressIdx===i) || (c.fade>0 && c.fade<1);
+  var na = showName?0.5:(c.touched?0.20:0.13);
+  ctx.save();
+  ctx.textAlign="center";
+  ctx.font=Math.round(g.m*0.0165)+'px "Songti SC","SimSun",serif';
+  ctx.fillStyle=rgba("#6a5f4f",na);
+  ctx.fillText(J.jie, p.x, p.y-g.m*0.021);
+  if(S.pressIdx===i){
+    ctx.font=Math.round(g.m*0.0175)+'px "Songti SC","SimSun",serif';
+    ctx.fillStyle=rgba("#7b6f5c",0.55);
+    ctx.fillText(J.thing+"，"+J.line, p.x, p.y+g.ch*1.20);
+  }
+  ctx.restore();
+}
+function drawFigure(g){
+  var x=g.figX, y=g.figY, h=g.figH;
+  var br=1+S.fig.breath*0.035+Math.sin(S.t*0.7)*0.006;
+  var headR=h*0.135, bodyW=h*0.30;
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(br,br);
+  /* 影子 */
+  ctx.beginPath();
+  ctx.ellipse(0,h*0.012,bodyW*1.25,h*0.026,0,0,6.2832);
+  ctx.fillStyle=rgba("#8d8472",0.16);
+  ctx.fill();
+  /* 轮廓路径 */
+  ctx.beginPath();
+  ctx.arc(0,-h*0.845,headR,0,6.2832);
+  ctx.closePath();
+  ctx.moveTo(-bodyW*0.5,0);
+  ctx.lineTo(-bodyW*0.62,-h*0.50);
+  ctx.quadraticCurveTo(-bodyW*0.66,-h*0.66,-bodyW*0.22,-h*0.695);
+  ctx.lineTo(bodyW*0.22,-h*0.695);
+  ctx.quadraticCurveTo(bodyW*0.66,-h*0.66,bodyW*0.62,-h*0.50);
+  ctx.lineTo(bodyW*0.5,0);
+  ctx.closePath();
+  var base=mixc("#b9b3a6","#efe7d6",S.fig.glow*0.6);
+  ctx.fillStyle=base;
+  ctx.fill();
+  /* 已吸收的颜色（八个位置） */
+  ctx.save(); ctx.clip();
+  for(var i=0;i<8;i++){
+    var v=S.fig.c[i];
+    if(v<=0.01) continue;
+    var an=-Math.PI*0.5+i*Math.PI*0.25;
+    var px=Math.cos(an)*bodyW*0.36;
+    var py=-h*(0.16+ (i%4)*0.15) - Math.sin(an)*h*0.10;
+    var rr=h*(0.16+v*0.14);
+    var rg=ctx.createRadialGradient(px,py,0,px,py,rr);
+    rg.addColorStop(0,rgba(JIE[i].col,0.52*v));
+    rg.addColorStop(0.6,rgba(JIE[i].col,0.22*v));
+    rg.addColorStop(1,rgba(JIE[i].col,0));
+    ctx.fillStyle=rg;
+    ctx.beginPath(); ctx.arc(px,py,rr,0,6.2832); ctx.fill();
+  }
+  ctx.restore();
+  ctx.restore();
+
+  /* 光晕 */
+  if(S.fig.glow>0.02){
+    var gg=ctx.createRadialGradient(x,y-h*0.45,h*0.06,x,y-h*0.45,h*(0.75+S.fig.glow*0.5));
+    gg.addColorStop(0,rgba("#fff4dd",0.16*S.fig.glow));
+    gg.addColorStop(1,rgba("#fff4dd",0));
+    ctx.fillStyle=gg;
+    ctx.fillRect(x-h*1.4,y-h*1.6,h*2.8,h*2.0);
+  }
+  for(var ri=0;ri<S.rings.length;ri++){
+    var rr2=S.rings[ri];
+    ctx.beginPath();
+    ctx.ellipse(x,y-h*0.42,rr2.r,rr2.r*0.62,0,0,6.2832);
+    ctx.strokeStyle=rgba("#e8d9bb",Math.max(0,rr2.a));
+    ctx.lineWidth=Math.max(1,g.m*0.0015);
+    ctx.stroke();
+  }
+}
+/* 静态背景缓存（天/日/墙/树/地），仅在尺寸或色温变化时重绘 */
+var bgC=null, bgX=null, bgKey="";
+function bg(g,prog){
+  var key=W+"x"+H+"|"+Math.round(prog*40);
+  if(bgKey===key && bgC) return bgC;
+  if(!bgC){ bgC=document.createElement("canvas"); bgX=bgC.getContext("2d"); }
+  var pw=Math.round(W*DPR), ph=Math.round(H*DPR);
+  if(bgC.width!==pw||bgC.height!==ph){ bgC.width=pw; bgC.height=ph; }
+  var o=ctx; ctx=bgX;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  paintBack(g,prog);
+  ctx=o;
+  bgKey=key;
+  return bgC;
+}
+function paintBack(g,prog){
+  /* 硬清屏 */
+  ctx.fillStyle="#e6e2d8";
+  ctx.fillRect(0,0,W,H);
+  var top=mixc("#dfe1de","#f0d3a6",prog*0.92);
+  var mid=mixc("#e9e5da","#f6dfba",prog*0.85);
+  var sky=ctx.createLinearGradient(0,0,0,H*0.78);
+  sky.addColorStop(0,top);
+  sky.addColorStop(0.62,mid);
+  sky.addColorStop(1,mixc("#efeade","#f7e6c9",prog*0.7));
+  ctx.fillStyle=sky;
+  ctx.fillRect(0,0,W,H*0.80);
+
+  /* 低垂的日头 */
+  var sy=H*(0.30-prog*0.02), sx=W*0.80;
+  var sun=ctx.createRadialGradient(sx,sy,0,sx,sy,g.m*(0.20+prog*0.16));
+  sun.addColorStop(0,rgba("#fff3d6",0.30+prog*0.30));
+  sun.addColorStop(1,rgba("#fff3d6",0));
+  ctx.fillStyle=sun;
+  ctx.fillRect(sx-g.m*0.45,sy-g.m*0.45,g.m*0.9,g.m*0.9);
+
+  /* 远处院墙与树 */
+  var wallY=H*0.735;
+  ctx.fillStyle=rgba(mixc("#c9c6b8","#c4ac8a",prog*0.8),0.55);
+  ctx.fillRect(0,wallY,W,H*0.04);
+  ctx.fillStyle=rgba(mixc("#b6b3a4","#b39a78",prog*0.7),0.35);
+  for(var tx=0;tx<5;tx++){
+    var bx=W*(0.06+tx*0.23), bh=g.m*(0.05+((tx*37)%11)*0.006);
+    ctx.beginPath();
+    ctx.ellipse(bx,wallY-bh*0.5,g.m*0.045,bh,0,0,6.2832);
+    ctx.fill();
+  }
+
+  /* 地 */
+  var gd=ctx.createLinearGradient(0,H*0.76,0,H);
+  gd.addColorStop(0,mixc("#dcd7c9","#d8c2a0",prog*0.8));
+  gd.addColorStop(1,mixc("#cbc5b5","#c0a888",prog*0.7));
+  ctx.fillStyle=gd;
+  ctx.fillRect(0,H*0.76,W,H*0.24);
+}
+
+function draw(){
+  var g=geo();
+  var prog = S? cl((S.sumFade||0)/8,0,1) : 0;
+  var wallY=H*0.735;
+
+  var b=bg(g,prog);
+  if(b) ctx.drawImage(b,0,0,W,H);
+
+  /* 邻家彩蛋 */
+  if(S) for(var ni=0;ni<S.neigh.length;ni++){
+    var ne=S.neigh[ni];
+    var a=Math.min(1,Math.min(ne.age,ne.life-ne.age)/2.2)*0.35;
+    ctx.strokeStyle=rgba("#8a8071",a*0.6);
+    ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(ne.x-g.m*0.07,wallY-g.m*0.055); ctx.lineTo(ne.x+g.m*0.07,wallY-g.m*0.05); ctx.stroke();
+    for(var nj=0;nj<ne.n;nj++){
+      ctx.fillStyle=rgba("#9a9184",a);
+      ctx.fillRect(ne.x-g.m*0.05+nj*g.m*0.038, wallY-g.m*0.053, g.m*0.022, g.m*0.034);
+    }
+  }
+
+  /* 绳 */
+  ctx.strokeStyle=rgba("#8b7f6b",0.45);
+  ctx.lineWidth=Math.max(1,g.m*0.0018);
+  for(var r=0;r<g.ropes.length;r++){
+    ctx.beginPath();
+    ctx.moveTo(0,g.ropes[r]);
+    ctx.quadraticCurveTo(W*0.5,g.ropes[r]+g.m*0.024+ (S?S.wind*g.m*0.006:0), W, g.ropes[r]);
+    ctx.stroke();
+  }
+
+  if(!S) return;
+
+  /* 鸟 */
+  for(var bi=0;bi<S.birds.length;bi++){
+    var b=S.birds[bi];
+    var ba=Math.min(1,Math.min(b.age,b.life-b.age)/1.6)*0.7;
+    var by=g.ropes[0]+g.m*0.012*Math.sin(Math.PI*(b.x/W));
+    ctx.fillStyle=rgba("#6f6656",ba);
+    ctx.beginPath();
+    ctx.ellipse(b.x,by-g.m*0.014,g.m*0.013,g.m*0.010,-0.2,0,6.2832);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(b.x+g.m*0.011,by-g.m*0.021,g.m*0.006,0,6.2832);
+    ctx.fill();
+    ctx.strokeStyle=rgba("#6f6656",ba*0.8);
+    ctx.lineWidth=Math.max(1,g.m*0.0012);
+    ctx.beginPath(); ctx.moveTo(b.x-g.m*0.003,by-g.m*0.006); ctx.lineTo(b.x-g.m*0.003,by); ctx.stroke();
+  }
+
+  /* 衣物 */
+  for(var i=0;i<8;i++) drawCloth(g,i);
+
+  /* 色粒 */
+  for(var mi=0;mi<S.motes.length;mi++){
+    var mo=S.motes[mi];
+    var la=Math.min(1,(mo.life-mo.age)/1.4);
+    ctx.beginPath();
+    ctx.arc(mo.x,mo.y,mo.r,0,6.2832);
+    ctx.fillStyle=rgba(mo.col,0.55*la);
+    ctx.fill();
+  }
+
+  /* 人形 */
+  drawFigure(g);
+
+  /* 尘 */
+  for(var di=0;di<S.dust.length;di++){
+    var du=S.dust[di];
+    var da=du.a*Math.min(1,Math.min(du.age,du.life-du.age)/1.2);
+    ctx.beginPath();
+    ctx.arc(du.x,du.y,du.r,0,6.2832);
+    ctx.fillStyle=rgba("#fff7e6",da);
+    ctx.fill();
+  }
+
+  /* 回声 */
+  ctx.textAlign="center";
+  for(var ei=0;ei<S.echoes.length;ei++){
+    var ec=S.echoes[ei];
+    var ea=Math.min(1,Math.min(ec.age*1.2,(ec.life-ec.age)*0.6))*0.46;
+    ctx.font=Math.round(g.m*0.019)+'px "Songti SC","SimSun",serif';
+    ctx.fillStyle=rgba("#6d6252",ea);
+    ctx.fillText(ec.txt, cl(ec.x,W*0.22,W*0.78), ec.y);
+  }
+
+  /* 起手提示 */
+  if(S.hint>0 && S.phase==="play"){
+    ctx.font=Math.round(g.m*0.019)+'px "Songti SC","SimSun",serif';
+    ctx.fillStyle=rgba("#7b7160",0.34*S.hint*(0.7+0.3*Math.sin(S.t*1.2)));
+    ctx.fillText("按住一件旧衣，慢慢抚过去", W*0.5, H*0.952);
+  }
+
+  /* 隐藏句 */
+  if(S.hidden>0.01){
+    ctx.font=Math.round(g.m*0.0195)+'px "Songti SC","SimSun",serif';
+    ctx.fillStyle=rgba("#776c5a",0.42*S.hidden);
+    ctx.fillText("悟已往之不谏，知来者之可追。", W*0.5, H*0.925);
+    ctx.font=Math.round(g.m*0.0145)+'px "Songti SC","SimSun",serif';
+    ctx.fillStyle=rgba("#8a7f6c",0.30*S.hidden);
+    ctx.fillText("——陶渊明《归去来兮辞》", W*0.5, H*0.952);
+  }
+
+  /* 终章 */
+  if(S.phase==="finale"){
+    var fa=ease(S.endT/2.6);
+    ctx.fillStyle=rgba("#f4e4c6",0.50*fa);
+    ctx.fillRect(0,0,W,H);
+    ctx.textAlign="center";
+    var L=[
+      {t:"激情——那疲倦的孩子——入眠。", s:0.0255, d:0.4, a:0.78},
+      {t:"我们倦了，却还有别样的爱等着我们。", s:0.0235, d:2.0, a:0.70},
+      {t:"——叶芝《蜉蝣》（W. B. Yeats, “Ephemera”, 1889）", s:0.0155, d:3.8, a:0.48}
+    ];
+    for(var li=0;li<L.length;li++){
+      var ln=L[li], al=ease((S.endT-ln.d)/2.0)*ln.a;
+      if(al<=0.005) continue;
+      ctx.font=Math.round(g.m*ln.s)+'px "Songti SC","SimSun",serif';
+      ctx.fillStyle=rgba("#5d5342",al);
+      ctx.fillText(ln.t, W*0.5, H*(0.40+li*0.075));
+    }
+    if(S.windCount===0 && S.endT>5.6){
+      var a2=ease((S.endT-5.6)/2.0)*0.42;
+      ctx.font=Math.round(g.m*0.019)+'px "Songti SC","SimSun",serif';
+      ctx.fillStyle=rgba("#6d6252",a2);
+      ctx.fillText("你一次风也没有叫起来，它们自己就干了。", W*0.5, H*0.635);
+    }
+    if(S.endT>7.5){
+      var a3=(0.24+0.16*Math.sin(S.t*1.1));
+      ctx.font=Math.round(g.m*0.017)+'px "Songti SC","SimSun",serif';
+      ctx.fillStyle=rgba("#7b7160",a3);
+      ctx.fillText("轻触，再晾一次", W*0.5, H*0.93);
+    }
+  }
+}
+
+/* ---------- 循环 / 尺寸 ---------- */
+function resize(){
+  if(!cv) return;
+  DPR=Math.min(2, (typeof devicePixelRatio!=="undefined"&&devicePixelRatio)?devicePixelRatio:1);
+  W=(window.innerWidth||800);
+  H=(window.innerHeight||600);
+  cv.width=Math.round(W*DPR);
+  cv.height=Math.round(H*DPR);
+  cv.style.width=W+"px";
+  cv.style.height=H+"px";
+  if(ctx) ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+function frame(ts){
+  rafId=requestAnimationFrame(frame);
+  if(!lastT) lastT=ts;
+  var dt=(ts-lastT)/1000;
+  lastT=ts;
+  if(dt>0.06) dt=0.06;
+  if(dt<0) dt=0;
+  update(dt);
+  draw();
+}
+
+/* ---------- 启动 ---------- */
+function boot(){
+  cv=document.getElementById("cv");
+  ctx=cv.getContext("2d");
+  S=newState();
+  resize();
+  window.addEventListener("resize",resize);
+  window.addEventListener("orientationchange",function(){ setTimeout(resize,120); });
+
+  cv.addEventListener("pointerdown",function(e){
+    e.preventDefault();
+    onDown(e.clientX,e.clientY);
+  });
+  window.addEventListener("pointermove",function(e){ onMove(e.clientX,e.clientY); });
+  window.addEventListener("pointerup",onUp);
+  window.addEventListener("pointercancel",onUp);
+  cv.addEventListener("contextmenu",function(e){ e.preventDefault(); });
+
+  var sb=document.getElementById("snd");
+  if(sb) sb.addEventListener("pointerdown",function(e){
+    e.stopPropagation();
+    muted=!muted;
+    if(master) master.gain.value=muted?0:0.5;
+    sb.textContent=muted?"·":"♪";
+    sb.style.opacity=muted?"0.45":"1";
+  });
+
+  var m=document.getElementById("mask"), bs=document.getElementById("bStart");
+  function startIt(){
+    if(started) return;
+    started=true;
+    initAudio();
+    if(AC && AC.state==="suspended" && AC.resume) AC.resume();
+    if(m){
+      m.style.opacity="0";
+      m.style.pointerEvents="none";           /* 铁律：淡出期间不得吃事件 */
+      setTimeout(function(){ if(m&&m.parentNode) m.parentNode.removeChild(m); },1200);
+    }
+    tone(196,2.4,0.03,"sine");
+    noise(1.6,0.03,600,300);
+  }
+  if(bs) bs.addEventListener("pointerdown",function(e){ e.stopPropagation(); startIt(); });
+  if(m) m.addEventListener("pointerdown",startIt);
+
+  G={ get S(){ return S; }, geo:geo, JIE:JIE, update:update, draw:draw,
+      __test:{
+        fadeAll:function(v){ for(var i=0;i<8;i++){ S.clothes[i].fade=v; S.clothes[i].touched=true; if(v>=1) S.clothes[i].done=true; } },
+        fillFigure:function(v){ for(var i=0;i<8;i++) S.fig.c[i]=v; },
+        press:function(i){ S.pressing=true; S.pressIdx=i; S.clothes[i].touched=true; },
+        release:function(){ S.pressing=false; S.pressIdx=-1; },
+        gust:gust,
+        reset:doRestart
+      } };
+  window.__G=G;
+  rafId=requestAnimationFrame(frame);
+}
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot);
+else boot();
+</script>
+</body>
+</html>

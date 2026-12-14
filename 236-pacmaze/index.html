@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>噬光 · 一路吃光</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: radial-gradient(120% 120% at 50% 0%, #0b1030 0%, #05060f 60%, #020308 100%);
+    color: #e8ecff;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #wrap {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 10px;
+    touch-action: none;
+  }
+  #hud {
+    display: flex; align-items: center; justify-content: space-between;
+    width: min(92vw, 560px);
+    font-size: 14px; letter-spacing: .5px;
+  }
+  #hud .left { display: flex; gap: 16px; align-items: baseline; }
+  #hud .score { font-size: 22px; font-weight: 700; color: #ffe23d; }
+  #hud .lv { color: #9fb0ff; }
+  #hud .lives { color: #ff6b81; letter-spacing: 2px; }
+  #stage {
+    position: relative;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 10px 40px rgba(0,0,0,.55), inset 0 0 0 1px rgba(120,140,255,.18);
+  }
+  canvas { display: block; background: #04050c; }
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 14px; text-align: center;
+    background: rgba(4,6,14,.78);
+    backdrop-filter: blur(2px);
+    padding: 20px;
+  }
+  #overlay.hidden { display: none; }
+  #overlay h1 { font-size: 30px; letter-spacing: 3px; color: #ffe23d; text-shadow: 0 2px 14px rgba(255,210,60,.5); }
+  #overlay p { font-size: 15px; color: #c8d2ff; line-height: 1.7; max-width: 300px; }
+  #overlay .tag { font-size: 13px; color: #8ea0e8; }
+  #overlay .btn {
+    margin-top: 6px; padding: 10px 26px; border-radius: 999px;
+    background: linear-gradient(180deg,#ffe98a,#ffcf3d);
+    color: #2a1d00; font-weight: 700; font-size: 16px; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(255,200,60,.35);
+  }
+  #mute {
+    position: absolute; top: 8px; right: 8px;
+    width: 34px; height: 34px; border-radius: 50%;
+    background: rgba(20,26,60,.7); color: #cfe0ff;
+    border: 1px solid rgba(140,160,255,.3);
+    font-size: 16px; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; z-index: 3;
+  }
+  #hint { font-size: 12px; color: #6f80c0; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div class="left">
+      <span class="score" id="score">0</span>
+      <span class="lv" id="lv">第 1 关</span>
+    </div>
+    <div class="lives" id="lives">♥♥♥</div>
+  </div>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="mute">♪</div>
+    <div id="overlay">
+      <h1>噬光</h1>
+      <p>吃光迷宫里的每一颗豆子就过关。<br>小心三只鬼——吃到大力丸，它们就怕你，反过来一口一个。</p>
+      <p class="tag">桌面：方向键 / WASD　·　手机：滑动屏幕</p>
+      <div class="btn" id="startBtn">开始</div>
+    </div>
+  </div>
+  <div id="hint">把豆子吃光，再想下一关</div>
+</div>
+<script>
+(function () {
+  "use strict";
+
+  // ---------- 常量 ----------
+  var N = 21;            // 迷宫边长（奇数）
+  var TILE = 22;         // 逻辑格子像素
+  var BOARD = N * TILE;  // 逻辑画布尺寸
+  var WALL = 0, PATH = 1, DOT = 2, POWER = 3, PEN = 4; // 格子类型
+  var DIRS = {
+    up:    { x: 0, y: -1 },
+    down:  { x: 0, y: 1 },
+    left:  { x: -1, y: 0 },
+    right: { x: 1, y: 0 }
+  };
+  var GHOST_COLORS = ["#ff5b6e", "#5bd0ff", "#ffb14d", "#ff8be0"];
+  var CORNERS = [ { x: 1, y: 1 }, { x: N - 2, y: 1 }, { x: 1, y: N - 2 }, { x: N - 2, y: N - 2 } ];
+
+  // ---------- 工具 ----------
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---------- 迷宫生成（保证连通） ----------
+  function genMaze(seed) {
+    var rng = mulberry32(seed);
+    var g = [];
+    for (var r = 0; r < N; r++) { g.push(new Array(N).fill(WALL)); }
+    // 递归回溯（迭代）生成完美迷宫
+    var stack = [[1, 1]];
+    g[1][1] = PATH;
+    var dirs = [[0, -2], [0, 2], [-2, 0], [2, 0]];
+    while (stack.length) {
+      var cur = stack[stack.length - 1];
+      var r = cur[0], c = cur[1];
+      // 洗牌
+      var sh = dirs.slice();
+      for (var i = sh.length - 1; i > 0; i--) {
+        var j = Math.floor(rng() * (i + 1));
+        var tmp = sh[i]; sh[i] = sh[j]; sh[j] = tmp;
+      }
+      var moved = false;
+      for (var k = 0; k < sh.length; k++) {
+        var dr = sh[k][0], dc = sh[k][1];
+        var nr = r + dr, nc = c + dc;
+        if (nr > 0 && nr < N - 1 && nc > 0 && nc < N - 1 && g[nr][nc] === WALL) {
+          g[r + dr / 2][c + dc / 2] = PATH;
+          g[nr][nc] = PATH;
+          stack.push([nr, nc]);
+          moved = true; break;
+        }
+      }
+      if (!moved) stack.pop();
+    }
+    // 开一些墙形成回路（只会在两个相对开放的邻居之间开，绝不切断连通）
+    var loops = Math.floor(N * N * 0.12);
+    for (var l = 0; l < loops; l++) {
+      var rr = 1 + Math.floor(rng() * (N - 2));
+      var cc = 1 + Math.floor(rng() * (N - 2));
+      if (g[rr][cc] !== WALL) continue;
+      var h = g[rr][cc - 1] === PATH && g[rr][cc + 1] === PATH;
+      var v = g[rr - 1][cc] === PATH && g[rr + 1][cc] === PATH;
+      if (h || v) g[rr][cc] = PATH;
+    }
+    // 中央十字保证连通 + 给鬼留空间
+    var mid = (N - 1) / 2 | 0;
+    var cross = [[0, 0], [0, 1], [0, -1], [1, 0], [-1, 0]];
+    for (var ci = 0; ci < cross.length; ci++) {
+      var pr = mid + cross[ci][0], pc = mid + cross[ci][1];
+      if (pr > 0 && pr < N - 1 && pc > 0 && pc < N - 1) g[pr][pc] = PATH;
+    }
+    return { grid: g, mid: mid };
+  }
+
+  function walkable(r, c) {
+    return r >= 0 && r < N && c >= 0 && c < N && G[r][c] !== WALL;
+  }
+
+  function bfs(sr, sc) {
+    var dist = [];
+    for (var r = 0; r < N; r++) dist.push(new Array(N).fill(1e9));
+    if (!walkable(sr, sc)) return dist;
+    dist[sr][sc] = 0;
+    var q = [[sr, sc]], h = 0;
+    while (h < q.length) {
+      var cur = q[h++]; var r = cur[0], c = cur[1], d = dist[r][c];
+      for (var key in DIRS) {
+        var dir = DIRS[key];
+        var nr = r + dir.y, nc = c + dir.x;
+        if (walkable(nr, nc) && dist[nr][nc] > d + 1) {
+          dist[nr][nc] = d + 1; q.push([nr, nc]);
+        }
+      }
+    }
+    return dist;
+  }
+
+  // ---------- 全局状态 ----------
+  var G = null;          // 当前迷宫格子
+  var mid = 10;
+  var dotsLeft = 0;
+  var totalDots = 0;
+  var score = 0;
+  var best = 0;
+  var level = 1;
+  var lives = 3;
+  var state = "menu";    // menu | play | over
+  var freeze = 0;        // 开场/过关/重生前的静止秒数
+  var invuln = 0;        // 玩家无敌秒数
+  var fright = 0;        // 惊吓剩余秒数
+  var scatter = false;   // 鬼散开模式
+  var modeTimer = 0;
+  var time = 0;          // 累计时间（动画用）
+  var player = null;
+  var ghosts = [];
+  var playerStart = { x: 1, y: 1 };
+  var mute = false;
+
+  try { best = parseInt(localStorage.getItem("pacmaze_best") || "0", 10) || 0; } catch (e) {}
+
+  function countDots() {
+    var n = 0;
+    for (var r = 0; r < N; r++) for (var c = 0; c < N; c++)
+      if (G[r][c] === DOT || G[r][c] === POWER) n++;
+    return n;
+  }
+
+  function buildLevel(seed) {
+    var m = genMaze(seed);
+    G = m.grid; mid = m.mid;
+    // 放豆子
+    for (var r = 0; r < N; r++) for (var c = 0; c < N; c++)
+      if (G[r][c] === PATH) G[r][c] = DOT;
+    // 四角大力丸
+    for (var i = 0; i < CORNERS.length; i++) {
+      var cr = CORNERS[i];
+      if (G[cr.y] && G[cr.y][cr.x] !== WALL) G[cr.y][cr.x] = POWER;
+    }
+    // 玩家起点：离中央最远的非大力丸开放格
+    var field = bfs(mid, mid);
+    var bestD = -1;
+    for (var r2 = 0; r2 < N; r2++) for (var c2 = 0; c2 < N; c2++) {
+      if (G[r2][c2] === DOT && field[r2][c2] > bestD) { bestD = field[r2][c2]; playerStart = { x: c2, y: r2 }; }
+    }
+    G[playerStart.y][playerStart.x] = PATH; // 起点无豆
+    // 鬼出生：中央十字
+    var penCells = [[mid, mid], [mid, mid - 1], [mid, mid + 1], [mid - 1, mid]];
+    for (var p = 0; p < penCells.length; p++) {
+      var py = penCells[p][0], px = penCells[p][1];
+      if (G[py][px] !== WALL) G[py][px] = PEN;
+    }
+    dotsLeft = countDots();
+    totalDots = dotsLeft;
+  }
+
+  function spawnEntities() {
+    player = { x: playerStart.x, y: playerStart.y, dir: { x: 0, y: 0 }, next: null, speed: 5.4 };
+    // 给玩家一个合法初始方向
+    for (var key in DIRS) {
+      var d = DIRS[key];
+      if (walkable(player.y + d.y, player.x + d.x)) { player.dir = { x: d.x, y: d.y }; player.next = { x: d.x, y: d.y }; break; }
+    }
+    ghosts = [];
+    var penCells = [[mid, mid], [mid, mid - 1], [mid, mid + 1], [mid - 1, mid]];
+    for (var i = 0; i < 4; i++) {
+      var gy = penCells[i][0], gx = penCells[i][1];
+      var gdir = walkable(gy - 1, gx) ? DIRS.up : DIRS.down;
+      ghosts.push({
+        x: gx, y: gy, dir: { x: gdir.x, y: gdir.y }, next: { x: gdir.x, y: gdir.y },
+        color: GHOST_COLORS[i], state: "normal", corner: CORNERS[i], speed: 4.3 + level * 0.12
+      });
+    }
+  }
+
+  function resetPositions() {
+    player.x = playerStart.x; player.y = playerStart.y; player.dir = { x: 0, y: 0 }; player.next = null;
+    for (var key in DIRS) {
+      var d = DIRS[key];
+      if (walkable(player.y + d.y, player.x + d.x)) { player.dir = { x: d.x, y: d.y }; player.next = { x: d.x, y: d.y }; break; }
+    }
+    var penCells = [[mid, mid], [mid, mid - 1], [mid, mid + 1], [mid - 1, mid]];
+    for (var i = 0; i < 4; i++) {
+      var gy = penCells[i][0], gx = penCells[i][1];
+      var g = ghosts[i];
+      g.x = gx; g.y = gy; g.state = "normal";
+      var gd = walkable(gy - 1, gx) ? DIRS.up : DIRS.down;
+      g.dir = { x: gd.x, y: gd.y }; g.next = { x: gd.x, y: gd.y };
+    }
+  }
+
+  function startGame() {
+    score = 0; level = 1; lives = 3; fright = 0; scatter = false; modeTimer = 7;
+    buildLevel(20260818);
+    spawnEntities();
+    state = "play"; freeze = 1.2; invuln = 0;
+    hideOverlay();
+    updateHUD();
+  }
+
+  function nextLevel() {
+    level++;
+    buildLevel(20260818 + level * 97);
+    spawnEntities();
+    freeze = 1.2;
+    updateHUD();
+  }
+
+  // ---------- 移动 ----------
+  function moveEntity(e, dt) {
+    var step = e.speed * dt;
+    // 在格子中心时决定方向与转向
+    if (Number.isInteger(e.x) && Number.isInteger(e.y)) {
+      var tx = e.x, ty = e.y;
+      if (e.next && walkable(ty + e.next.y, tx + e.next.x)) e.dir = { x: e.next.x, y: e.next.y };
+      if (e.dir.x === 0 && e.dir.y === 0) return;
+      if (!walkable(ty + e.dir.y, tx + e.dir.x)) { e.dir = { x: 0, y: 0 }; return; }
+    }
+    if (e.dir.x === 0 && e.dir.y === 0) return;
+    var nx = e.x + e.dir.x * step;
+    var ny = e.y + e.dir.y * step;
+    // 目标永远取行进方向上的下一个整数格子中心
+    var targetX = e.dir.x > 0 ? Math.floor(e.x) + 1 : (e.dir.x < 0 ? Math.ceil(e.x) - 1 : e.x);
+    var targetY = e.dir.y > 0 ? Math.floor(e.y) + 1 : (e.dir.y < 0 ? Math.ceil(e.y) - 1 : e.y);
+    var reached = (e.dir.x > 0 && nx >= targetX) || (e.dir.x < 0 && nx <= targetX) ||
+                  (e.dir.y > 0 && ny >= targetY) || (e.dir.y < 0 && ny <= targetY);
+    if (reached) {
+      e.x = targetX; e.y = targetY;
+      if (e.next && walkable(targetY + e.next.y, targetX + e.next.x)) e.dir = { x: e.next.x, y: e.next.y };
+      else if (!walkable(targetY + e.dir.y, targetX + e.dir.x)) e.dir = { x: 0, y: 0 };
+    } else {
+      e.x = nx; e.y = ny;
+    }
+  }
+
+  function chooseGhostDir(g) {
+    var tx = Math.round(g.x), ty = Math.round(g.y);
+    var opts = [];
+    for (var key in DIRS) {
+      var d = DIRS[key];
+      if (walkable(ty + d.y, tx + d.x)) opts.push(d);
+    }
+    if (opts.length > 1 && (g.dir.x !== 0 || g.dir.y !== 0)) {
+      var filtered = [];
+      for (var i = 0; i < opts.length; i++) {
+        if (!(opts[i].x === -g.dir.x && opts[i].y === -g.dir.y)) filtered.push(opts[i]);
+      }
+      if (filtered.length) opts = filtered;
+    }
+    var field;
+    if (g.state === "frightened") field = bfs(Math.round(player.y), Math.round(player.x));
+    else if (scatter) field = bfs(g.corner.y, g.corner.x);
+    else field = bfs(Math.round(player.y), Math.round(player.x));
+
+    var bestd = null, bestVal = g.state === "frightened" ? -1 : 1e9;
+    var ties = [];
+    for (var j = 0; j < opts.length; j++) {
+      var v = field[ty + opts[j].y][tx + opts[j].x];
+      if (g.state === "frightened") {
+        if (v > bestVal) { bestVal = v; ties = [opts[j]]; }
+        else if (v === bestVal) ties.push(opts[j]);
+      } else {
+        if (v < bestVal) { bestVal = v; ties = [opts[j]]; }
+        else if (v === bestVal) ties.push(opts[j]);
+      }
+    }
+    if (ties.length) g.next = ties[Math.floor(Math.random() * ties.length)];
+  }
+
+  function eatAt(tx, ty) {
+    var v = G[ty][tx];
+    if (v === DOT) {
+      G[ty][tx] = PATH; score += 10; dotsLeft--; beep(660 + (Math.random() * 60 | 0), 0.04, "square", 0.05);
+    } else if (v === POWER) {
+      G[ty][tx] = PATH; score += 50; dotsLeft--;
+      fright = Math.max(2, 8 - level * 0.4);
+      for (var i = 0; i < ghosts.length; i++) if (ghosts[i].state === "normal") ghosts[i].state = "frightened";
+      beep(330, 0.12, "sawtooth", 0.08);
+    }
+  }
+
+  function update(dt) {
+    time += dt;
+    if (state !== "play") return;
+    if (freeze > 0) { freeze -= dt; return; }
+    if (invuln > 0) invuln -= dt;
+    if (fright > 0) {
+      fright -= dt;
+      if (fright <= 0) { for (var i = 0; i < ghosts.length; i++) if (ghosts[i].state === "frightened") ghosts[i].state = "normal"; }
+    }
+    modeTimer -= dt;
+    if (modeTimer <= 0) { scatter = !scatter; modeTimer = scatter ? 5 : 7; }
+
+    // 玩家
+    moveEntity(player, dt);
+    if (Number.isInteger(player.x) && Number.isInteger(player.y)) {
+      var ptx = player.x, pty = player.y;
+      if (G[pty][ptx] === DOT || G[pty][ptx] === POWER) eatAt(ptx, pty);
+    }
+
+    // 鬼
+    var gspeed = player.speed * 0.62;
+    for (var gi = 0; gi < ghosts.length; gi++) {
+      var g = ghosts[gi];
+      if (g.state === "frightened") g.speed = gspeed;
+      else g.speed = 4.3 + level * 0.12;
+      chooseGhostDir(g);
+      moveEntity(g, dt);
+      // 碰撞
+      var dist = Math.hypot(g.x - player.x, g.y - player.y);
+      if (dist < 0.55) {
+        if (g.state === "frightened") {
+          score += 200; g.state = "normal";
+          g.x = mid; g.y = mid; g.dir = DIRS.up; g.next = DIRS.up;
+          beep(880, 0.1, "triangle", 0.1);
+        } else if (g.state === "normal" && invuln <= 0) {
+          die();
+          return;
+        }
+      }
+    }
+
+    if (dotsLeft <= 0) { nextLevel(); return; }
+    updateHUD();
+  }
+
+  function die() {
+    lives--;
+    beep(160, 0.4, "sawtooth", 0.12);
+    if (lives <= 0) {
+      state = "over";
+      if (score > best) { best = score; try { localStorage.setItem("pacmaze_best", String(best)); } catch (e) {} }
+      showOverlay("游戏结束", "这一局吃到 " + score + " 分<br>最佳 " + best + " 分", "再来一局", startGame);
+    } else {
+      resetPositions();
+      freeze = 1.0; invuln = 1.6; fright = 0;
+    }
+    updateHUD();
+  }
+
+  // ---------- 渲染 ----------
+  var canvas = null, ctx = null, DPR = 1, scale = 1;
+
+  function resize() {
+    var maxW = Math.min(window.innerWidth * 0.94, window.innerHeight * 0.82, 560);
+    var size = Math.max(240, Math.floor(maxW));
+    canvas.style.width = size + "px";
+    canvas.style.height = size + "px";
+    DPR = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(size * DPR);
+    canvas.height = Math.floor(size * DPR);
+    scale = size / BOARD;
+  }
+
+  function draw() {
+    if (!ctx) return;
+    ctx.setTransform(DPR * scale, 0, 0, DPR * scale, 0, 0);
+    ctx.clearRect(0, 0, BOARD, BOARD);
+    ctx.fillStyle = "#04050c";
+    ctx.fillRect(0, 0, BOARD, BOARD);
+
+    // 墙
+    for (var r = 0; r < N; r++) for (var c = 0; c < N; c++) {
+      if (G[r][c] === WALL) {
+        var x = c * TILE, y = r * TILE;
+        ctx.fillStyle = "#1f2bb5";
+        roundRect(x + 1, y + 1, TILE - 2, TILE - 2, 5); ctx.fill();
+        ctx.fillStyle = "rgba(120,140,255,.22)";
+        roundRect(x + 4, y + 4, TILE - 8, TILE - 8, 3); ctx.fill();
+      }
+    }
+    // 豆 / 大力丸
+    for (var r2 = 0; r2 < N; r2++) for (var c2 = 0; c2 < N; c2++) {
+      var v = G[r2][c2];
+      var cx = c2 * TILE + TILE / 2, cy = r2 * TILE + TILE / 2;
+      if (v === DOT) {
+        ctx.fillStyle = "#ffd9a0";
+        ctx.beginPath(); ctx.arc(cx, cy, 2.1, 0, 7); ctx.fill();
+      } else if (v === POWER) {
+        var pr = 4 + Math.sin(time * 6) * 1.2;
+        ctx.fillStyle = "#ffd24d";
+        ctx.beginPath(); ctx.arc(cx, cy, pr, 0, 7); ctx.fill();
+      }
+    }
+    if (player) drawPlayer();
+    for (var gi = 0; gi < ghosts.length; gi++) drawGhost(ghosts[gi]);
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawPlayer() {
+    var x = player.x * TILE + TILE / 2, y = player.y * TILE + TILE / 2, r = TILE * 0.42;
+    var a = (player.dir.x === 0 && player.dir.y === 0) ? Math.PI : Math.atan2(player.dir.y, player.dir.x);
+    var mouth = (invuln > 0 && Math.floor(time * 10) % 2 === 0) ? 0.34 * Math.PI : (Math.sin(time * 12) * 0.5 + 0.5) * 0.32 * Math.PI;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+    ctx.fillStyle = "#ffe23d";
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r, mouth, Math.PI * 2 - mouth);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawGhost(g) {
+    var x = g.x * TILE + TILE / 2, y = g.y * TILE + TILE / 2, r = TILE * 0.42;
+    var body = g.color;
+    if (g.state === "frightened") body = (fright < 2 && Math.floor(time * 8) % 2 === 0) ? "#f4f6ff" : "#2a3bff";
+    if (g.state === "eaten") body = "rgba(0,0,0,0)";
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(x - r, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.arc(x, y, r, Math.PI, 0, false);
+    ctx.lineTo(x + r, y + r);
+    ctx.lineTo(x + r * 0.66, y + r - r * 0.28);
+    ctx.lineTo(x + r * 0.33, y + r);
+    ctx.lineTo(x, y + r - r * 0.28);
+    ctx.lineTo(x - r * 0.33, y + r);
+    ctx.lineTo(x - r * 0.66, y + r - r * 0.28);
+    ctx.closePath(); ctx.fill();
+    // 眼睛
+    if (g.state === "frightened") {
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.1, r * 0.16, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + r * 0.35, y - r * 0.1, r * 0.16, 0, 7); ctx.fill();
+    } else if (g.state !== "eaten") {
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.1, r * 0.26, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + r * 0.35, y - r * 0.1, r * 0.26, 0, 7); ctx.fill();
+      ctx.fillStyle = "#1b1f8a";
+      ctx.beginPath(); ctx.arc(x - r * 0.35 + g.dir.x * r * 0.12, y - r * 0.1 + g.dir.y * r * 0.12, r * 0.13, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + r * 0.35 + g.dir.x * r * 0.12, y - r * 0.1 + g.dir.y * r * 0.12, r * 0.13, 0, 7); ctx.fill();
+    }
+  }
+
+  // ---------- 音频 ----------
+  var actx = null;
+  function audio() {
+    if (mute) return null;
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === "suspended") actx.resume();
+      return actx;
+    } catch (e) { return null; }
+  }
+  function beep(freq, dur, type, vol) {
+    var a = audio(); if (!a) return;
+    try {
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = type || "sine"; o.frequency.value = freq;
+      g.gain.value = vol || 0.06;
+      o.connect(g); g.connect(a.destination);
+      var t = a.currentTime;
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.start(t); o.stop(t + dur);
+    } catch (e) {}
+  }
+
+  // ---------- HUD / 覆盖层 ----------
+  function updateHUD() {
+    var s = document.getElementById("score");
+    var lv = document.getElementById("lv");
+    var lvEl = document.getElementById("lives");
+    if (s) s.textContent = score;
+    if (lv) lv.textContent = "第 " + level + " 关";
+    if (lvEl) lvEl.textContent = lives > 0 ? new Array(lives + 1).join("♥") : "";
+  }
+  function showOverlay(title, html, btn, fn) {
+    var ov = document.getElementById("overlay");
+    ov.querySelector("h1").textContent = title;
+    ov.querySelector("p").innerHTML = html;
+    var b = ov.querySelector(".btn"); b.textContent = btn;
+    b.onclick = fn;
+    ov.classList.remove("hidden");
+  }
+  function hideOverlay() { document.getElementById("overlay").classList.add("hidden"); }
+
+  // ---------- 输入 ----------
+  function setDir(d) {
+    if (state === "play" && player) player.next = { x: d.x, y: d.y };
+  }
+  var keyMap = {
+    ArrowUp: DIRS.up, ArrowDown: DIRS.down, ArrowLeft: DIRS.left, ArrowRight: DIRS.right,
+    w: DIRS.up, s: DIRS.down, a: DIRS.left, d: DIRS.right,
+    W: DIRS.up, S: DIRS.down, A: DIRS.left, D: DIRS.right
+  };
+  function onKey(e) {
+    if (keyMap[e.key]) { setDir(keyMap[e.key]); e.preventDefault(); }
+    if (e.key === "m" || e.key === "M") toggleMute();
+  }
+
+  // 滑动
+  var touchStart = null;
+  function onDown(e) {
+    var t = e.touches ? e.touches[0] : e;
+    touchStart = { x: t.clientX, y: t.clientY };
+  }
+  function onMove(e) {
+    if (!touchStart || state !== "play") return;
+    var t = e.touches ? e.touches[0] : e;
+    var dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
+    if (Math.abs(dx) < 18 && Math.abs(dy) < 18) return;
+    if (Math.abs(dx) > Math.abs(dy)) setDir(dx > 0 ? DIRS.right : DIRS.left);
+    else setDir(dy > 0 ? DIRS.down : DIRS.up);
+    touchStart = { x: t.clientX, y: t.clientY };
+    if (e.cancelable) e.preventDefault();
+  }
+  function onUp() { touchStart = null; }
+
+  function toggleMute() {
+    mute = !mute;
+    var m = document.getElementById("mute");
+    if (m) m.textContent = mute ? "✕" : "♪";
+  }
+
+  // ---------- 主循环 ----------
+  var last = 0;
+  function loop(ts) {
+    if (!last) last = ts;
+    var dt = Math.min(0.05, (ts - last) / 1000);
+    last = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- 初始化 ----------
+  function init() {
+    canvas = document.getElementById("cv");
+    ctx = canvas.getContext("2d");
+    resize();
+    window.addEventListener("resize", resize);
+    window.addEventListener("keydown", onKey);
+    canvas.addEventListener("mousedown", onDown);
+    canvas.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    canvas.addEventListener("touchstart", onDown, { passive: true });
+    canvas.addEventListener("touchmove", onMove, { passive: false });
+    canvas.addEventListener("touchend", onUp);
+    document.getElementById("startBtn").onclick = function () { startGame(); };
+    document.getElementById("mute").onclick = toggleMute;
+    // 预生成一关用于菜单背景
+    buildLevel(20260818);
+    spawnEntities();
+    state = "menu";
+    requestAnimationFrame(loop);
+  }
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+    else init();
+  }
+
+  // 测试钩子（不影响正常游玩）
+  if (typeof window !== "undefined") {
+    window.__GAME = {
+      get state() { return state; },
+      get score() { return score; },
+      get level() { return level; },
+      get lives() { return lives; },
+      get dotsLeft() { return dotsLeft; },
+      get totalDots() { return totalDots; },
+      get player() { return player; },
+      get ghosts() { return ghosts; },
+      get grid() { return G; },
+      startGame: startGame,
+      update: update,
+      setDir: setDir,
+      buildLevel: buildLevel,
+      // 调试：直接清空豆子触发过关
+      devClearDots: function () {
+        for (var r = 0; r < N; r++) for (var c = 0; c < N; c++)
+          if (G[r][c] === DOT || G[r][c] === POWER) { G[r][c] = PATH; }
+        dotsLeft = 0;
+      },
+      devCatch: function () { if (state === "play") die(); },
+      N: N
+    };
+  }
+})();
+</script>
+</body>
+</html>

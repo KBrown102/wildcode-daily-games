@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>归格 · Tidy Shelf</title>
+<style>
+  :root{
+    --ink:#5a4632; --glass:rgba(255,250,242,.66); --glass2:rgba(255,250,242,.9);
+    --wood1:#caa06a; --wood2:#a9763f; --paper:#fbf3e2; --warm:#C4553B;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:#e9cfa3;font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  #stage{position:fixed;inset:0;touch-action:none;user-select:none}
+  #cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #hud{position:absolute;top:0;left:0;right:0;padding:10px 12px;display:flex;gap:8px;align-items:center;
+       flex-wrap:wrap;pointer-events:none;z-index:5}
+  .chip{background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+        border:1px solid rgba(255,255,255,.7);border-radius:14px;padding:6px 11px;font-size:13px;
+        font-weight:700;box-shadow:0 4px 14px rgba(150,110,60,.2);line-height:1.1;white-space:nowrap}
+  .chip b{font-size:16px;display:block;color:var(--warm)}
+  .chip .lab{font-size:10px;font-weight:600;opacity:.7;letter-spacing:.5px}
+  #hud .spacer{flex:1}
+  .ibtn{pointer-events:auto;cursor:pointer;background:var(--glass);border:1px solid rgba(255,255,255,.7);
+         border-radius:14px;width:40px;height:40px;display:flex;align-items:center;justify-content:center;
+         font-size:18px;box-shadow:0 4px 14px rgba(150,110,60,.2);transition:transform .12s}
+  .ibtn:active{transform:scale(.9)}
+  #toast{position:absolute;top:62px;left:50%;transform:translateX(-50%) translateY(-12px);
+         background:var(--glass2);border:1px solid #fff;border-radius:16px;padding:9px 16px;font-weight:800;
+         font-size:14px;box-shadow:0 8px 22px rgba(150,110,60,.3);opacity:0;transition:all .35s;z-index:6;pointer-events:none}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:10;
+           background:rgba(233,207,163,.5);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .overlay.hidden{display:none}
+  .card{background:var(--glass2);border:1px solid #fff;border-radius:26px;padding:24px 26px;max-width:360px;width:86%;
+        text-align:center;box-shadow:0 18px 50px rgba(150,110,60,.4)}
+  .card h1{font-size:30px;letter-spacing:2px;margin-bottom:2px}
+  .card .en{font-size:12px;letter-spacing:3px;opacity:.55;font-weight:700;margin-bottom:12px}
+  .card p{font-size:13.5px;line-height:1.7;opacity:.85;margin-bottom:6px}
+  .how{text-align:left;background:rgba(255,255,255,.5);border-radius:16px;padding:12px 14px;margin:12px 0;font-size:12.5px;line-height:1.75}
+  .how b{color:var(--warm)}
+  .btn{cursor:pointer;border:none;border-radius:16px;padding:13px 22px;font-size:16px;font-weight:800;color:#fff;
+       background:linear-gradient(135deg,#d98a55,#c4693a);box-shadow:0 8px 20px rgba(196,105,58,.5);
+       transition:transform .12s;margin-top:6px;width:100%}
+  .btn:active{transform:scale(.95)}
+  .btn.ghost{background:rgba(255,255,255,.7);color:#b4622f;box-shadow:none;border:1px solid #fff;margin-top:8px}
+  #lvGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
+  .lv{background:rgba(255,255,255,.6);border-radius:16px;padding:10px 4px;cursor:pointer;position:relative;
+      border:1px solid rgba(255,255,255,.7);transition:transform .12s}
+  .lv:active{transform:scale(.94)}
+  .lv .n{font-size:18px;font-weight:900;color:#b4622f}
+  .lv .st{font-size:11px;letter-spacing:1px;color:#e0a85c}
+  .lv.locked{opacity:.45;filter:grayscale(.5);cursor:default}
+  .lv.locked .n{color:#999}
+  .stars{font-size:30px;letter-spacing:4px;margin:8px 0 2px;color:#e0a85c}
+  .stars .on{color:#e0533a}
+  .stat-row{display:flex;gap:10px;margin:14px 0}
+  .stat{flex:1;background:rgba(255,255,255,.55);border-radius:16px;padding:10px 6px}
+  .stat b{display:block;font-size:22px;color:#b4622f}
+  .stat span{font-size:11px;opacity:.7}
+  .credit{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:10px;opacity:.4;z-index:4;pointer-events:none}
+  #ovMsg{font-size:12.5px;opacity:.7;margin-top:6px;min-height:16px}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="hud">
+    <div class="chip"><span class="lab">关卡</span><b id="hLv">1</b></div>
+    <div class="chip"><span class="lab">分数</span><b id="hScore">0</b></div>
+    <div class="chip"><span class="lab">最佳</span><b id="hBest">0</b></div>
+    <div class="chip"><span class="lab">连击</span><b id="hCombo">0</b></div>
+    <div class="chip"><span class="lab">准确率</span><b id="hAcc">100%</b></div>
+    <div class="spacer"></div>
+    <button class="ibtn" id="btnHint" title="提示">💡</button>
+    <button class="ibtn" id="btnSelect" title="选关">▦</button>
+    <button class="ibtn" id="btnMute" title="静音">🔊</button>
+  </div>
+  <div id="toast"></div>
+
+  <div class="overlay" id="ovStart">
+    <div class="card">
+      <h1>归格</h1>
+      <div class="en">TIDY SHELF</div>
+      <p>一间暖木小铺，几样散落的旧物，等你归位。</p>
+      <div class="how">
+        <div>① <b>拖放</b>：把物件拖进下方同款的格子，松手即归位</div>
+        <div>② <b>点选</b>：先点物件、再点格子也行（手机更顺手）</div>
+        <div>③ <b>放错</b>：会轻轻弹回原处，没有惩罚，慢慢来</div>
+        <div>④ 全部归位即过关，零失误 + 够快可得三星</div>
+      </div>
+      <button class="btn" id="btnStart">开始整理</button>
+    </div>
+  </div>
+
+  <div class="overlay hidden" id="ovSelect">
+    <div class="card">
+      <h1>选关</h1>
+      <div class="en">CHOOSE A SHELF</div>
+      <div id="lvGrid"></div>
+      <button class="btn ghost" id="btnSelBack">返回</button>
+    </div>
+  </div>
+
+  <div class="overlay hidden" id="ovClear">
+    <div class="card">
+      <h1 id="clTitle">整理完成</h1>
+      <div class="en">ALL TIDY</div>
+      <div class="stars" id="clStars">★★★</div>
+      <div class="stat-row">
+        <div class="stat"><b id="clScore">0</b><span>本关分数</span></div>
+        <div class="stat"><b id="clAcc">100%</b><span>准确率</span></div>
+        <div class="stat"><b id="clTime">0s</b><span>用时</span></div>
+      </div>
+      <p id="clMsg"></p>
+      <button class="btn" id="btnNext">下一关</button>
+      <button class="btn ghost" id="btnReplay">重玩本关</button>
+      <button class="btn ghost" id="btnClSelect">选关</button>
+    </div>
+  </div>
+
+  <div class="credit">归格 · Tidy Shelf — 每日小游戏</div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ---------- 基础环境 ----------
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var stage = document.getElementById('stage');
+  var W = 0, H = 0, DPR = 1;
+  var raf = (typeof window.requestAnimationFrame === 'function')
+    ? window.requestAnimationFrame.bind(window) : function(cb){ return setTimeout(function(){ cb(Date.now()); }, 16); };
+
+  // ---------- 物件种类（国风小物） ----------
+  var KINDS = [
+    {name:'团花', col:'#D9553F'},
+    {name:'云纹', col:'#3E6FB0'},
+    {name:'叶',   col:'#4F9D5B'},
+    {name:'果',   col:'#E0A83C'},
+    {name:'书',   col:'#B0743C'},
+    {name:'茶',   col:'#5BA39A'},
+    {name:'铃',   col:'#7E6BAE'}
+  ];
+
+  // ---------- 关卡定义（种类 / 每种数量） ----------
+  var LEVELS = [
+    {K:3,P:3},{K:3,P:4},{K:4,P:3},{K:4,P:4},
+    {K:5,P:3},{K:5,P:4},{K:6,P:3},{K:6,P:4},
+    {K:7,P:3},{K:7,P:4},{K:7,P:4},{K:7,P:5}
+  ];
+
+  // ---------- 状态 ----------
+  var state = {
+    phase:'menu',            // menu / select / play / clear
+    level:0,
+    score:0, best:0, combo:0, maxCombo:0,
+    attempts:0, corrects:0,
+    hints:3, hintBin:-1, hintT:0,
+    objects:[], bins:[], binsGeo:[], binH:90, trayTop:0, trayBot:0,
+    held:null, selected:null, downX:0, downY:0, moved:false,
+    parts:[], dust:[],
+    muted:false, t:0, lastGain:0, clearT:0, perfect:false
+  };
+
+  // ---------- PRNG（关卡布局稳定可分享） ----------
+  function mulberry32(a){
+    return function(){
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---------- 持久化 ----------
+  function load(){
+    try{
+      state.best = parseInt(localStorage.getItem('tidy_best')||'0',10)||0;
+      var prog = localStorage.getItem('tidy_prog');
+      state.prog = prog ? JSON.parse(prog) : {unlocked:0, stars:{}};
+      state.muted = localStorage.getItem('tidy_mute') === '1';
+    }catch(e){ state.prog = {unlocked:0, stars:{}}; }
+    if(!state.prog || typeof state.prog.unlocked !== 'number') state.prog = {unlocked:0, stars:{}};
+  }
+  function save(){
+    try{
+      localStorage.setItem('tidy_best', String(state.best));
+      localStorage.setItem('tidy_prog', JSON.stringify(state.prog));
+    }catch(e){}
+  }
+
+  // ---------- 音频（五声音阶） ----------
+  var actx = null;
+  function audio(){
+    if(state.muted) return null;
+    if(!actx){
+      try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return null; }
+    }
+    if(actx && actx.state === 'suspended'){ try{ actx.resume(); }catch(e){} }
+    return actx;
+  }
+  var PENTA = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50];
+  function tone(freq,dur,type,vol,delay){
+    var a = audio(); if(!a) return;
+    var o=a.createOscillator(), g=a.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    o.connect(g); g.connect(a.destination);
+    var t=a.currentTime+(delay||0);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.16,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.start(t); o.stop(t+dur+0.03);
+  }
+  function chime(combo){ var i = Math.min(combo-1, PENTA.length-1); tone(PENTA[Math.max(0,i)], 0.20, 'triangle', 0.16); }
+  function dingWrong(){ tone(196,0.18,'sine',0.13); tone(165,0.22,'sine',0.12,0.06); }
+  function dingPick(){ tone(660,0.06,'sine',0.08); }
+  function arpClear(){ PENTA.slice(0,5).forEach(function(f,i){ tone(f,0.22,'triangle',0.15,i*0.08); }); }
+
+  // ---------- 布局 ----------
+  function resize(){
+    var w = stage.clientWidth, h = stage.clientHeight;
+    if(!w || !h) return;
+    var ow = W, oh = H;
+    DPR = Math.min(window.devicePixelRatio || 1, 2.6);
+    W = w; H = h;
+    cv.width = Math.round(w * DPR);
+    cv.height = Math.round(h * DPR);
+    cv.style.width = w + 'px';
+    cv.style.height = h + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    layout();
+    // 已有物件按缩放重定位
+    if(ow && oh){
+      var sx = W/ow, sy = H/oh;
+      state.objects.forEach(function(o){ if(o.x){ o.x*=sx; o.y*=sy; } });
+    }
+  }
+  function layout(){
+    state.binH = Math.max(78, Math.min(H*0.20, 132));
+    var pad = Math.max(10, W*0.02);
+    state.trayTop = H*0.135;
+    state.trayBot = H - state.binH - pad*1.5 - 6;
+    var n = state.bins.length;
+    if(n>0){
+      var gap = Math.max(6, W*0.012);
+      var bw = (W - pad*(n+1))/n;
+      state.binsGeo = [];
+      for(var i=0;i<n;i++){
+        state.binsGeo.push({x: pad + i*(bw+gap), y: H - state.binH - pad, w: bw, h: state.binH});
+      }
+    }
+    // 物件半径 + 归位坐标（按网格散布，稳定不乱叠）
+    var objs = state.objects;
+    if(objs.length){
+      var tw = W - pad*2;
+      var th = state.trayBot - state.trayTop;
+      var cols = Math.max(1, Math.ceil(Math.sqrt(objs.length * (tw/Math.max(1,th)))));
+      var rows = Math.ceil(objs.length/cols);
+      var cw = tw/cols, ch = th/rows;
+      var objR = Math.min(cw, ch)*0.34;
+      var rng = mulberry32(7000 + state.level*131);
+      objs.forEach(function(o, idx){
+        var c = idx % cols, r = Math.floor(idx/cols);
+        var cx = pad + cw*(c+0.5) + (rng()-0.5)*cw*0.35;
+        var cy = state.trayTop + ch*(r+0.5) + (rng()-0.5)*ch*0.35;
+        o.fx = cx/W; o.fy = cy/H;
+        o.homeX = cx; o.homeY = cy; o.r = objR;
+        if(o.x === undefined || o.placed){ o.x = cx; o.y = cy; }
+      });
+    }
+  }
+
+  // ---------- 关卡生成 ----------
+  function startLevel(idx){
+    idx = Math.max(0, Math.min(LEVELS.length-1, idx|0));
+    state.level = idx;
+    var L = LEVELS[idx];
+    var rng = mulberry32(1000 + idx*97);
+    var objs = [];
+    var id = 0;
+    for(var k=0;k<L.K;k++){
+      for(var p=0;p<L.P;p++){
+        objs.push({i:id++, kind:k, x:undefined, y:undefined, fx:0, fy:0, homeX:0, homeY:0, r:20,
+                   placed:false, done:false, fly:null, shake:0});
+      }
+    }
+    // 洗牌（Fisher-Yates 稳定序）
+    for(var i=objs.length-1;i>0;i--){ var j=Math.floor(rng()*(i+1)); var t=objs[i]; objs[i]=objs[j]; objs[j]=t; }
+    state.objects = objs;
+    state.bins = [];
+    for(var b=0;b<L.K;b++){ state.bins.push({kind:b, count:0}); }
+    state.binsGeo = [];
+    state.score = 0; state.combo = 0; state.maxCombo = 0;
+    state.attempts = 0; state.corrects = 0;
+    state.hints = 3; state.hintBin = -1; state.hintT = 0;
+    state.held = null; state.selected = null;
+    state.parts = []; state.clearT = 0; state.perfect = false;
+    state._lvStart = undefined; state.usedTime = 0;
+    layout();
+    state.phase = 'play';
+    hide('ovStart'); hide('ovSelect'); hide('ovClear');
+    audio();
+    updateHUD();
+  }
+
+  // ---------- 输入 ----------
+  function setPointer(e){
+    var r = cv.getBoundingClientRect();
+    var px = (e.touches && e.touches[0]) ? e.touches[0].clientX : (e.clientX||0);
+    var py = (e.touches && e.touches[0]) ? e.touches[0].clientY : (e.clientY||0);
+    state.px = px - r.left; state.py = py - r.top;
+  }
+  function topObjectAt(x,y){
+    for(var i=state.objects.length-1;i>=0;i--){
+      var o = state.objects[i];
+      if(o.placed || o.done) continue;
+      var dx = x-o.x, dy = y-o.y;
+      if(dx*dx+dy*dy <= o.r*o.r*1.05) return o;
+    }
+    return null;
+  }
+  function binAt(x,y){
+    for(var i=0;i<state.binsGeo.length;i++){
+      var g = state.binsGeo[i];
+      if(x>=g.x && x<=g.x+g.w && y>=g.y && y<=g.y+g.h) return i;
+    }
+    return -1;
+  }
+  function onDown(e){
+    if(e.cancelable) e.preventDefault();
+    setPointer(e);
+    state.downX = state.px; state.downY = state.py; state.moved = false;
+    if(state.phase!=='play') return;
+    var o = topObjectAt(state.px, state.py);
+    if(o){
+      state.held = {obj:o, dx: state.px-o.x, dy: state.py-o.y};
+      dingPick();
+    }
+  }
+  function onMove(e){
+    if(e.cancelable) e.preventDefault();
+    setPointer(e);
+    if(state.held){
+      var d = Math.hypot(state.px-state.downX, state.py-state.downY);
+      if(d>6) state.moved = true;
+      var o = state.held.obj;
+      o.x = state.px - state.held.dx;
+      o.y = state.py - state.held.dy;
+      var bi = binAt(o.x, o.y);
+      state.hintBin = (bi>=0 && state.bins[bi].kind===o.kind) ? bi : -1;
+    }
+  }
+  function onUp(e){
+    if(e && e.cancelable) e.preventDefault();
+    if(state.phase!=='play'){ state.held=null; return; }
+    if(state.held){
+      var o = state.held.obj;
+      if(state.moved){
+        var bi = binAt(o.x, o.y);
+        if(bi>=0){ attemptPlace(o, bi); }
+      } else {
+        // 点选模式：选中/取消
+        state.selected = (state.selected===o) ? null : o;
+      }
+      state.held = null; state.hintBin = -1;
+    } else {
+      // 点格子：若已选中物件则归位
+      if(state.selected){
+        var b2 = binAt(state.px, state.py);
+        if(b2>=0){ attemptPlace(state.selected, b2); }
+        else if(binAt(state.px,state.py) < 0 && topObjectAt(state.px,state.py)===null){ state.selected = null; }
+      }
+    }
+  }
+  cv.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  cv.addEventListener('touchstart', onDown, {passive:false});
+  window.addEventListener('touchmove', onMove, {passive:false});
+  window.addEventListener('touchend', onUp, {passive:false});
+
+  // ---------- 归位判定 ----------
+  function attemptPlace(obj, binIdx){
+    if(obj.placed || obj.done) return;
+    var b = state.bins[binIdx];
+    if(!b) return;
+    state.attempts++;
+    if(b.kind === obj.kind){
+      obj.placed = true;
+      state.corrects++;
+      var g = state.binsGeo[binIdx];
+      var bx = g.x + g.w/2, by = g.y + g.h*0.42;
+      obj.fly = {x:obj.x, y:obj.y, t:0, tx:bx, ty:by};
+      state.combo++; if(state.combo>state.maxCombo) state.maxCombo=state.combo;
+      var mult = 1 + Math.min(state.combo-1,20)*0.1;
+      var gain = Math.round(11*mult);
+      state.score += gain; state.lastGain = gain;
+      if(state.score>state.best) state.best = state.score;
+      b.count++;
+      sparkle(bx, by, KINDS[obj.kind].col);
+      puff(bx, by);
+      chime(state.combo);
+      if(state.selected===obj) state.selected=null;
+      state.hintBin = -1;
+      checkClear();
+    } else {
+      state.combo = 0;
+      obj.shake = 0.45;
+      dingWrong();
+      showToast('放错啦，放回原处~');
+      if(state.selected===obj) state.selected=null;
+    }
+    updateHUD();
+  }
+  function checkClear(){
+    var all = state.objects.every(function(o){ return o.placed; });
+    if(all){
+      state.clearT = 0.45; // 等最后一只飞入
+    }
+  }
+  function doClear(){
+    var acc = state.attempts ? state.corrects/state.attempts : 1;
+    var stars = 1;
+    if(acc >= 0.85) stars = 2;
+    if(acc >= 0.999) stars = 3;
+    state.perfect = (stars===3);
+    // 记录进度
+    var key = state.level;
+    if(!state.prog.stars) state.prog.stars = {};
+    var prev = state.prog.stars[key] || 0;
+    if(stars > prev) state.prog.stars[key] = stars;
+    if(state.level+1 > state.prog.unlocked && state.level+1 < LEVELS.length){
+      state.prog.unlocked = state.level+1;
+    } else if(state.level >= state.prog.unlocked && state.prog.unlocked < LEVELS.length-1){
+      state.prog.unlocked = Math.max(state.prog.unlocked, state.level+1);
+    }
+    save();
+    // 结算面板
+    document.getElementById('clScore').textContent = state.score;
+    document.getElementById('clAcc').textContent = Math.round(acc*100) + '%';
+    document.getElementById('clTime').textContent = state.usedTime.toFixed(1) + 's';
+    document.getElementById('clStars').innerHTML = starHTML(stars);
+    var msg = state.perfect ? '物归其位，心也归位。' : (acc>=0.85 ? '整整齐齐，舒服了。' : '归位完成，下次更利落~');
+    document.getElementById('clMsg').textContent = msg;
+    var nextBtn = document.getElementById('btnNext');
+    nextBtn.style.display = (state.level < LEVELS.length-1) ? 'block' : 'none';
+    state.phase = 'clear';
+    show('ovClear');
+    arpClear();
+    burst();
+  }
+  function starHTML(n){
+    var s=''; for(var i=0;i<3;i++){ s += '<span class="'+(i<n?'on':'')+'">★</span>'; } return s;
+  }
+
+  // ---------- 提示 ----------
+  function useHint(){
+    if(state.phase!=='play') return;
+    if(state.hints<=0){ showToast('提示用完啦，凭感觉也行~'); return; }
+    var remain = state.objects.filter(function(o){ return !o.placed && !o.done; });
+    if(!remain.length) return;
+    var o = remain[0];
+    state.selected = o;
+    state.hintBin = o.kind;
+    state.hintT = 2.2;
+    state.hints--;
+    showToast('💡 把它放进发光的格子');
+    updateHUD();
+  }
+
+  // ---------- 粒子 ----------
+  function sparkle(x,y,col){
+    for(var i=0;i<16;i++){
+      var a=Math.random()*6.28, s=50+Math.random()*150;
+      state.parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-30,
+        life:0.5+Math.random()*0.35,age:0,r:2+Math.random()*2.5,col:col||'#fff',g:0});
+    }
+  }
+  function puff(x,y){
+    for(var i=0;i<8;i++){
+      state.parts.push({x:x,y:y,vx:(Math.random()-0.5)*40,vy:-Math.random()*40-10,
+        life:0.4+Math.random()*0.2,age:0,r:3+Math.random()*3,col:'rgba(255,255,255,.8)',g:-30});
+    }
+  }
+  function burst(){
+    for(var i=0;i<40;i++){
+      var a=Math.random()*6.28, s=80+Math.random()*220;
+      state.parts.push({x:W/2,y:H*0.42,vx:Math.cos(a)*s,vy:Math.sin(a)*s-60,
+        life:0.7+Math.random()*0.5,age:0,r:2+Math.random()*3,col:KINDS[i%KINDS.length].col,g:120});
+    }
+  }
+
+  // ---------- 更新 ----------
+  function update(dt){
+    state.t += dt;
+    // 尘埃
+    if(Math.random()<dt*2.2 && state.dust.length<26){
+      state.dust.push({x:Math.random()*W, y:H+6, r:1+Math.random()*2.5, v:14+Math.random()*22, age:0, life:8});
+    }
+    for(var d=state.dust.length-1;d>=0;d--){ var du=state.dust[d]; du.age+=dt; du.y-=du.v*dt; if(du.y<state.trayTop-20||du.age>du.life) state.dust.splice(d,1); }
+    // 物件物理
+    if(state.phase==='play' || state.phase==='menu' || state.phase==='select'){
+      for(var i=0;i<state.objects.length;i++){
+        var o = state.objects[i];
+        if(o.placed){
+          if(o.fly){
+            o.fly.t += dt/0.32;
+            var tt = Math.min(1,o.fly.t);
+            o.x = o.fly.x + (o.fly.tx-o.fly.x)*tt;
+            o.y = o.fly.y + (o.fly.ty-o.fly.y)*tt;
+            if(o.fly.t>=1){ o.done=true; o.fly=null; }
+          }
+          continue;
+        }
+        if(state.held && state.held.obj===o) continue;
+        if(o.fly){ o.fly=null; }
+        if(o.shake>0) o.shake = Math.max(0, o.shake-dt);
+        // 弹回归位
+        o.x += (o.homeX - o.x) * Math.min(1, dt*9);
+        o.y += (o.homeY - o.y) * Math.min(1, dt*9);
+      }
+    }
+    // 粒子
+    for(var p=state.parts.length-1;p>=0;p--){
+      var q=state.parts[p]; q.age+=dt; q.x+=q.vx*dt; q.y+=q.vy*dt; q.vy+=(q.g||420)*dt;
+      if(q.age>q.life) state.parts.splice(p,1);
+    }
+    if(state.hintT>0) state.hintT = Math.max(0, state.hintT-dt);
+    // 通关延迟
+    if(state.clearT>0){
+      state.clearT -= dt;
+      if(state.clearT<=0 && state.phase==='play'){
+        state.usedTime = state._lvStart ? (state.t - state._lvStart) : 0;
+        doClear();
+      }
+    }
+    if(state.phase==='play' && state._lvStart===undefined){ state._lvStart = state.t; }
+    if(state.phase==='play'){ state.usedTime = state.t - (state._lvStart||state.t); }
+  }
+
+  // ---------- 绘制：物件图标 ----------
+  function drawToken(x,y,r,kind,sel){
+    var col = KINDS[kind].col;
+    ctx.save();
+    ctx.translate(x,y);
+    if(sel){ ctx.shadowColor='rgba(196,85,59,.9)'; ctx.shadowBlur=18; }
+    // 底圆
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(0,0,r,0,6.2832); ctx.fill();
+    ctx.shadowBlur=0;
+    ctx.lineWidth = Math.max(2,r*0.12); ctx.strokeStyle='rgba(255,255,255,.85)';
+    ctx.beginPath(); ctx.arc(0,0,r*0.92,0,6.2832); ctx.stroke();
+    // 图标（白色）
+    ctx.fillStyle='rgba(255,255,255,.95)'; ctx.strokeStyle='rgba(255,255,255,.95)';
+    ctx.lineWidth = Math.max(1.5,r*0.09);
+    drawIcon(kind, r);
+    ctx.restore();
+  }
+  function drawIcon(kind, r){
+    var u = r*0.5;
+    if(kind===0){ // 团花
+      for(var i=0;i<5;i++){ var a=i/5*6.2832 - 1.57; ctx.beginPath(); ctx.arc(Math.cos(a)*u*0.55, Math.sin(a)*u*0.55, u*0.42,0,6.2832); ctx.fill(); }
+      ctx.fillStyle=KINDS[0].col; ctx.beginPath(); ctx.arc(0,0,u*0.34,0,6.2832); ctx.fill();
+    } else if(kind===1){ // 云纹
+      ctx.beginPath();
+      ctx.arc(-u*0.5,u*0.1,u*0.42,0,6.2832); ctx.arc(u*0.1,u*0.1,u*0.5,0,6.2832); ctx.arc(u*0.6,u*0.18,u*0.36,0,6.2832);
+      ctx.rect(-u*0.5,u*0.1,u*1.1,u*0.42); ctx.fill();
+    } else if(kind===2){ // 叶
+      ctx.beginPath(); ctx.ellipse(0,0,u*0.55,u*0.9,0,0,6.2832); ctx.fill();
+      ctx.strokeStyle=KINDS[2].col; ctx.lineWidth=Math.max(1.5,r*0.08); ctx.beginPath(); ctx.moveTo(0,-u*0.8); ctx.lineTo(0,u*0.8); ctx.stroke();
+    } else if(kind===3){ // 果
+      ctx.beginPath(); ctx.arc(0,u*0.1,u*0.62,0,6.2832); ctx.fill();
+      ctx.strokeStyle=KINDS[2].col; ctx.lineWidth=Math.max(1.5,r*0.1); ctx.beginPath(); ctx.moveTo(0,-u*0.45); ctx.quadraticCurveTo(u*0.3,-u*0.8,u*0.1,-u*0.95); ctx.stroke();
+    } else if(kind===4){ // 书
+      ctx.beginPath(); ctx.rect(-u*0.7,-u*0.55,u*1.4,u*1.1); ctx.fill();
+      ctx.fillStyle=KINDS[4].col; ctx.fillRect(-u*0.7,-u*0.55,u*0.18,u*1.1);
+    } else if(kind===5){ // 茶
+      ctx.beginPath(); ctx.moveTo(-u*0.5,u*0.2); ctx.lineTo(u*0.5,u*0.2); ctx.lineTo(u*0.38,u*0.7); ctx.lineTo(-u*0.38,u*0.7); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(u*0.5,u*0.38,u*0.22,-1.2,1.2); ctx.stroke();
+    } else if(kind===6){ // 铃
+      ctx.beginPath(); ctx.moveTo(-u*0.5,u*0.5); ctx.quadraticCurveTo(-u*0.6,-u*0.5,0,-u*0.6); ctx.quadraticCurveTo(u*0.6,-u*0.5,u*0.5,u*0.5); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(0,u*0.55,u*0.16,0,6.2832); ctx.fill();
+    }
+  }
+
+  function drawBackground(){
+    // 暖木背景
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#e7c79a'); g.addColorStop(1,'#d2a874');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 顶部木梁
+    ctx.fillStyle='rgba(150,100,55,.35)'; ctx.fillRect(0,0,W,H*0.10);
+    ctx.fillStyle='rgba(255,255,255,.12)'; ctx.fillRect(0,H*0.10,W,3);
+    // 木纹（横向暗纹）
+    ctx.strokeStyle='rgba(150,100,55,.12)'; ctx.lineWidth=1;
+    for(var i=0;i<6;i++){ var yy=H*(0.16+i*0.08); ctx.beginPath(); ctx.moveTo(0,yy); ctx.lineTo(W,yy+Math.sin(i)*3); ctx.stroke(); }
+    // 尘埃
+    ctx.fillStyle='rgba(255,255,255,.35)';
+    for(var d=0;d<state.dust.length;d++){ var du=state.dust[d]; ctx.globalAlpha=Math.max(0,0.4-du.age/state.dust[d].life); ctx.beginPath(); ctx.arc(du.x,du.y,du.r,0,6.2832); ctx.fill(); }
+    ctx.globalAlpha=1;
+  }
+  function drawBins(){
+    for(var i=0;i<state.binsGeo.length;i++){
+      var g = state.binsGeo[i];
+      var hot = (state.hintBin===i) || (state.held && state.bins[i].kind===state.held.obj.kind && binAt(state.held.obj.x,state.held.obj.y)===i);
+      // 木格
+      ctx.fillStyle = hot ? 'rgba(196,85,59,.28)' : 'rgba(120,80,45,.30)';
+      roundRect(g.x,g.y,g.w,g.h,14); ctx.fill();
+      ctx.fillStyle = 'rgba(255,250,242,.5)'; roundRect(g.x+4,g.y+4,g.w-8,g.h*0.62,10); ctx.fill();
+      // 边框
+      ctx.lineWidth = hot ? 4 : 2;
+      ctx.strokeStyle = hot ? '#C4553B' : 'rgba(90,60,30,.6)';
+      roundRect(g.x,g.y,g.w,g.h,14); ctx.stroke();
+      // 图标
+      var cx = g.x+g.w/2, cy = g.y+g.h*0.34;
+      var col = KINDS[state.bins[i].kind].col;
+      ctx.save(); ctx.translate(cx,cy);
+      ctx.fillStyle=col; ctx.beginPath(); ctx.arc(0,0,g.h*0.16,0,6.2832); ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,.9)'; drawIcon(state.bins[i].kind, g.h*0.32);
+      ctx.restore();
+      // 计数
+      ctx.fillStyle='#5a4632'; ctx.font='bold '+Math.round(g.h*0.2)+'px sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(state.bins[i].count+' / '+(LEVELS[state.level].P), cx, g.y+g.h*0.82);
+    }
+  }
+  function drawObjects(){
+    for(var i=0;i<state.objects.length;i++){
+      var o = state.objects[i];
+      if(o.done) continue;
+      var sx = (o.shake>0) ? Math.sin(state.t*40)*o.shake*4 : 0;
+      var sel = (state.selected===o);
+      if(o===null) continue;
+      drawToken(o.x+sx, o.y, o.r, o.kind, sel);
+    }
+    // 手持物件置顶
+    if(state.held){ var h=state.held.obj; drawToken(h.x,h.y,h.r*1.06,h.kind,true); }
+  }
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+  function render(){
+    ctx.clearRect(0,0,W,H);
+    drawBackground();
+    drawBins();
+    drawObjects();
+    // 粒子
+    for(var p=0;p<state.parts.length;p++){
+      var q=state.parts[p]; var al=Math.max(0,1-q.age/q.life);
+      ctx.globalAlpha=al; ctx.fillStyle=q.col;
+      ctx.beginPath(); ctx.arc(q.x,q.y,q.r,0,6.2832); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+
+  // ---------- HUD ----------
+  function updateHUD(){
+    if(!state._lvStart) state._lvStart = state.t;
+    var acc = state.attempts ? Math.round(state.corrects/state.attempts*100) : 100;
+    document.getElementById('hLv').textContent = (state.level+1);
+    document.getElementById('hScore').textContent = state.score;
+    document.getElementById('hBest').textContent = state.best;
+    document.getElementById('hCombo').textContent = state.combo;
+    document.getElementById('hAcc').textContent = acc + '%';
+    var hb = document.getElementById('btnHint');
+    hb.textContent = '💡'+state.hints;
+  }
+  var toastTimer=null;
+  function showToast(msg){
+    var el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(function(){ el.classList.remove('show'); },1400);
+  }
+  function show(id){ document.getElementById(id).classList.remove('hidden'); }
+  function hide(id){ document.getElementById(id).classList.add('hidden'); }
+
+  // ---------- 选关 ----------
+  function buildSelect(){
+    var grid = document.getElementById('lvGrid'); grid.innerHTML='';
+    for(var i=0;i<LEVELS.length;i++){
+      var unlocked = i <= state.prog.unlocked;
+      var st = (state.prog.stars && state.prog.stars[i]) || 0;
+      var d = document.createElement('div');
+      d.className = 'lv' + (unlocked?'':' locked');
+      d.innerHTML = '<div class="n">'+(i+1)+'</div><div class="st">'+ (unlocked? starHTML(st).replace(/<[^>]+>/g,'') : '🔒') +'</div>';
+      if(unlocked){
+        (function(idx){ d.addEventListener('click', function(){ hide('ovSelect'); startLevel(idx); }); })(i);
+      }
+      grid.appendChild(d);
+    }
+  }
+
+  // ---------- 按钮 ----------
+  document.getElementById('btnStart').addEventListener('click', function(){ buildSelect(); state.phase='select'; hide('ovStart'); show('ovSelect'); });
+  document.getElementById('btnSelBack').addEventListener('click', function(){ if(state.phase==='select'){ state.phase='menu'; hide('ovSelect'); show('ovStart'); } });
+  document.getElementById('btnReplay').addEventListener('click', function(){ hide('ovClear'); startLevel(state.level); });
+  document.getElementById('btnNext').addEventListener('click', function(){ hide('ovClear'); startLevel(Math.min(LEVELS.length-1, state.level+1)); });
+  document.getElementById('btnClSelect').addEventListener('click', function(){ buildSelect(); hide('ovClear'); state.phase='select'; show('ovSelect'); });
+  document.getElementById('btnSelect').addEventListener('click', function(){ if(state.phase==='play'){ buildSelect(); state.phase='select'; show('ovSelect'); } });
+  document.getElementById('btnHint').addEventListener('click', useHint);
+  document.getElementById('btnMute').addEventListener('click', function(){
+    state.muted=!state.muted; localStorage.setItem('tidy_mute', state.muted?'1':'0');
+    document.getElementById('btnMute').textContent = state.muted?'🔇':'🔊';
+    if(!state.muted) audio();
+  });
+
+  // ---------- 主循环 ----------
+  var last=0;
+  function frame(t){
+    if(!last) last=t;
+    var dt=(t-last)/1000; last=t;
+    if(dt<0) dt=0; if(dt>0.05) dt=0.05;
+    update(dt);
+    render();
+    if(state.phase==='play') updateHUD();
+    raf(frame);
+  }
+
+  // ---------- 启动 ----------
+  load();
+  resize();
+  window.addEventListener('resize', resize);
+  if(window.ResizeObserver){ try{ new ResizeObserver(resize).observe(stage); }catch(e){} }
+  document.getElementById('btnMute').textContent = state.muted?'🔇':'🔊';
+  // menu 阶段也铺好第一关场景（缩略图更好看 + 背景不空）
+  startLevel(0);
+  state.phase = 'menu';
+  state._lvStart = undefined;
+  show('ovStart');
+  raf(frame);
+
+  // ---------- 测试钩子 ----------
+  window.__TIDY = {
+    get state(){ return state; },
+    KINDS: KINDS, LEVELS: LEVELS,
+    start: function(idx){ startLevel(idx||0); },
+    selectMenu: function(){ state.phase='select'; hide('ovStart'); show('ovSelect'); buildSelect(); },
+    objs: function(){ return state.objects.filter(function(o){return !o.placed && !o.done;}).map(function(o){return {i:o.i,kind:o.kind,x:o.x,y:o.y};}); },
+    bins: function(){ return state.bins.map(function(b){return {kind:b.kind,count:b.count};}); },
+    place: function(objI, binIdx){ var o=state.objects.find(function(x){return x.i===objI;}); if(o) attemptPlace(o, binIdx); },
+    placeByKind: function(kind){ var o=state.objects.find(function(x){return !x.placed&&!x.done&&x.kind===kind;}); if(o){ var bi=state.bins.findIndex(function(b){return b.kind===kind;}); attemptPlace(o,bi); } },
+    solveOne: function(){ var o=state.objects.find(function(x){return !x.placed&&!x.done;}); if(!o) return false; var bi=state.bins.findIndex(function(b){return b.kind===o.kind;}); attemptPlace(o,bi); return true; },
+    solveAll: function(){ var guard=0; while(state.objects.some(function(x){return !x.placed&&!x.done;}) && guard<2000){ this.solveOne(); guard++; } },
+    tick: function(dt){ update(dt); render(); },
+    run: function(sec){ var steps=Math.round(sec/0.016); for(var i=0;i<steps;i++){ update(0.016); render(); } },
+    clear: function(){ return state.phase==='clear'; },
+    acc: function(){ return state.attempts? state.corrects/state.attempts:1; }
+  };
+})();
+</script>
+</body>
+</html>

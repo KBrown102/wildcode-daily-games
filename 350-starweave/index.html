@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>织星 · 一夜歌</title>
+<style>
+  :root{
+    --bg0:#070a14; --bg1:#0b1022; --ink:#e8eefc; --ink-dim:#9fb0d6;
+    --warm:#C4553B; --warm-soft:#e08a6a; --cool:#9fd0ff; --line:#3a4a78;
+    --glass:rgba(18,24,46,0.66);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg0);color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow:hidden;
+    user-select:none; -webkit-user-select:none; touch-action:none;}
+  #stage{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;}
+
+  /* 顶部 HUD */
+  #hud{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;
+    padding:max(10px,env(safe-area-inset-top)) 14px 10px;pointer-events:none;z-index:5;}
+  #hud .pill{background:var(--glass);backdrop-filter:blur(8px);border:1px solid var(--line);
+    border-radius:999px;padding:7px 14px;font-size:13px;color:var(--ink-dim);
+    display:flex;align-items:center;gap:8px;pointer-events:auto;}
+  #hud .pill b{color:var(--ink);font-weight:600;}
+  #title{flex:1;text-align:center;font-size:15px;letter-spacing:2px;color:var(--ink);
+    text-shadow:0 0 18px rgba(159,208,255,.35);}
+  .btn{pointer-events:auto;cursor:pointer;background:var(--glass);border:1px solid var(--line);
+    color:var(--ink);border-radius:999px;padding:7px 12px;font-size:13px;transition:.15s;}
+  .btn:hover{border-color:var(--cool);color:#fff;}
+  .btn:active{transform:scale(.95);}
+  #hint{position:fixed;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));
+    text-align:center;font-size:13px;color:var(--ink-dim);z-index:5;padding:0 18px;
+    pointer-events:none;text-shadow:0 0 12px rgba(0,0,0,.6);}
+
+  /* 关卡选择 */
+  #lvmask{position:fixed;inset:0;background:rgba(4,6,14,.78);backdrop-filter:blur(6px);
+    z-index:20;display:none;align-items:center;justify-content:center;}
+  #lvbox{background:var(--glass);border:1px solid var(--line);border-radius:18px;
+    padding:22px;max-width:340px;width:86%;}
+  #lvbox h3{margin:0 0 14px;font-weight:600;letter-spacing:1px;font-size:16px;text-align:center;}
+  #lvgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;}
+  .lvcell{aspect-ratio:1;border:1px solid var(--line);border-radius:12px;display:flex;
+    flex-direction:column;align-items:center;justify-content:center;cursor:pointer;
+    background:rgba(10,16,34,.5);font-size:15px;transition:.15s;gap:2px;}
+  .lvcell:hover{border-color:var(--cool);}
+  .lvcell .st{font-size:10px;color:var(--warm-soft);letter-spacing:0;}
+  .lvcell.lock{opacity:.35;cursor:not-allowed;}
+
+  /* 结算 */
+  #result{position:fixed;inset:0;z-index:15;display:none;align-items:center;
+    justify-content:center;background:rgba(4,6,14,.55);backdrop-filter:blur(4px);}
+  #rcard{background:var(--glass);border:1px solid var(--line);border-radius:20px;
+    padding:26px 24px;max-width:320px;width:84%;text-align:center;
+    box-shadow:0 0 50px rgba(196,85,59,.18);}
+  #rstars{font-size:30px;letter-spacing:6px;margin:4px 0 6px;
+    color:var(--warm-soft);text-shadow:0 0 16px rgba(224,138,106,.5);}
+  #rline{font-size:14px;color:var(--ink);margin:10px 0 4px;line-height:1.6;}
+  #rsub{font-size:12px;color:var(--ink-dim);margin-bottom:14px;}
+  #rmelody{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin:6px 0 16px;}
+  .note{font-size:11px;background:rgba(159,208,255,.12);border:1px solid var(--line);
+    border-radius:8px;padding:4px 7px;color:var(--cool);}
+  #rbtns{display:flex;gap:10px;justify-content:center;}
+  .big{padding:10px 18px;font-size:14px;}
+  .warm{border-color:var(--warm);color:var(--warm-soft);}
+  .warm:hover{background:rgba(196,85,59,.15);color:#fff;}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<div id="hud">
+  <div class="pill" id="lvpill">第 <b id="lvnum">1</b> 夜</div>
+  <div id="title">织星 · 一夜歌</div>
+  <div class="pill">最佳 <b id="best">—</b></div>
+  <button class="btn" id="muteBtn">♪</button>
+  <button class="btn" id="resetBtn">重置</button>
+  <button class="btn" id="lvBtn">选夜</button>
+</div>
+
+<div id="hint">轻点一颗星，再点近处的另一颗，连成发光的线，把「起」引到「归」。</div>
+
+<div id="lvmask">
+  <div id="lvbox">
+    <h3>选择一夜</h3>
+    <div id="lvgrid"></div>
+  </div>
+</div>
+
+<div id="result">
+  <div id="rcard">
+    <div style="font-size:13px;color:var(--ink-dim);letter-spacing:2px;">一夜归</div>
+    <div id="rstars">★★★</div>
+    <div id="rline">灯连成河，你也到了。</div>
+    <div id="rsub"></div>
+    <div id="rmelody"></div>
+    <div id="rbtns">
+      <button class="btn big" id="replayBtn">重织</button>
+      <button class="btn big warm" id="nextBtn">下一夜</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const MARGIN = 0.085;
+  const SCALE = [261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.25,783.99,880.00];
+  const LS_KEY = 'starweave_best_v1';
+  const LS_MUTE = 'starweave_mute_v1';
+
+  // ---------- 关卡生成 ----------
+  function rand(a,b){return a+Math.random()*(b-a);}
+  function makeLevel(n){
+    const total = 6 + n;                 // 星数随夜数增长
+    const R = 0.205 - n*0.004;           // 可达半径（归一化）
+    // 主干段数：保证相邻段间距 <= R*0.7，必定连通
+    const seg = Math.max(3, Math.ceil(0.80/(R*0.7)));
+    const amp = 0.10;                    // 主干起伏幅度（平滑单峰，不会相邻跳变）
+    const src = {nx:0.12, ny:0.5};
+    const home = {nx:0.88, ny:0.5};
+    const stars = [];
+    stars.push({role:'source', nx:src.nx, ny:src.ny});
+    stars.push({role:'home',   nx:home.nx, ny:home.ny});
+    // 主干：从起到归，沿一条平滑缓弯曲线，相邻间距 < R
+    for(let i=1;i<seg;i++){
+      const t = i/seg;
+      const x = src.nx + (home.nx-src.nx)*t;
+      const y = 0.5 + Math.sin(t*Math.PI)*amp*rand(0.6,1.0);
+      stars.push({role: i%3===0 ? 'sleep' : 'tone', nx:x, ny:y});
+    }
+    // 填充星：靠近主干，半可选
+    let added = 0;
+    let guard = 0;
+    while(added < (total - stars.length) && guard < 400){
+      guard++;
+      const b = stars[2 + Math.floor(rand(0, seg-1))];
+      const nx = Math.max(0.08, Math.min(0.92, b.nx + rand(-0.13,0.13)));
+      const ny = Math.max(0.12, Math.min(0.88, b.ny + rand(-0.15,0.15)));
+      stars.push({role: Math.random()<0.4 ? 'sleep':'tone', nx, ny});
+      added++;
+    }
+    // 高夜：若干星体缓慢漂移（陪练）
+    if(n>=6){
+      const driftN = Math.min(3, 1+Math.floor((n-6)/2));
+      let d=0;
+      for(let i=2;i<stars.length && d<driftN;i++){
+        if(stars[i].role!=='home'){
+          stars[i].drift = {ax:rand(0.02,0.05), ay:rand(0.02,0.05), sp:rand(0.4,0.8), ph:rand(0,6.28)};
+          d++;
+        }
+      }
+    }
+    stars.forEach((s,i)=>{s.idx=i; s.bx=s.nx; s.by=s.ny; s.awake = (s.role!=='sleep'); s.deg=0;});
+    return {n, R, stars, srcIdx:0, homeIdx:1, par:0};
+  }
+
+  // ---------- 几何 / 图 ----------
+  let W=0,H=0, dpr=1, rect={x:0,y:0,w:1,h:1}, minDim=1;
+  function layout(){
+    const cw = cv.clientWidth, ch = cv.clientHeight;
+    dpr = Math.min(window.devicePixelRatio||1, 2.6);
+    cv.width = Math.round(cw*dpr); cv.height = Math.round(ch*dpr);
+    W=cw; H=ch;
+    // 正方形 play 区域：保证 x/y 同比例映射，归一化距离 == 像素距离/side，可达半径度量一致
+    const side = Math.min(cw, ch) * (1 - 2*MARGIN);
+    rect = {x:(cw-side)/2, y:(ch-side)/2, w:side, h:side};
+    minDim = side;
+    for(const s of state.level.stars){
+      s.px = rect.x + s.nx*rect.w;
+      s.py = rect.y + s.ny*rect.h;
+    }
+  }
+  function toNorm(cx,cy){
+    return {nx:(cx-rect.x)/rect.w, ny:(cy-rect.y)/rect.h};
+  }
+  function reachPx(){return state.level.R*minDim;}
+
+  function bfs(adj, start, goal){
+    const prev = new Array(adj.length).fill(-1);
+    const seen = new Array(adj.length).fill(false);
+    const q=[start]; seen[start]=true;
+    while(q.length){
+      const u=q.shift();
+      if(u===goal){ // 回溯
+        const path=[goal]; let c=goal;
+        while(prev[c]!==-1){c=prev[c]; path.unshift(c);}
+        return path;
+      }
+      for(const v of adj[u]) if(!seen[v]){seen[v]=true; prev[v]=u; q.push(v);}
+    }
+    return null;
+  }
+  function fullAdj(){
+    const L=state.level, R2=reachPx()*reachPx(), N=L.stars.length;
+    const adj=Array.from({length:N},()=>[]);
+    for(let i=0;i<N;i++) for(let j=i+1;j<N;j++){
+      const dx=L.stars[i].px-L.stars[j].px, dy=L.stars[i].py-L.stars[j].py;
+      if(dx*dx+dy*dy<=R2){adj[i].push(j); adj[j].push(i);}
+    }
+    return adj;
+  }
+
+  // ---------- 音频 ----------
+  let AC=null, master=null, muted = (localStorage.getItem(LS_MUTE)==='1');
+  function audioInit(){
+    if(AC) return;
+    try{
+      AC = new (window.AudioContext||window.webkitAudioContext)();
+      master = AC.createGain(); master.gain.value = muted?0:0.5; master.connect(AC.destination);
+    }catch(e){ AC=null; }
+  }
+  function playNote(freq, when){
+    if(!AC) return;
+    const t0 = (when||AC.currentTime);
+    const o = AC.createOscillator(); o.type='triangle';
+    o.frequency.value = freq;
+    const g = AC.createGain();
+    const lp = AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2400;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.5, t0+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+0.9);
+    o.connect(lp); lp.connect(g); g.connect(master);
+    o.start(t0); o.stop(t0+1.0);
+  }
+  function noteForStar(s){
+    const idx = Math.max(0, Math.min(9, Math.round((1-s.ny)*9)));
+    return SCALE[idx];
+  }
+
+  // ---------- 状态 ----------
+  const state = {
+    level:null, levelNum:1, maxUnlocked:1,
+    edges:[],            // {a,b}
+    adj:[],              // 玩家邻接表
+    selected:-1,
+    best:{},
+    phase:'play',        // play | win
+    winPath:[], winT:0, winShown:false,
+    time:0,
+    fullAdjCache:null,
+  };
+
+  function loadBest(){ try{ state.best = JSON.parse(localStorage.getItem(LS_KEY)||'{}'); }catch(e){ state.best={}; } }
+  function saveBest(){ localStorage.setItem(LS_KEY, JSON.stringify(state.best)); }
+
+  function buildAdj(){
+    const N = state.level.stars.length;
+    state.adj = Array.from({length:N},()=>[]);
+    state.level.stars.forEach(s=>s.deg=0);
+    for(const e of state.edges){
+      state.adj[e.a].push(e.b); state.adj[e.b].push(e.a);
+      state.level.stars[e.a].deg++; state.level.stars[e.b].deg++;
+    }
+  }
+
+  function startLevel(n){
+    state.levelNum = n;
+    state.level = makeLevel(n);
+    state.edges = []; state.selected=-1; state.phase='play';
+    state.winPath=[]; state.winT=0; state.winShown=false;
+    layout();
+    state.fullAdjCache = fullAdj();
+    // 计算 par（全可达图最短路）
+    const p = bfs(state.fullAdjCache, 0, 1);
+    state.level.par = p ? p.length-1 : 99;
+    buildAdj();
+    state.maxUnlocked = Math.max(state.maxUnlocked, n);
+    document.getElementById('lvnum').textContent = n;
+    const b = state.best[n];
+    document.getElementById('best').textContent = b? (b.stars+'★ / '+b.edges+'线') : '—';
+    document.getElementById('result').style.display='none';
+    document.getElementById('lvmask').style.display='none';
+    updateHint();
+  }
+
+  function updateHint(){
+    const hint = document.getElementById('hint');
+    if(state.selected>=0) hint.textContent='再点一颗「近处」的星，把线接上；点同一颗取消。';
+    else hint.textContent='轻点一颗星，再点近处的另一颗，连成发光的线，把「起」引到「归」。';
+  }
+
+  // ---------- 输入 ----------
+  function starAt(px,py){
+    let best=-1, bd=1e9;
+    const R = 20; // 命中容差（逻辑像素）
+    for(const s of state.level.stars){
+      const dx=px-s.px, dy=py-s.py, d=Math.hypot(dx,dy);
+      if(d<bd && d<R+ (s.role==='sleep'?6:0)){bd=d; best=s.idx;}
+    }
+    return best;
+  }
+
+  function onDown(cx,cy){
+    audioInit();
+    if(AC && AC.state==='suspended') AC.resume();
+    if(state.phase!=='play') return;
+    const s = starAt(cx,cy);
+    if(s<0) return;
+    const st = state.level.stars[s];
+    if(state.selected<0){
+      state.selected = s; updateHint(); return;
+    }
+    if(state.selected===s){ state.selected=-1; updateHint(); return; }
+    const a=state.selected, b=s;
+    const dx=state.level.stars[a].px-state.level.stars[b].px;
+    const dy=state.level.stars[a].py-state.level.stars[b].py;
+    const dist=Math.hypot(dx,dy);
+    if(dist > reachPx()+2){
+      // 太远：轻晃被选项
+      state.level.stars[a].shake = 0.4;
+      return;
+    }
+    // 已存在则忽略
+    if(state.edges.some(e=>(e.a===a&&e.b===b)||(e.a===b&&e.b===a))){ state.selected=-1; updateHint(); return; }
+    state.edges.push({a,b});
+    // 揭示睡星
+    [a,b].forEach(i=>{ if(state.level.stars[i].role==='sleep') state.level.stars[i].awake=true; });
+    buildAdj();
+    // 即时反馈：目标星音调
+    playNote(noteForStar(state.level.stars[b]));
+    if(state.level.stars[b].role==='sleep' || state.level.stars[a].role==='sleep'){
+      // 揭示音稍低一档装饰
+      playNote(noteForStar(state.level.stars[b])*0.5, (AC?AC.currentTime:0)+0.05);
+    }
+    state.selected=-1; updateHint();
+    checkWin();
+  }
+
+  function checkWin(){
+    const path = bfs(state.adj, 0, 1);
+    if(path){
+      state.phase='win';
+      state.winPath = path; state.winT=0; state.winShown=false;
+      state.selected=-1; updateHint();
+    }
+  }
+
+  cv.addEventListener('pointerdown', e=>{
+    e.preventDefault();
+    const r = cv.getBoundingClientRect();
+    onDown(e.clientX-r.left, e.clientY-r.top);
+  });
+
+  // ---------- 渲染 ----------
+  let bgStars=[];
+  function initBg(){
+    bgStars = [];
+    for(let i=0;i<90;i++) bgStars.push({x:Math.random(),y:Math.random(),r:Math.random()*1.2+0.3,p:Math.random()*6.28});
+  }
+  function draw(){
+    // 背景
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#0a0f20'); g.addColorStop(1,'#05070f');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 远景微星
+    for(const s of bgStars){
+      const a = 0.25+0.25*Math.sin(state.time*1.3+s.p);
+      ctx.fillStyle='rgba(180,205,255,'+a.toFixed(3)+')';
+      ctx.beginPath(); ctx.arc(s.x*W, s.y*H, s.r, 0, 6.2832); ctx.fill();
+    }
+    const RP = reachPx();
+
+    // 选中星的可达圈 + 可连高亮
+    if(state.selected>=0){
+      const sel=state.level.stars[state.selected];
+      ctx.strokeStyle='rgba(159,208,255,0.18)'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.arc(sel.px,sel.py,RP,0,6.2832); ctx.stroke();
+      for(const s of state.level.stars){
+        if(s.idx===sel.idx) continue;
+        const dx=s.px-sel.px, dy=s.py-sel.py;
+        if(dx*dx+dy*dy<=RP*RP){
+          ctx.fillStyle='rgba(159,208,255,0.10)';
+          ctx.beginPath(); ctx.arc(s.px,s.py,16,0,6.2832); ctx.fill();
+        }
+      }
+    }
+
+    // 连线（带流动光点）
+    for(const e of state.edges){
+      const A=state.level.stars[e.a], B=state.level.stars[e.b];
+      if(!A||!B) continue;
+      const grad=ctx.createLinearGradient(A.px,A.py,B.px,B.py);
+      grad.addColorStop(0,'rgba(159,208,255,0.55)');
+      grad.addColorStop(0.5,'rgba(200,225,255,0.85)');
+      grad.addColorStop(1,'rgba(159,208,255,0.55)');
+      ctx.strokeStyle=grad; ctx.lineWidth=2.4; ctx.lineCap='round';
+      ctx.shadowColor='rgba(159,208,255,0.6)'; ctx.shadowBlur=10;
+      ctx.beginPath(); ctx.moveTo(A.px,A.py); ctx.lineTo(B.px,B.py); ctx.stroke();
+      ctx.shadowBlur=0;
+      // 流动脉冲
+      const tp = (state.time*0.35)%1;
+      const px=A.px+(B.px-A.px)*tp, py=A.py+(B.py-A.py)*tp;
+      ctx.fillStyle='rgba(255,255,255,0.9)';
+      ctx.beginPath(); ctx.arc(px,py,2.4,0,6.2832); ctx.fill();
+    }
+
+    // 胜利动画：起点之光沿路回家
+    let comet=null;
+    if(state.phase==='win' && state.winPath.length>1){
+      const seg = state.winT; // 0..len-1
+      const i = Math.min(Math.floor(seg), state.winPath.length-2);
+      const f = seg-Math.floor(seg);
+      const A=state.level.stars[state.winPath[i]], B=state.level.stars[state.winPath[i+1]];
+      if(!A||!B){ comet=null; }
+      else comet = {x:A.px+(B.px-A.px)*f, y:A.py+(B.py-A.py)*f};
+    }
+
+    // 星体
+    for(const s of state.level.stars){
+      let rBase = s.role==='source'?9 : s.role==='home'?11 : 7;
+      if(s.role==='sleep' && !s.awake) rBase = 5;
+      const tw = 0.85+0.15*Math.sin(state.time*2+s.idx);
+      let col, glow;
+      if(s.role==='source'){ col='#e08a6a'; glow='rgba(224,138,106,0.9)'; }
+      else if(s.role==='home'){ col='#C4553B'; glow='rgba(196,85,59,0.95)'; }
+      else if(s.role==='sleep' && !s.awake){ col='#5a6a96'; glow='rgba(90,106,150,0.4)'; }
+      else { col='#cfe6ff'; glow='rgba(159,208,255,0.7)'; }
+      const r = rBase*(s.shake? (1+0.18*Math.sin(state.time*40)) : 1);
+      // 光晕
+      const rg=ctx.createRadialGradient(s.px,s.py,0,s.px,s.py,r*3.4);
+      rg.addColorStop(0,glow); rg.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.globalAlpha = (s.role==='sleep'&&!s.awake)?0.5:tw;
+      ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(s.px,s.py,r*3.4,0,6.2832); ctx.fill();
+      ctx.globalAlpha=1;
+      // 核心
+      ctx.fillStyle=col; ctx.beginPath(); ctx.arc(s.px,s.py,r,0,6.2832); ctx.fill();
+      // 选中环
+      if(state.selected===s.idx){
+        ctx.strokeStyle='rgba(255,255,255,0.9)'; ctx.lineWidth=2;
+        ctx.beginPath(); ctx.arc(s.px,s.py,r+6,0,6.2832); ctx.stroke();
+      }
+      // 标签
+      if(s.role==='source'||s.role==='home'){
+        ctx.fillStyle='rgba(255,255,255,0.85)'; ctx.font='12px sans-serif';
+        ctx.textAlign='center';
+        ctx.fillText(s.role==='source'?'起':'归', s.px, s.py - r - 8);
+      }
+      if(s.shake) s.shake = Math.max(0, s.shake-0.016);
+    }
+
+    // 彗星拖尾
+    if(comet){
+      const rg=ctx.createRadialGradient(comet.x,comet.y,0,comet.x,comet.y,22);
+      rg.addColorStop(0,'rgba(255,240,220,0.95)'); rg.addColorStop(1,'rgba(255,240,220,0)');
+      ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(comet.x,comet.y,22,0,6.2832); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(comet.x,comet.y,4,0,6.2832); ctx.fill();
+    }
+  }
+
+  // ---------- 主循环 ----------
+  let last=performance.now();
+  function loop(now){
+    const dt=Math.min(0.05,(now-last)/1000); last=now; state.time+=dt;
+    // 漂移更新
+    for(const s of state.level.stars){
+      if(s.drift){
+        s.bx = s.nx + s.drift.ax*Math.sin(state.time*s.drift.sp + s.drift.ph);
+        s.by = s.ny + s.drift.ay*Math.cos(state.time*s.drift.sp*0.9 + s.drift.ph);
+        s.px = rect.x + s.bx*rect.w;
+        s.py = rect.y + s.by*rect.h;
+      }
+    }
+    if(state.phase==='win'){
+      state.winT += dt*2.2;
+      if(state.winT >= state.winPath.length-1 && !state.winShown){
+        showResult();
+      }
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- 结算 ----------
+  function showResult(){
+    state.winShown=true;
+    const used = state.winPath.length-1;
+    const par = state.level.par;
+    let stars = used<=par?3 : used<=par+2?2 : 1;
+    // 彩蛋：所有星都被用到
+    const allUsed = state.level.stars.every(s=>s.deg>0);
+    const prev = state.best[state.levelNum];
+    if(!prev || stars>prev.stars || (stars===prev.stars && used<prev.edges)){
+      state.best[state.levelNum] = {stars, edges:used};
+      saveBest();
+    }
+    document.getElementById('best').textContent = (state.best[state.levelNum].stars)+'★ / '+state.best[state.levelNum].edges+'线';
+    document.getElementById('rstars').textContent = '★★★☆☆☆'.slice(3-stars,6-stars).replace(/☆/g,'').padEnd(0)+ '★★★'.slice(0,stars) + '☆☆☆'.slice(0,3-stars);
+    // 简单直观：直接构造
+    document.getElementById('rstars').textContent = '★'.repeat(stars)+'☆'.repeat(3-stars);
+    const lines = ['灯连成河，你也到了。','星子都亮了，夜就静了。','路不必最短，亮着就好。','你把光，一一接上了。'];
+    document.getElementById('rline').textContent = allUsed? '星河圆满 · 一颗未落。' : lines[Math.min(3,(state.levelNum-1)%4)];
+    document.getElementById('rsub').textContent = '用了 '+used+' 条线（最优 '+par+'）'+(allUsed?' · 隐藏：满天星':'');
+    // 旋律（沿胜利路径的音）
+    const mel = document.getElementById('rmelody'); mel.innerHTML='';
+    const names=['C','D','E','G','A','C','D','E','G','A'];
+    state.winPath.forEach((idx,k)=>{
+      const sIdx = Math.max(0,Math.min(9,Math.round((1-state.level.stars[idx].ny)*9)));
+      const d=document.createElement('span'); d.className='note'; d.textContent=names[sIdx];
+      mel.appendChild(d);
+      if(AC) playNote(SCALE[sIdx], AC.currentTime + k*0.18);
+    });
+    document.getElementById('nextBtn').style.display = state.levelNum<12? 'block':'none';
+    document.getElementById('result').style.display='flex';
+  }
+
+  // ---------- 按钮 ----------
+  document.getElementById('resetBtn').onclick=()=>startLevel(state.levelNum);
+  document.getElementById('muteBtn').onclick=()=>{
+    muted=!muted; localStorage.setItem(LS_MUTE, muted?'1':'0');
+    if(master) master.gain.value = muted?0:0.5;
+    document.getElementById('muteBtn').textContent = muted?'🔇':'♪';
+    document.getElementById('muteBtn').style.color = muted?'#9fb0d6':'';
+  };
+  if(muted) document.getElementById('muteBtn').textContent='🔇';
+  document.getElementById('replayBtn').onclick=()=>startLevel(state.levelNum);
+  document.getElementById('nextBtn').onclick=()=>{ if(state.levelNum<12) startLevel(state.levelNum+1); };
+  document.getElementById('lvBtn').onclick=()=>openLevelSelect();
+  function openLevelSelect(){
+    const grid=document.getElementById('lvgrid'); grid.innerHTML='';
+    for(let i=1;i<=12;i++){
+      const c=document.createElement('div');
+      c.className='lvcell'+(i<=state.maxUnlocked?'':' lock');
+      const b=state.best[i];
+      c.innerHTML='<div>'+i+'</div>'+(b?'<div class="st">'+b.stars+'★</div>':'<div class="st">&nbsp;</div>');
+      if(i<=state.maxUnlocked) c.onclick=()=>startLevel(i);
+      grid.appendChild(c);
+    }
+    document.getElementById('lvmask').style.display='flex';
+  }
+  document.getElementById('lvmask').onclick=(e)=>{ if(e.target.id==='lvmask') document.getElementById('lvmask').style.display='none'; };
+
+  // ---------- 启动 ----------
+  window.addEventListener('resize', layout);
+  loadBest();
+  initBg();
+  startLevel(1);
+  requestAnimationFrame(loop);
+
+  // 测试钩子（仅自动化冒烟用，不影响正常游玩）
+  window.__SW = {state, onDown, startLevel, bfs, layout, fullAdj};
+})();
+</script>
+</body>
+</html>

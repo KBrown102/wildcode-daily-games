@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>数独 · 一格一定</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f3efe6;
+    color: #3a3a40;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 14px 10px 28px;
+    touch-action: manipulation;
+  }
+  #app { width: 100%; max-width: 540px; }
+  #hud { margin-bottom: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #titleRow { justify-content: space-between; margin-bottom: 8px; }
+  #title { font-size: 19px; font-weight: 700; letter-spacing: 1px; }
+  #title small { display: block; font-size: 11px; font-weight: 400; color: #9a958a; margin-top: 2px; letter-spacing: 0; }
+  .iconbtn {
+    border: none; background: #e7e1d4; color: #5a554b; border-radius: 10px;
+    width: 38px; height: 38px; font-size: 17px; cursor: pointer; transition: background .15s;
+  }
+  .iconbtn:active { background: #d8d1c1; }
+  .diffs { gap: 6px; margin-bottom: 8px; }
+  .diffbtn {
+    flex: 1 1 auto; min-width: 60px; border: none; border-radius: 10px; padding: 8px 4px;
+    background: #e7e1d4; color: #5a554b; font-size: 14px; cursor: pointer; transition: all .15s;
+  }
+  .diffbtn.active { background: #6b7fd7; color: #fff; font-weight: 700; }
+  .diffbtn:active { transform: scale(0.97); }
+  .stats { justify-content: space-between; font-size: 13px; color: #7a766c; }
+  .stats b { color: #4a463e; font-weight: 700; }
+  #mistakes { color: #c9625e; }
+  #board-wrap { position: relative; width: 100%; display: flex; justify-content: center; }
+  canvas { display: block; border-radius: 12px; box-shadow: 0 6px 22px rgba(90,80,60,.14); touch-action: none; }
+  #pad { margin-top: 14px; display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; }
+  .num {
+    border: none; border-radius: 10px; padding: 14px 0; background: #fffaf2;
+    color: #3b5bdb; font-size: 20px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 2px 0 #e3dccd; transition: all .1s;
+  }
+  .num:active { transform: translateY(2px); box-shadow: 0 0 0 #e3dccd; }
+  .num.done { opacity: .35; }
+  #ctl { margin-top: 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .ctlbtn {
+    border: none; border-radius: 10px; padding: 12px 0; background: #e7e1d4;
+    color: #5a554b; font-size: 14px; cursor: pointer; transition: all .15s;
+  }
+  .ctlbtn.active { background: #f0c674; color: #6a4f12; font-weight: 700; }
+  .ctlbtn:active { transform: scale(0.97); }
+  #hint { background: #dfe7d8; color: #4d6b3a; }
+  #overlay {
+    position: absolute; inset: 0; display: none; flex-direction: column;
+    justify-content: center; align-items: center; gap: 14px;
+    background: rgba(245,242,234,.86); border-radius: 12px; text-align: center;
+  }
+  #overlay.show { display: flex; }
+  #ovMsg { font-size: 22px; font-weight: 700; color: #4a463e; }
+  #ovSub { font-size: 13px; color: #8a867c; max-width: 80%; }
+  #againBtn {
+    border: none; border-radius: 12px; padding: 12px 26px; background: #6b7fd7;
+    color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div class="row" id="titleRow">
+      <div id="title">数独 · 一格一定<small>点格子，再点数字。笔记帮你记候选，提示不羞耻。</small></div>
+      <button class="iconbtn" id="muteBtn" title="声音">♪</button>
+    </div>
+    <div class="row diffs" id="diffRow">
+      <button class="diffbtn active" data-d="easy">简单</button>
+      <button class="diffbtn" data-d="medium">普通</button>
+      <button class="diffbtn" data-d="hard">困难</button>
+      <button class="diffbtn" data-d="expert">专家</button>
+    </div>
+    <div class="row stats">
+      <span>用时 <b id="timer">00:00</b></span>
+      <span id="best">最佳 --:--</span>
+      <span id="mistakes"></span>
+    </div>
+  </div>
+  <div id="board-wrap">
+    <canvas id="board"></canvas>
+    <div id="overlay">
+      <div id="ovMsg">完成</div>
+      <div id="ovSub"></div>
+      <button id="againBtn">再来一局</button>
+    </div>
+  </div>
+  <div id="pad"></div>
+  <div id="ctl">
+    <button class="ctlbtn" id="notesBtn">笔记</button>
+    <button class="ctlbtn" id="eraseBtn">擦除</button>
+    <button class="ctlbtn" id="hintBtn">提示</button>
+    <button class="ctlbtn" id="newBtn">新局</button>
+  </div>
+</div>
+<script>
+(function(){
+  'use strict';
+
+  // ---------------- 数独核心 ----------------
+  function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=(Math.random()*(i+1))|0; const t=a[i]; a[i]=a[j]; a[j]=t; } return a; }
+
+  function canPlace(b, idx, v){
+    const r=(idx/9)|0, c=idx%9;
+    for(let i=0;i<9;i++){ if(b[r*9+i]===v) return false; if(b[i*9+c]===v) return false; }
+    const br=((r/3)|0)*3, bc=((c/3)|0)*3;
+    for(let i=0;i<3;i++) for(let j=0;j<3;j++) if(b[(br+i)*9+bc+j]===v) return false;
+    return true;
+  }
+
+  function genSolution(){
+    const b=new Array(81).fill(0);
+    function fill(pos){
+      if(pos===81) return true;
+      if(b[pos]!==0) return fill(pos+1);
+      const nums=shuffle([1,2,3,4,5,6,7,8,9]);
+      for(let k=0;k<9;k++){ const v=nums[k]; if(canPlace(b,pos,v)){ b[pos]=v; if(fill(pos+1)) return true; b[pos]=0; } }
+      return false;
+    }
+    fill(0);
+    return b;
+  }
+
+  // 带 MRV 启发的解计数（用于唯一性校验），limit 以内即返回
+  function countSolutions(b, limit){
+    let best=-1, bestCnt=10;
+    for(let i=0;i<81;i++){
+      if(b[i]!==0) continue;
+      let cnt=0;
+      for(let v=1;v<=9;v++) if(canPlace(b,i,v)) cnt++;
+      if(cnt===0) return 0;
+      if(cnt<bestCnt){ bestCnt=cnt; best=i; if(cnt===1) break; }
+    }
+    if(best===-1) return 1;
+    let total=0;
+    for(let v=1;v<=9;v++){
+      if(canPlace(b,best,v)){
+        b[best]=v;
+        total+=countSolutions(b, limit);
+        b[best]=0;
+        if(total>=limit) return total;
+      }
+    }
+    return total;
+  }
+
+  function makePuzzle(solution, givensTarget){
+    const puzzle=solution.slice();
+    const cells=shuffle([].concat(Array.from({length:81},(_,i)=>i)));
+    const toRemove=81-givensTarget;
+    let removed=0;
+    for(let ci=0; ci<cells.length; ci++){
+      if(removed>=toRemove) break;
+      const idx=cells[ci];
+      const backup=puzzle[idx];
+      if(backup===0) continue;
+      puzzle[idx]=0;
+      if(countSolutions(puzzle.slice(),2)!==1){ puzzle[idx]=backup; }
+      else removed++;
+    }
+    return puzzle;
+  }
+
+  function verifyValid(b){
+    for(let i=0;i<81;i++){
+      const v=b[i]; if(v===0) return false;
+      b[i]=0; const ok=canPlace(b,i,v); b[i]=v; if(!ok) return false;
+    }
+    return true;
+  }
+
+  // ---------------- 状态 ----------------
+  const DIFF = {
+    easy:   { name:'简单', givens:44 },
+    medium: { name:'普通', givens:34 },
+    hard:   { name:'困难', givens:30 },
+    expert: { name:'专家', givens:26 },
+  };
+  const state = {
+    diff:'easy', solution:null, board:null, given:null, notes:null,
+    selected:-1, notesMode:false, status:'playing',
+    startT:0, elapsed:0, mistakes:0, best:null, muted:false,
+  };
+
+  // ---------------- DOM ----------------
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const wrap = document.getElementById('board-wrap');
+  const elTimer = document.getElementById('timer');
+  const elBest = document.getElementById('best');
+  const elMist = document.getElementById('mistakes');
+  const elMute = document.getElementById('muteBtn');
+  const overlay = document.getElementById('overlay');
+  const ovMsg = document.getElementById('ovMsg');
+  const ovSub = document.getElementById('ovSub');
+
+  const COL = {
+    bg:'#fffaf2', cell:'#ffffff', sel:'#ffe8cc', peer:'#f4eee2',
+    same:'#d6e4ff', given:'#2b2b33', user:'#3b5bdb', conflict:'#e03131',
+    note:'#9aa0a6', thin:'#d9d2c4', thick:'#5a5347', border:'#3a352e',
+  };
+
+  // 数字盘
+  const pad = document.getElementById('pad');
+  const numBtns = [];
+  for(let n=1;n<=9;n++){
+    const b=document.createElement('button');
+    b.className='num'; b.dataset.n=String(n); b.textContent=String(n);
+    b.addEventListener('click', ()=>placeNumber(n));
+    pad.appendChild(b); numBtns.push(b);
+  }
+
+  document.getElementById('diffRow').querySelectorAll('[data-d]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('[data-d]').forEach(x=>x.classList.remove('active'));
+      btn.classList.add('active');
+      newGame(btn.dataset.d);
+    });
+  });
+  document.getElementById('notesBtn').addEventListener('click', toggleNotes);
+  document.getElementById('eraseBtn').addEventListener('click', erase);
+  document.getElementById('hintBtn').addEventListener('click', hint);
+  document.getElementById('newBtn').addEventListener('click', ()=>newGame(state.diff));
+  document.getElementById('againBtn').addEventListener('click', ()=>newGame(state.diff));
+  elMute.addEventListener('click', ()=>{ state.muted=!state.muted; elMute.textContent=state.muted?'✕':'♪'; elMute.style.color=state.muted?'#c9625e':''; });
+
+  canvas.addEventListener('pointerdown', e=>{
+    const rect=canvas.getBoundingClientRect();
+    const x=(e.clientX-rect.left)/rect.width*canvas.width;
+    const y=(e.clientY-rect.top)/rect.height*canvas.height;
+    const c=Math.floor(x/(canvas.width/9)), r=Math.floor(y/(canvas.height/9));
+    if(r>=0&&r<9&&c>=0&&c<9) selectCell(r*9+c);
+  });
+
+  window.addEventListener('keydown', e=>{
+    const k=e.key;
+    if(k>='1'&&k<='9'){ placeNumber(parseInt(k,10)); e.preventDefault(); return; }
+    if(k==='Backspace'||k==='Delete'||k==='0'){ erase(); e.preventDefault(); return; }
+    if(k==='n'||k==='N'){ toggleNotes(); return; }
+    if(k==='h'||k==='H'){ hint(); return; }
+    if(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'){
+      let idx = state.selected>=0?state.selected:40;
+      const r=(idx/9)|0, c=idx%9;
+      if(k==='ArrowUp') idx=(r>0?r-1:0)*9+c;
+      if(k==='ArrowDown') idx=(r<8?r+1:8)*9+c;
+      if(k==='ArrowLeft') idx=r*9+(c>0?c-1:0);
+      if(k==='ArrowRight') idx=r*9+(c<8?c+1:8);
+      selectCell(idx); e.preventDefault();
+    }
+  });
+  window.addEventListener('resize', resize);
+
+  // ---------------- 音效 ----------------
+  let actx=null;
+  function audio(){ if(!actx){ try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } return actx; }
+  const PENTA=[0,2,4,7,9];
+  function noteFreq(semi){ return 261.63*Math.pow(2, semi/12); }
+  function beep(freq,dur,type,vol){
+    if(state.muted) return; const a=audio(); if(!a) return;
+    const o=a.createOscillator(), g=a.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    g.gain.value=0; o.connect(g); g.connect(a.destination);
+    const t=a.currentTime; g.gain.linearRampToValueAtTime(vol||0.15, t+0.01); g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    o.start(t); o.stop(t+dur+0.03);
+  }
+  function sound(kind, v){
+    if(state.muted) return;
+    if(kind==='fill'){ const s=PENTA[(v-1)%5]+12; beep(noteFreq(s),0.16,'triangle',0.16); }
+    else if(kind==='select'){ beep(noteFreq(0),0.05,'sine',0.05); }
+    else if(kind==='note'){ beep(noteFreq(7),0.07,'sine',0.06); }
+    else if(kind==='erase'){ beep(noteFreq(-5),0.1,'sine',0.07); }
+    else if(kind==='conflict'){ beep(116,0.18,'sawtooth',0.11); }
+    else if(kind==='win'){ [0,4,7,12].forEach((s,i)=>setTimeout(()=>beep(noteFreq(s+12),0.3,'triangle',0.18), i*95)); }
+  }
+
+  // ---------------- 逻辑 ----------------
+  function loadBest(d){ try{ const v=localStorage.getItem('sudoku_best_'+d); return v?parseInt(v,10):null; }catch(e){ return null; } }
+  function saveBest(d,t){ try{ localStorage.setItem('sudoku_best_'+d, String(t)); }catch(e){} }
+
+  function newGame(diff, immediate){
+    if(diff) state.diff=diff;
+    state.status='playing'; state.selected=-1; state.notesMode=false;
+    state.mistakes=0; state.elapsed=0; state.startT=0;
+    document.getElementById('notesBtn').classList.remove('active');
+    hideOverlay();
+    const doGen=()=>{
+      const sol=genSolution();
+      const puz=makePuzzle(sol, DIFF[state.diff].givens);
+      state.solution=sol; state.board=puz.slice();
+      state.given=puz.map(v=>v!==0);
+      state.notes=puz.map(()=>[]);
+      state.best=loadBest(state.diff);
+      hideOverlay(); updateHud(); draw();
+    };
+    if(immediate){ doGen(); }
+    else { showOverlay('生成中…',''); setTimeout(doGen, 20); }
+  }
+
+  function selectCell(idx){ state.selected=idx; sound('select'); draw(); }
+
+  function startTimerMaybe(){ if(state.startT===0) state.startT=Date.now(); }
+
+  function clearPeerNotes(idx, v){
+    const r=(idx/9)|0, c=idx%9;
+    for(let i=0;i<9;i++){
+      rmNote(r*9+i, v); rmNote(i*9+c, v);
+    }
+    const br=((r/3)|0)*3, bc=((c/3)|0)*3;
+    for(let i=0;i<3;i++) for(let j=0;j<3;j++) rmNote((br+i)*9+bc+j, v);
+  }
+  function rmNote(idx, v){ const s=state.notes[idx]; if(!s) return; const p=s.indexOf(v); if(p>=0) s.splice(p,1); }
+
+  function placeNumber(v){
+    if(state.status!=='playing') return;
+    const idx=state.selected;
+    if(idx<0) return;
+    if(state.given[idx]) return;
+    if(state.notesMode){
+      if(state.board[idx]!==0) return;
+      const s=state.notes[idx]; const p=s.indexOf(v);
+      if(p>=0) s.splice(p,1); else s.push(v);
+      sound('note'); draw(); return;
+    }
+    if(v===0){ erase(); return; }
+    state.board[idx]=v; state.notes[idx]=[];
+    clearPeerNotes(idx, v);
+    startTimerMaybe();
+    if(v!==state.solution[idx]){ state.mistakes++; sound('conflict'); }
+    else sound('fill', v);
+    if(isFull() && isCorrect()) winGame();
+    draw(); updateHud();
+  }
+
+  function erase(){
+    if(state.status!=='playing') return;
+    const idx=state.selected;
+    if(idx<0 || state.given[idx]) return;
+    state.board[idx]=0; state.notes[idx]=[];
+    startTimerMaybe(); sound('erase'); draw(); updateHud();
+  }
+
+  function toggleNotes(){
+    state.notesMode=!state.notesMode;
+    document.getElementById('notesBtn').classList.toggle('active', state.notesMode);
+  }
+
+  function hint(){
+    if(state.status!=='playing') return;
+    let idx=state.selected;
+    if(idx<0 || state.given[idx] || state.board[idx]===state.solution[idx]){
+      const empties=[];
+      for(let i=0;i<81;i++) if(!state.given[i] && state.board[i]!==state.solution[i]) empties.push(i);
+      if(!empties.length) return;
+      idx=empties[(Math.random()*empties.length)|0];
+    }
+    state.board[idx]=state.solution[idx]; state.notes[idx]=[];
+    state.given[idx]=true; // 提示锁定的格子不可再改
+    state.selected=idx; startTimerMaybe();
+    if(isFull() && isCorrect()) winGame();
+    sound('fill', state.solution[idx]); draw(); updateHud();
+  }
+
+  function isFull(){ for(let i=0;i<81;i++) if(state.board[i]===0) return false; return true; }
+  function isCorrect(){ for(let i=0;i<81;i++) if(state.board[i]!==state.solution[i]) return false; return true; }
+
+  function conflictSet(){
+    const cs=new Set();
+    for(let i=0;i<81;i++){
+      const v=state.board[i]; if(v===0) continue;
+      const r=(i/9)|0, c=i%9;
+      for(let k=0;k<9;k++){
+        const ri=r*9+k; if(ri!==i && state.board[ri]===v){ cs.add(i); cs.add(ri); }
+        const ci=k*9+c; if(ci!==i && state.board[ci]===v){ cs.add(i); cs.add(ci); }
+      }
+      const br=((r/3)|0)*3, bc=((c/3)|0)*3;
+      for(let a=0;a<3;a++) for(let b=0;b<3;b++){ const j=(br+a)*9+bc+b; if(j!==i && state.board[j]===v){ cs.add(i); cs.add(j); } }
+    }
+    return cs;
+  }
+
+  function winGame(){
+    state.status='win';
+    if(state.startT>0) state.elapsed=Date.now()-state.startT;
+    const t=state.elapsed;
+    let rec=false;
+    if(state.best==null || t<state.best){ state.best=t; saveBest(state.diff,t); rec=true; }
+    sound('win');
+    showOverlay('完成 · '+fmt(t), rec?'新纪录！':'把这局的最佳用时留下了');
+    updateHud();
+  }
+
+  // ---------------- 渲染 ----------------
+  function resize(){
+    const css=Math.min(wrap.clientWidth, 540);
+    const dpr=window.devicePixelRatio||1;
+    canvas.style.width=css+'px'; canvas.style.height=css+'px';
+    canvas.width=Math.max(2, Math.round(css*dpr));
+    canvas.height=Math.max(2, Math.round(css*dpr));
+    draw();
+  }
+
+  function draw(){
+    if(!state.board){ return; }
+    const W=canvas.width, H=canvas.height, cell=W/9;
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle=COL.bg; ctx.fillRect(0,0,W,H);
+    const sel=state.selected;
+    const selR=sel>=0?(sel/9|0):-1, selC=sel>=0?sel%9:-1;
+    const selVal=sel>=0?state.board[sel]:0;
+    const conflicts=conflictSet();
+    const lw=Math.max(1, W/540);
+    for(let i=0;i<81;i++){
+      const r=(i/9)|0, c=i%9, x=c*cell, y=r*cell;
+      let bg=COL.cell;
+      if(sel>=0){
+        if(i===sel) bg=COL.sel;
+        else if(r===selR||c===selC||(((r/3|0)===((selR/3)|0))&&((c/3|0)===((selC/3)|0)))) bg=COL.peer;
+        if(selVal!==0 && state.board[i]===selVal) bg=COL.same;
+      }
+      ctx.fillStyle=bg; ctx.fillRect(x,y,cell+0.5,cell+0.5);
+      const v=state.board[i];
+      if(v!==0){
+        ctx.fillStyle = state.given[i]?COL.given:(conflicts.has(i)?COL.conflict:COL.user);
+        ctx.font='700 '+Math.floor(cell*0.56)+'px system-ui, sans-serif';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillText(String(v), x+cell/2, y+cell/2+cell*0.02);
+      } else if(state.notes[i] && state.notes[i].length){
+        ctx.fillStyle=COL.note; ctx.font=Math.floor(cell*0.22)+'px system-ui, sans-serif';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        for(const n of state.notes[i]){
+          const nr=((n-1)/3|0), nc=(n-1)%3;
+          ctx.fillText(String(n), x+cell*(0.2+nc*0.3), y+cell*(0.22+nr*0.3));
+        }
+      }
+    }
+    ctx.strokeStyle=COL.thin; ctx.lineWidth=lw;
+    for(let i=1;i<9;i++){ if(i%3===0) continue;
+      ctx.beginPath(); ctx.moveTo(i*cell,0); ctx.lineTo(i*cell,H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,i*cell); ctx.lineTo(W,i*cell); ctx.stroke();
+    }
+    ctx.strokeStyle=COL.thick; ctx.lineWidth=lw*2.2;
+    for(let i=0;i<=9;i+=3){
+      ctx.beginPath(); ctx.moveTo(i*cell,0); ctx.lineTo(i*cell,H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,i*cell); ctx.lineTo(W,i*cell); ctx.stroke();
+    }
+    ctx.strokeStyle=COL.border; ctx.lineWidth=lw*3.2; ctx.strokeRect(0,0,W,H);
+  }
+
+  function fmt(ms){ const s=Math.floor(ms/1000); const m=Math.floor(s/60); const ss=s%60; return (m<10?'0':'')+m+':'+(ss<10?'0':'')+ss; }
+  function updateTimerText(){
+    if(state.status==='playing' && state.startT>0) state.elapsed=Date.now()-state.startT;
+    elTimer.textContent=fmt(state.elapsed);
+  }
+  function updateHud(){
+    updateTimerText();
+    elBest.textContent='最佳 '+(state.best!=null?fmt(state.best):'--:--');
+    elMist.textContent = state.mistakes>0 ? ('错误 '+state.mistakes) : '';
+    const counts=[0,0,0,0,0,0,0,0,0,0];
+    for(let i=0;i<81;i++){ const v=state.board[i]; if(v>0) counts[v]++; }
+    for(let n=1;n<=9;n++){ numBtns[n-1].classList.toggle('done', counts[n]>=9); }
+  }
+
+  function showOverlay(msg, sub){ ovMsg.textContent=msg; ovSub.textContent=sub||''; overlay.classList.add('show'); }
+  function hideOverlay(){ overlay.classList.remove('show'); }
+
+  function loop(){ updateTimerText(); requestAnimationFrame(loop); }
+
+  // ---------------- 测试钩子 ----------------
+  window.__GAME = {
+    newGame:newGame, placeNumber:placeNumber, selectCell:selectCell, erase:erase,
+    hint:hint, toggleNotes:toggleNotes,
+    solution:()=>state.solution, board:()=>state.board, given:()=>state.given,
+    isFull:isFull, isCorrect:isCorrect, getStatus:()=>state.status,
+    conflicts:conflictSet, unique:()=>countSolutions(state.board.slice(),2)===1,
+    verify:()=>verifyValid(state.solution),
+    fillSolution(){ for(let i=0;i<81;i++){ state.board[i]=state.solution[i]; state.notes[i]=[]; } state.status='win'; },
+    state:()=>state,
+  };
+
+  // ---------------- 启动 ----------------
+  resize();
+  newGame('easy');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

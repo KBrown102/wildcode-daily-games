@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>星漩 · Star Vortex</title>
+<style>
+  :root{
+    --bg:#060a1c; --ink:#e9eefc; --dim:#9fb0d8; --yellow:#ffd95a; --good:#8fd3c7; --miss:#e0897f;
+    --glass:rgba(10,18,46,.55); --line:rgba(255,217,90,.35);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  /* ---- HUD ---- */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5;
+    padding:env(safe-area-inset-top,10px) 14px 14px;display:flex;flex-direction:column;justify-content:space-between}
+  .row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .panel{background:var(--glass);border:1px solid var(--line);border-radius:14px;
+    padding:8px 12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    box-shadow:0 4px 22px rgba(0,0,0,.35)}
+  .lab{font-size:11px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase}
+  .val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+  #comboBox{text-align:center}
+  #combo{font-size:34px;font-weight:800;color:var(--yellow);line-height:1;text-shadow:0 0 16px rgba(255,217,90,.55)}
+  #mult{font-size:13px;color:var(--dim)}
+  #resoWrap{width:120px}
+  #resoBar{height:8px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:5px}
+  #resoFill{height:100%;width:0%;border-radius:6px;
+    background:linear-gradient(90deg,#8fd3c7,#ffd95a);transition:width .12s linear}
+  #resoShield{font-size:11px;color:var(--yellow);margin-top:3px;height:13px}
+  #progWrap{width:min(420px,70vw);margin:0 auto}
+  #progBar{height:6px;border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden}
+  #progFill{height:100%;width:0%;background:var(--yellow);border-radius:6px}
+  #progName{text-align:center;font-size:12px;color:var(--dim);margin-bottom:5px;letter-spacing:.08em}
+  #btnMute{pointer-events:auto;cursor:pointer;user-select:none}
+
+  /* ---- on-screen direction pads (mobile) ---- */
+  #pads{position:fixed;inset:0;z-index:6;pointer-events:none;display:none}
+  .pad{position:absolute;width:30%;height:30%;pointer-events:auto;display:flex;align-items:center;justify-content:center;
+    font-size:13px;color:rgba(233,238,252,.0);border-radius:18px}
+  .pad:active{background:radial-gradient(circle,rgba(255,217,90,.18),transparent 70%)}
+  #padU{top:6%;left:35%} #padD{bottom:6%;left:35%} #padL{top:35%;left:4%} #padR{top:35%;right:4%}
+
+  /* ---- screens ---- */
+  .screen{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:18px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 35%,rgba(20,34,80,.72),rgba(6,10,28,.92));
+    backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+  .hidden{display:none!important}
+  .title{font-size:clamp(34px,9vw,68px);font-weight:800;letter-spacing:.06em;
+    background:linear-gradient(180deg,#fff4cf,#ffd95a 60%,#f4a259);
+    -webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 0 40px rgba(255,217,90,.25)}
+  .sub{color:var(--dim);font-size:14px;max-width:560px;line-height:1.7}
+  .chartList{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;max-width:760px}
+  .card{pointer-events:auto;cursor:pointer;width:200px;background:var(--glass);border:1px solid var(--line);
+    border-radius:16px;padding:16px;transition:transform .15s,border-color .15s;text-align:left}
+  .card:hover{transform:translateY(-4px);border-color:var(--yellow)}
+  .card h3{margin:0 0 4px;font-size:19px;color:var(--yellow)}
+  .card .meta{font-size:12px;color:var(--dim);line-height:1.6}
+  .card .best{margin-top:8px;font-size:12px;color:var(--ink)}
+  .btn{pointer-events:auto;cursor:pointer;background:linear-gradient(180deg,#ffd95a,#f4a259);color:#241202;
+    border:none;border-radius:12px;padding:11px 26px;font-size:15px;font-weight:700;letter-spacing:.04em;
+    box-shadow:0 6px 20px rgba(244,162,89,.35)}
+  .btn.ghost{background:var(--glass);color:var(--ink);border:1px solid var(--line)}
+  .rating{font-size:clamp(78px,22vw,150px);font-weight:900;line-height:.9;
+    text-shadow:0 0 50px rgba(255,217,90,.4)}
+  .stat{display:flex;gap:26px;flex-wrap:wrap;justify-content:center;color:var(--dim);font-size:14px}
+  .stat b{display:block;color:var(--ink);font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+  .fc{display:inline-block;margin-top:6px;padding:4px 14px;border-radius:20px;font-size:13px;font-weight:700;
+    background:linear-gradient(90deg,#8fd3c7,#ffd95a);color:#14213a}
+  .hint{font-size:12px;color:var(--dim);letter-spacing:.04em}
+  .keys{color:var(--yellow);font-weight:700}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="row">
+    <div class="panel"><div class="lab">分数 SCORE</div><div class="val" id="score">0</div></div>
+    <div class="panel" id="comboBox"><div id="combo">0</div><div id="mult">x1.0</div></div>
+    <div class="panel" style="text-align:right"><div class="lab">准度 ACC</div><div class="val" id="acc">100%</div>
+      <div id="btnMute" style="margin-top:4px;font-size:12px;color:var(--dim)">🔊 声音</div></div>
+  </div>
+  <div class="row" style="align-items:flex-end">
+    <div class="panel" id="resoWrap"><div class="lab">调律 RESONANCE</div>
+      <div id="resoBar"><div id="resoFill"></div></div><div id="resoShield"></div></div>
+    <div id="progWrap" style="flex:1">
+      <div id="progName">—</div><div id="progBar"><div id="progFill"></div></div>
+    </div>
+    <div style="width:120px"></div>
+  </div>
+</div>
+
+<div id="pads">
+  <div class="pad" id="padU">上</div><div class="pad" id="padD">下</div>
+  <div class="pad" id="padL">左</div><div class="pad" id="padR">右</div>
+</div>
+
+<!-- MENU -->
+<div id="menu" class="screen">
+  <div class="title">星漩</div>
+  <div class="sub">梵高星空下的节奏游戏。四道光臂自夜空伸向中央的月环，星点顺着光臂旋入——
+    <span class="keys">方向键 / WASD</span> 或 <span class="keys">点击对应方位</span>，在星点抵达光环的瞬间按下。
+    越准连击越高，调律满可挡一次失误。</div>
+  <div class="chartList" id="chartList"></div>
+  <div class="hint">提示：跟着音乐节拍走，<span class="keys">PERFECT</span> 比 <span class="keys">GOOD</span> 分更高；漏拍不会扣分，只是断了连击。</div>
+</div>
+
+<!-- RESULT -->
+<div id="result" class="screen hidden">
+  <div class="rating" id="rating">S</div>
+  <div class="stat">
+    <div>分数<b id="rScore">0</b></div>
+    <div>最大连击<b id="rCombo">0</b></div>
+    <div>准度<b id="rAcc">0%</b></div>
+    <div>PERFECT<b id="rPerf">0</b></div>
+  </div>
+  <div id="rFC"></div>
+  <div class="sub" id="rLine" style="max-width:430px"></div>
+  <div style="display:flex;gap:14px">
+    <button class="btn" id="btnRetry">再来一次</button>
+    <button class="btn ghost" id="btnBack">选曲</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ======================= 配置 =======================
+  var ARMS = 4;
+  var ARM_ANGLE = [-Math.PI/2, Math.PI/2, Math.PI, 0]; // 0上 1下 2左 3右
+  var ARM_NAME  = ['上','下','左','右'];
+  var SCALE = [261.63, 329.63, 392.00, 523.25]; // C4 E4 G4 C5 —— 臂0~3
+  var PERFECT_MS = 62, GOOD_MS = 138;
+  var TRAVEL_DEFAULT = 1.75; // 星点从出生到光环所需的秒数
+  var DPR_CAP = 2.6;
+
+  // ======================= 状态 =======================
+  var S = {
+    phase:'menu', chartIdx:0, chart:null,
+    score:0, combo:0, maxCombo:0, perfect:0, good:0, miss:0,
+    resonance:0, shield:false, fc:true, saved:0,
+    notes:[], now:0, testTime:null,
+    audioStart:0, perfStart:0, useAudio:false,
+    effects:[], shake:0, lastJudgeText:'', lastJudgeColor:'#fff',
+    best:loadBest()
+  };
+
+  // ======================= 谱面生成 =======================
+  function genChart(cfg){
+    var spb = 60/cfg.bpm, notes=[];
+    for(var b=0;b<cfg.beats;b++){
+      var ev = cfg.plan(b, cfg.beats);
+      if(!ev) continue;
+      for(var k=0;k<ev.length;k++){
+        notes.push({ t: cfg.lead + (b+ev[k].off)*spb, arm: ev[k].arm, judged:false, result:null });
+      }
+    }
+    notes.sort(function(a,b){return a.t-b.t;});
+    for(var i=0;i<notes.length;i++) notes[i].pitch = SCALE[notes[i].arm];
+    cfg.notes = notes;
+    cfg.duration = cfg.lead + cfg.beats*spb + 1.7;
+    cfg.travel = cfg.travel || TRAVEL_DEFAULT;
+    return cfg;
+  }
+
+  var CHARTS = [
+    genChart({ name:'晨星 · Morning Star', desc:'舒缓入门 · BPM 90',
+      bpm:90, beats:64, lead:2.2, travel:1.95,
+      plan:function(b){ if(b<8) return null;
+        var a=[{off:0,arm:b%4}];
+        if(b>=8 && b%16===0) a.push({off:0,arm:(b+2)%4});
+        return a; } }),
+    genChart({ name:'流火 · Flowing Fire', desc:'渐入佳境 · BPM 112',
+      bpm:112, beats:96, lead:2.0, travel:1.6,
+      plan:function(b){ if(b<4) return null;
+        var a=[{off:0,arm:b%4}];
+        if(b>=48 && b%2===0) a.push({off:0.5,arm:(b+1)%4});      // 后半段八分音
+        if(b>=8 && b%16===8) a.push({off:0,arm:(b+2)%4});        // 双押
+        return a; } }),
+    genChart({ name:'星漩 · Star Vortex', desc:'高速绽放 · BPM 132',
+      bpm:132, beats:128, lead:2.0, travel:1.5,
+      plan:function(b){ if(b<4) return null;
+        var a=[{off:0,arm:b%4}];
+        if(b>=32) a.push({off:0.5,arm:(b+1)%4});                  // 中段起八分
+        if(b>=80 && b%2===0){ a.push({off:0.25,arm:(b+2)%4}); a.push({off:0.75,arm:(b+3)%4}); } // 高潮十六分
+        if(b>=8 && b%8===0) a.push({off:0,arm:(b+2)%4});         // 双押
+        return a; } })
+  ];
+
+  // ======================= 音频（渐进增强，离线/无音频不报错） =======================
+  var actx=null, master=null, bedTimer=null, bedBeat=0, bedNext=0, bedSpb=0;
+  function ensureAudio(){
+    if(actx) return true;
+    if(typeof window==='undefined') return false;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return false;
+    try{
+      actx = new AC();
+      master = actx.createGain(); master.gain.value = 0.9; master.connect(actx.destination);
+      return true;
+    }catch(e){ actx=null; return false; }
+  }
+  function tone(freq, t, dur, type, gain, filt){
+    if(!actx) return;
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type=type||'triangle'; o.frequency.value=freq;
+    var node=o;
+    if(filt){ var f=actx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=filt; o.connect(f); node=f; }
+    node.connect(g); g.connect(master);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(gain, t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    o.start(t); o.stop(t+dur+0.02);
+  }
+  function playHit(pitch, perfect){
+    if(!actx) return;
+    var t=actx.currentTime, g = perfect?0.5:0.3;
+    tone(pitch, t, perfect?0.5:0.32, 'sine', g, 0);
+    tone(pitch*2, t, perfect?0.35:0.22, 'sine', g*0.5, 0);
+    if(perfect) tone(pitch*3, t, 0.18, 'sine', g*0.22, 0);
+  }
+  function playMiss(){
+    if(!actx) return;
+    var t=actx.currentTime;
+    tone(110, t, 0.18, 'square', 0.18, 600);
+  }
+  function startBed(chart){
+    if(!actx) return;
+    stopBed();
+    bedSpb = 60/chart.bpm; bedBeat=0;
+    bedNext = S.audioStart + chart.lead - bedSpb; // 从 lead 前一拍起铺底
+    bedTimer = setInterval(function(){
+      if(S.phase!=='playing' || !actx){ return; }
+      while(bedNext < actx.currentTime + 0.25){
+        var bb = bedBeat;
+        // 软垫和弦：每 4 拍一次
+        if(bb%4===0){
+          tone(130.81, bedNext, bedSpb*3.6, 'sawtooth', 0.06, 700); // C3
+          tone(196.00, bedNext, bedSpb*3.6, 'sawtooth', 0.05, 700); // G3
+          tone(261.63, bedNext, bedSpb*3.6, 'sawtooth', 0.045, 900); // C4
+        }
+        // 琶音：每拍一个点，随拍流动
+        var deg = SCALE[(bb)%SCALE.length];
+        tone(deg, bedNext, 0.32, 'triangle', 0.10, 2200);
+        bedNext += bedSpb; bedBeat++;
+        if(bedNext > S.audioStart + chart.duration) { stopBed(); break; }
+      }
+    }, 25);
+  }
+  function stopBed(){ if(bedTimer){ clearInterval(bedTimer); bedTimer=null; } }
+
+  // ======================= 时钟 =======================
+  function now(){
+    if(S.testTime!=null) return S.testTime;
+    if(S.useAudio && actx && actx.state==='running') return actx.currentTime - S.audioStart;
+    return (typeof performance!=='undefined'?performance.now():Date.now())/1000 - S.perfStart;
+  }
+
+  // ======================= 谱面控制 =======================
+  function startChart(idx){
+    S.chartIdx = idx; S.chart = CHARTS[idx];
+    S.phase='playing';
+    S.score=0; S.combo=0; S.maxCombo=0; S.perfect=0; S.good=0; S.miss=0;
+    S.resonance=0; S.shield=false; S.fc=true; S.saved=0;
+    // 复制 notes（带每局判定态）
+    S.notes = S.chart.notes.map(function(n){return {t:n.t, arm:n.arm, pitch:n.pitch, judged:false, result:null};});
+    S.effects=[]; S.shake=0;
+    S.perfStart = (typeof performance!=='undefined'?performance.now():Date.now())/1000;
+    S.useAudio = false;
+    if(ensureAudio()){
+      try{ if(actx.state==='suspended') actx.resume(); }catch(e){}
+      S.audioStart = actx.currentTime; S.useAudio = true;
+      startBed(S.chart);
+    }
+    S.now = 0;
+    if(typeof document!=='undefined'){ showHUD(true); $('menu').classList.add('hidden'); $('result').classList.add('hidden'); }
+  }
+  function endChart(){
+    S.phase='result'; stopBed();
+    var total = S.notes.length;
+    var acc = total? (S.perfect + S.good*0.5)/total*100 : 0;
+    var rating = acc>=95?'S':acc>=88?'A':acc>=78?'B':acc>=65?'C':'D';
+    // 持久化最佳
+    var rec = S.best[S.chartIdx] || {score:0,acc:0,combo:0,fc:false};
+    var improved=false;
+    if(S.score>rec.score){ rec.score=S.score; improved=true; }
+    if(acc>rec.acc) rec.acc=acc;
+    if(S.maxCombo>rec.combo) rec.combo=S.maxCombo;
+    if(S.fc) rec.fc=true;
+    S.best[S.chartIdx]=rec; saveBest();
+    if(typeof document!=='undefined') showResult(rating, acc, improved);
+  }
+
+  // ======================= 判定 =======================
+  function press(arm){
+    if(S.phase!=='playing') return;
+    var t = now();
+    var best=null, bestDt=1e9;
+    for(var i=0;i<S.notes.length;i++){
+      var n=S.notes[i];
+      if(n.judged || n.arm!==arm) continue;
+      var dt=Math.abs(n.t - t);
+      if(dt<bestDt){ bestDt=dt; best=n; }
+    }
+    if(!best || bestDt > GOOD_MS/1000) return; // 空敲不罚
+    var errMs = (t - best.t)*1000;
+    var perfect = Math.abs(errMs) <= PERFECT_MS;
+    judge(best, perfect?'perfect':'good');
+  }
+  function judge(note, kind){
+    note.judged=true; note.result=kind;
+    if(kind==='miss'){
+      // 调律护盾可救一次
+      if(S.shield){
+        S.shield=false; S.resonance=0; S.saved++;
+        note.result='good'; S.good++; S.combo++;
+        addScore(100); addResonance(3);
+        fx(note.arm,'GOOD · 护盾','#8fd3c7');
+        if(actx) playHit(note.pitch,false);
+        return;
+      }
+      S.miss++; S.combo=0; S.fc=false; addResonance(-12);
+      fx(note.arm,'MISS','#e0897f'); S.shake=Math.min(S.shake+6,14);
+      if(actx) playMiss();
+      return;
+    }
+    if(kind==='perfect'){ S.perfect++; addResonance(8); }
+    else { S.good++; addResonance(3); }
+    S.combo++; if(S.combo>S.maxCombo) S.maxCombo=S.combo;
+    addScore(kind==='perfect'?300:100);
+    fx(note.arm, kind==='perfect'?'PERFECT':'GOOD', kind==='perfect'?'#ffe9a8':'#8fd3c7');
+    if(actx) playHit(note.pitch, kind==='perfect');
+  }
+  function addScore(base){ S.score += Math.round(base * comboMult()); }
+  function comboMult(){ return 1 + Math.min(S.combo,50)*0.04; }
+  function addResonance(d){
+    S.resonance = Math.max(0, Math.min(100, S.resonance+d));
+    if(S.resonance>=100 && !S.shield){ S.shield=true; S.resonance=100; }
+  }
+
+  function update(dt){
+    S.now = now();
+    // 自动漏判
+    for(var i=0;i<S.notes.length;i++){
+      var n=S.notes[i];
+      if(!n.judged && S.now > n.t + GOOD_MS/1000){ judge(n,'miss'); }
+    }
+    // 特效推进
+    for(var j=S.effects.length-1;j>=0;j--){
+      var e=S.effects[j]; e.life-=dt;
+      e.x+=e.vx*dt; e.y+=e.vy*dt; e.vy+=e.g*dt;
+      if(e.life<=0) S.effects.splice(j,1);
+    }
+    if(S.shake>0) S.shake=Math.max(0,S.shake-dt*40);
+    // 结束判定
+    if(S.now > S.chart.duration){ endChart(); }
+  }
+
+  // ======================= 特效 =======================
+  function fx(arm, text, color){
+    var a=ARM_ANGLE[arm];
+    var x=cx+Math.cos(a)*R_hit, y=cy+Math.sin(a)*R_hit;
+    S.effects.push({type:'text',x:x,y:y-10,text:text,color:color,life:0.7,vy:-34,g:0,vx:0});
+    var n=arm===2||arm===3?10:10;
+    for(var i=0;i<n;i++){
+      var ang=Math.random()*Math.PI*2, sp=40+Math.random()*120;
+      S.effects.push({type:'p',x:x,y:y,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp,g:160,
+        life:0.5+Math.random()*0.4, color:color, r:1.5+Math.random()*2.5});
+    }
+    S.effects.push({type:'ring',x:x,y:y,life:0.45,color:color});
+  }
+
+  // ======================= 渲染 =======================
+  var cv, ctx, W=0, H=0, cx=0, cy=0, DPR=1, R_hit=0, R_spawn=0, bg=null, stars=[], swirls=[];
+  function resize(){
+    if(!cv) return;
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(DPR_CAP, window.devicePixelRatio||1);
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';   // 仅写 style + backing，绝不碰 clientWidth
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    cx=W/2; cy=H/2;
+    R_hit = Math.min(W,H)*0.17;
+    R_spawn = Math.min(W,H)*0.47;
+    buildBackground();
+  }
+  function rng(seed){ var s=seed>>>0; return function(){ s=(s*1664525+1013904223)>>>0; return s/4294967296; }; }
+  function buildBackground(){
+    bg = document.createElement('canvas'); bg.width=W; bg.height=H;
+    var b=bg.getContext('2d');
+    var g=b.createRadialGradient(cx,cy*0.8,40,cx,cy,Math.max(W,H)*0.75);
+    g.addColorStop(0,'#13245c'); g.addColorStop(0.5,'#0a1230'); g.addColorStop(1,'#05081a');
+    b.fillStyle=g; b.fillRect(0,0,W,H);
+    // 旋涡笔触
+    var r=rng(20261021);
+    swirls=[];
+    for(var i=0;i<26;i++){
+      var a0=r()*Math.PI*2, rad=Math.min(W,H)*(0.18+r()*0.4), sw=0.6+r()*1.6, dir=r()<0.5?1:-1;
+      var col = ['#1b3a8f','#2746a6','#1f7a86','#3a2f6e'][Math.floor(r()*4)];
+      b.save(); b.translate(cx,cy); b.rotate(a0);
+      b.strokeStyle=col; b.globalAlpha=0.10+0.10*r(); b.lineWidth=2+r()*5;
+      b.beginPath();
+      for(var t=0;t<=1;t+=0.04){
+        var rr=rad*t, aa=dir*sw*t*Math.PI;
+        var x=Math.cos(aa)*rr, y=Math.sin(aa)*rr;
+        if(t===0) b.moveTo(x,y); else b.lineTo(x,y);
+      }
+      b.stroke(); b.restore();
+      swirls.push({a0:a0,rad:rad,sw:sw,dir:dir,col:col,al:0.06+0.10*r(),lw:2+r()*5});
+    }
+    // 星点
+    stars=[];
+    for(var s=0;s<150;s++){
+      var x=r()*W, y=r()*H, rr=0.6+r()*1.8, ph=r()*Math.PI*2;
+      stars.push({x:x,y:y,r:rr,ph:ph,sp:0.6+r()*1.4});
+      var gg=b.createRadialGradient(x,y,0,x,y,rr*4);
+      gg.addColorStop(0,'rgba(255,233,168,'+(0.5+r()*0.4)+')'); gg.addColorStop(1,'rgba(255,233,168,0)');
+      b.fillStyle=gg; b.beginPath(); b.arc(x,y,rr*4,0,Math.PI*2); b.fill();
+    }
+    // 月
+    var mx=W*0.5, my=H*0.5, mr=R_hit*1.15;
+    var mg=b.createRadialGradient(mx,my,2,mx,my,mr*2.2);
+    mg.addColorStop(0,'rgba(255,233,168,0.55)'); mg.addColorStop(0.45,'rgba(255,217,90,0.20)');
+    mg.addColorStop(1,'rgba(255,217,90,0)');
+    b.fillStyle=mg; b.beginPath(); b.arc(mx,my,mr*2.2,0,Math.PI*2); b.fill();
+  }
+  function drawStar(x,y,r,rot,color,glow){
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+    if(glow){ ctx.shadowColor=color; ctx.shadowBlur=glow; }
+    ctx.fillStyle=color; ctx.beginPath();
+    for(var i=0;i<5;i++){
+      var a=-Math.PI/2 + i*2*Math.PI/5;
+      ctx.lineTo(Math.cos(a)*r, Math.sin(a)*r);
+      var a2=a+Math.PI/5;
+      ctx.lineTo(Math.cos(a2)*r*0.45, Math.sin(a2)*r*0.45);
+    }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  function render(){
+    if(!ctx) return;
+    ctx.clearRect(0,0,W,H);
+    ctx.save();
+    if(S.shake>0){ ctx.translate((Math.random()-0.5)*S.shake,(Math.random()-0.5)*S.shake); }
+    // 背景
+    if(bg) ctx.drawImage(bg,0,0,W,H);
+    // 旋转旋涡层
+    var tsec = (S.now||0);
+    ctx.save(); ctx.translate(cx,cy); ctx.globalCompositeOperation='lighter';
+    for(var w=0;w<swirls.length;w++){ var s=swirls[w];
+      ctx.save(); ctx.rotate(s.a0 + tsec*0.04*s.dir);
+      ctx.strokeStyle=s.col; ctx.globalAlpha=s.al; ctx.lineWidth=s.lw;
+      ctx.beginPath();
+      for(var tt=0;tt<=1;tt+=0.05){ var rr=s.rad*tt, aa=s.dir*s.sw*tt*Math.PI;
+        var x=Math.cos(aa)*rr, y=Math.sin(aa)*rr; if(tt===0)ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+      ctx.stroke(); ctx.restore();
+    }
+    ctx.restore();
+
+    // 光臂 + 光环
+    for(var a=0;a<ARMS;a++){
+      var ang=ARM_ANGLE[a];
+      // 臂轨迹（淡）
+      ctx.save(); ctx.globalCompositeOperation='lighter';
+      var grad=ctx.createLinearGradient(cx,cy,cx+Math.cos(ang)*R_spawn,cy+Math.sin(ang)*R_spawn);
+      grad.addColorStop(0,'rgba(255,217,90,0.0)'); grad.addColorStop(0.35,'rgba(255,217,90,0.16)');
+      grad.addColorStop(1,'rgba(143,211,199,0.04)');
+      ctx.strokeStyle=grad; ctx.lineWidth=R_hit*0.36; ctx.lineCap='round';
+      ctx.beginPath(); ctx.moveTo(cx+Math.cos(ang)*R_hit*0.9, cy+Math.sin(ang)*R_hit*0.9);
+      ctx.lineTo(cx+Math.cos(ang)*R_spawn, cy+Math.sin(ang)*R_spawn); ctx.stroke();
+      // 该臂当前是否有临近星点 → 微亮提示
+      var near=false;
+      for(var i=0;i<S.notes.length;i++){ var n=S.notes[i]; if(n.judged||n.arm!==a) continue;
+        var ds=(n.t-S.now)/S.chart.travel; if(ds>-0.18 && ds<0.5){ near=true; break; } }
+      ctx.restore();
+    }
+    // 中央光环
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    var pulse=0.5+0.5*Math.sin(tsec*4);
+    ctx.strokeStyle='rgba(255,233,168,'+(0.5+0.3*pulse)+')'; ctx.lineWidth=3;
+    ctx.shadowColor='#ffe9a8'; ctx.shadowBlur=18+pulse*14;
+    ctx.beginPath(); ctx.arc(cx,cy,R_hit,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+
+    // 星点
+    if(S.chart){
+      for(var k=0;k<S.notes.length;k++){
+        var nt=S.notes[k]; if(nt.judged) continue;
+        var s=(nt.t - S.now)/S.chart.travel; // 0=光环 1=出生
+        if(s>1.25 || s<-0.22) continue;
+        var rad=R_hit + s*(R_spawn-R_hit);
+        var x=cx+Math.cos(ARM_ANGLE[nt.arm])*rad, y=cy+Math.sin(ARM_ANGLE[nt.arm])*rad;
+        var sc=0.7+0.5*Math.max(0,1-Math.abs(s)); // 近环更大
+        var alpha = s>1? (1.25-s)/0.25 : 1;
+        var a2=Math.max(0,Math.min(1,alpha));
+        // 深色底衬，保证星点在亮环前也清晰
+        ctx.save(); ctx.globalAlpha=a2*0.8; ctx.fillStyle='rgba(8,14,34,0.75)';
+        ctx.beginPath(); ctx.arc(x,y,R_hit*0.16*sc*1.75,0,Math.PI*2); ctx.fill(); ctx.restore();
+        ctx.globalAlpha=a2;
+        drawStar(x,y, R_hit*0.16*sc, tsec*1.5+nt.arm, '#ffe27a', 16);
+        ctx.globalAlpha=1;
+        // 接近光环的高亮圈
+        if(s>-0.18 && s<0.16){ ctx.save(); ctx.globalCompositeOperation='lighter';
+          ctx.strokeStyle='rgba(255,233,168,0.8)'; ctx.lineWidth=2;
+          ctx.beginPath(); ctx.arc(x,y,R_hit*0.16*sc+4,0,Math.PI*2); ctx.stroke(); ctx.restore(); }
+      }
+    }
+
+    // 特效
+    for(var e=0;e<S.effects.length;e++){ var ef=S.effects[e];
+      if(ef.type==='p'){ ctx.save(); ctx.globalCompositeOperation='lighter';
+        ctx.globalAlpha=Math.max(0,ef.life*1.6); ctx.fillStyle=ef.color;
+        ctx.beginPath(); ctx.arc(ef.x,ef.y,ef.r,0,Math.PI*2); ctx.fill(); ctx.restore(); }
+      else if(ef.type==='ring'){ var p=1-ef.life/0.45; ctx.save(); ctx.globalCompositeOperation='lighter';
+        ctx.globalAlpha=Math.max(0,ef.life/0.45); ctx.strokeStyle=ef.color; ctx.lineWidth=3;
+        ctx.beginPath(); ctx.arc(ef.x,ef.y,R_hit*0.2+p*R_hit*0.7,0,Math.PI*2); ctx.stroke(); ctx.restore(); }
+      else if(ef.type==='text'){ ctx.save(); ctx.globalAlpha=Math.max(0,Math.min(1,ef.life*1.4));
+        ctx.font='700 18px system-ui,sans-serif'; ctx.textAlign='center'; ctx.fillStyle=ef.color;
+        ctx.shadowColor=ef.color; ctx.shadowBlur=10; ctx.fillText(ef.text,ef.x,ef.y); ctx.restore(); }
+    }
+    ctx.restore();
+
+    // 倒计时
+    if(S.phase==='playing' && S.now < S.chart.lead-0.05){
+      var cd=Math.ceil(S.chart.lead - S.now);
+      ctx.save(); ctx.textAlign='center'; ctx.fillStyle='rgba(255,233,168,0.9)';
+      ctx.font='800 '+Math.floor(R_hit*1.4)+'px system-ui,sans-serif';
+      ctx.shadowColor='#ffd95a'; ctx.shadowBlur=30; ctx.fillText(cd, cx, cy+R_hit*0.5); ctx.restore();
+    }
+  }
+
+  // ======================= HUD / 屏幕 =======================
+  function $(id){ return document.getElementById(id); }
+  function showHUD(on){ $('hud').classList.toggle('hidden', !on); }
+  function updateHUD(){
+    if(S.phase!=='playing' && S.phase!=='result') return;
+    $('score').textContent = S.score;
+    $('combo').textContent = S.combo;
+    $('mult').textContent = 'x'+comboMult().toFixed(1);
+    var judged=S.perfect+S.good+S.miss;
+    var acc = judged? (S.perfect+S.good*0.5)/judged*100 : 100;
+    $('acc').textContent = Math.round(acc)+'%';
+    $('resoFill').style.width = S.resonance+'%';
+    $('resoShield').textContent = S.shield? '✦ 护盾就绪' : '';
+    var prog = S.chart? Math.max(0,Math.min(1, S.now/S.chart.duration)) : 0;
+    $('progFill').style.width = (prog*100)+'%';
+    if(S.chart) $('progName').textContent = S.chart.name;
+  }
+  function showResult(rating, acc, improved){
+    showHUD(false);
+    $('rating').textContent = rating;
+    $('rating').style.color = rating==='S'?'#ffd95a':rating==='A'?'#8fd3c7':rating==='B'?'#bfe3ff':'#e9eefc';
+    $('rScore').textContent = S.score;
+    $('rCombo').textContent = S.maxCombo;
+    $('rAcc').textContent = Math.round(acc)+'%';
+    $('rPerf').textContent = S.perfect;
+    $('rFC').innerHTML = S.fc? '<span class="fc">Full Combo 全连达成</span>' : '';
+    $('rLine').textContent = improved? '新纪录！今晚的星河，由你点亮。'
+      : '今晚的星河，由你点亮。'+(S.fc?' 而且一次都没漏。':'');
+    $('result').classList.remove('hidden');
+  }
+  function buildMenu(){
+    var list=$('chartList'); list.innerHTML='';
+    for(var i=0;i<CHARTS.length;i++){
+      (function(i){
+        var c=CHARTS[i], rec=S.best[i]||{score:0,acc:0,combo:0,fc:false};
+        var d=document.createElement('div'); d.className='card';
+        d.innerHTML='<h3>'+c.name+'</h3><div class="meta">'+c.desc+'<br>'+c.notes.length+' 个星点 · 时长 '+Math.round(c.duration)+'s</div>'+
+          '<div class="best">最佳 '+rec.score+(rec.fc?' · FC':'')+'</div>';
+        d.addEventListener('click', function(){ startChart(i); });
+        list.appendChild(d);
+      })(i);
+    }
+  }
+
+  // ======================= 输入 =======================
+  function onKey(e){
+    var k=e.key.toLowerCase();
+    var arm=-1;
+    if(k==='arrowup'||k==='w') arm=0;
+    else if(k==='arrowdown'||k==='s') arm=1;
+    else if(k==='arrowleft'||k==='a') arm=2;
+    else if(k==='arrowright'||k==='d') arm=3;
+    if(arm>=0){ e.preventDefault(); press(arm); }
+  }
+  function onPointer(e){
+    if(S.phase!=='playing') return;
+    if(e.target && e.target.classList && e.target.classList.contains('pad')) return; // 由 pad 处理
+    var rect=cv.getBoundingClientRect();
+    var px=(e.clientX!=null?e.clientX:e.touches&&e.touches[0].clientX)-rect.left;
+    var py=(e.clientY!=null?e.clientY:e.touches&&e.touches[0].clientY)-rect.top;
+    var dx=px-cx, dy=py-cy;
+    if(Math.hypot(dx,dy) < R_hit*0.7) return; // 中心区域不算
+    var ang=Math.atan2(dy,dx);
+    var best=0, bd=1e9;
+    for(var a=0;a<ARMS;a++){ var d=Math.abs(angDiff(ang,ARM_ANGLE[a])); if(d<bd){bd=d;best=a;} }
+    press(best);
+  }
+  function angDiff(a,b){ var d=a-b; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI; return d; }
+
+  // ======================= 持久化 =======================
+  function loadBest(){
+    var def={}; for(var i=0;i<3;i++) def[i]={score:0,acc:0,combo:0,fc:false};
+    try{ if(typeof localStorage!=='undefined'){ var v=localStorage.getItem('starvortex.v1');
+      if(v){ var o=JSON.parse(v); if(o&&o.charts) return o.charts; } } }catch(e){}
+    return def;
+  }
+  function saveBest(){
+    try{ if(typeof localStorage!=='undefined'){ localStorage.setItem('starvortex.v1', JSON.stringify({charts:S.best, muted:S.muted})); } }catch(e){}
+  }
+
+  // ======================= 启动 =======================
+  var S_muted=false; S.muted=S_muted;
+  function boot(){
+    cv=$('cv'); ctx=cv.getContext('2d');
+    resize();
+    window.addEventListener('resize', resize);
+    if('ontouchstart' in window || navigator.maxTouchPoints>0){ $('pads').style.display='block'; }
+    // pads
+    [['padU',0],['padD',1],['padL',2],['padR',3]].forEach(function(p){
+      $(p[0]).addEventListener('pointerdown', function(e){ e.preventDefault(); press(p[1]); });
+    });
+    cv.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    $('btnMute').addEventListener('click', function(){
+      S.muted=!S.muted; if(S.muted && actx) actx.suspend(); else if(actx) actx.resume();
+      $('btnMute').textContent = S.muted? '🔇 静音' : '🔊 声音'; saveBest();
+    });
+    $('btnRetry').addEventListener('click', function(){ startChart(S.chartIdx); });
+    $('btnBack').addEventListener('click', function(){ S.phase='menu'; showHUD(false);
+      $('result').classList.add('hidden'); buildMenu(); $('menu').classList.remove('hidden'); });
+    // 初始静音态
+    if(S.muted){ $('btnMute').textContent='🔇 静音'; }
+    buildMenu();
+    // 主循环
+    var last=0;
+    function frame(ts){
+      if(!last) last=ts;
+      var dt=Math.min(0.05,(ts-last)/1000); last=ts;
+      if(S.phase==='playing') update(dt);
+      render(); updateHUD();
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ======================= 测试接口（无头 harness 用） =======================
+  var API = {
+    startChart:startChart, update:update, press:press, endChart:endChart,
+    setTime:function(t){ S.testTime=t; }, getTime:function(){ return now(); },
+    getState:function(){ var total=S.notes.length;
+      return {phase:S.phase, score:S.score, combo:S.combo, maxCombo:S.maxCombo,
+        perfect:S.perfect, good:S.good, miss:S.miss, resonance:S.resonance, shield:S.shield,
+        fc:S.fc, saved:S.saved, total:total,
+        acc: total? (S.perfect+S.good*0.5)/total*100 : 100,
+        duration: S.chart?S.chart.duration:0}; },
+    getNotes:function(){ return S.notes; },
+    getCharts:function(){ return CHARTS.map(function(c){return {name:c.name,notes:c.notes.length,duration:c.duration};}); },
+    setMuted:function(m){ S.muted=m; },
+    render:function(){ render(); },
+    resize:resize,
+    _S:S
+  };
+  if(typeof module!=='undefined' && module.exports) module.exports=API;
+  if(typeof window!=='undefined') window.SV=API;
+
+  // 浏览器启动（harness 中 __SV_NO_BOOT__ 为 true 时不自动启动）
+  if(typeof document!=='undefined' && !window.__SV_NO_BOOT__){ boot(); }
+
+})();
+</script>
+</body>
+</html>

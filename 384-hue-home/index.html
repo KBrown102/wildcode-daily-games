@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>归色 · Hue Home</title>
+<style>
+  :root{
+    --glass: rgba(255,255,255,.55);
+    --glass-stroke: rgba(255,255,255,.7);
+    --ink: #5a4a3a;
+    --ink-soft: rgba(90,74,58,.66);
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; overflow:hidden; }
+  body{
+    font-family: "PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);
+    background:#efe3d2;
+    user-select:none; -webkit-user-select:none; touch-action:none;
+  }
+  #stage{ position:fixed; inset:0; }
+  #cv{ display:block; width:100%; height:100%; }
+  /* ---------- HUD ---------- */
+  .hud{ position:fixed; pointer-events:none; }
+  .hud.top{
+    top:0; left:0; right:0; padding:max(10px,env(safe-area-inset-top)) 14px 0;
+    display:flex; justify-content:space-between; align-items:flex-start; gap:10px;
+  }
+  .panel{
+    pointer-events:auto;
+    background:var(--glass); backdrop-filter:blur(10px) saturate(1.2);
+    -webkit-backdrop-filter:blur(10px) saturate(1.2);
+    border:1px solid var(--glass-stroke); border-radius:16px;
+    padding:8px 13px; box-shadow:0 6px 22px rgba(120,90,60,.16);
+  }
+  .stat{ display:flex; flex-direction:column; line-height:1.15; }
+  .stat .k{ font-size:11px; color:var(--ink-soft); letter-spacing:.04em; }
+  .stat .v{ font-size:19px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .hud.bottom{
+    left:0; right:0; bottom:0; padding:0 14px max(12px,env(safe-area-inset-bottom));
+    display:flex; justify-content:center; gap:10px; flex-wrap:wrap;
+  }
+  .btn{
+    pointer-events:auto; cursor:pointer; border:none;
+    background:var(--glass); backdrop-filter:blur(10px) saturate(1.2);
+    -webkit-backdrop-filter:blur(10px) saturate(1.2);
+    border:1px solid var(--glass-stroke); border-radius:14px;
+    padding:9px 15px; font-size:14px; font-weight:600; color:var(--ink);
+    box-shadow:0 4px 16px rgba(120,90,60,.16); transition:transform .08s ease;
+  }
+  .btn:active{ transform:translateY(1px) scale(.98); }
+  .btn.icon{ padding:9px 12px; font-size:16px; }
+  /* ---------- overlays ---------- */
+  .overlay{
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    background:rgba(70,52,38,.34); backdrop-filter:blur(4px);
+    -webkit-backdrop-filter:blur(4px); z-index:20; padding:24px; text-align:center;
+  }
+  .overlay.show{ display:flex; }
+  html.autoshot .overlay{ display:none !important; }
+  .card{
+    background:rgba(255,251,245,.94); border:1px solid var(--glass-stroke);
+    border-radius:24px; padding:26px 26px 22px; max-width:380px; width:100%;
+    box-shadow:0 18px 50px rgba(90,60,40,.28);
+  }
+  .card h1{ margin:0 0 6px; font-size:30px; letter-spacing:.02em; }
+  .card .sub{ color:var(--ink-soft); font-size:14px; margin:0 0 16px; }
+  .card p{ color:var(--ink); font-size:14px; line-height:1.6; margin:10px 0 18px; }
+  .card .big{ font-size:42px; font-weight:800; margin:6px 0; color:#c8743f; }
+  .pill{ display:inline-block; background:rgba(200,116,63,.14); color:#b35f2e;
+    border-radius:999px; padding:3px 12px; font-size:12px; font-weight:700; margin:2px; }
+  .row{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+  .hidden{ display:none !important; }
+  .coll-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:14px 0; }
+  .coll-cell{ background:rgba(255,255,255,.6); border:1px solid var(--glass-stroke);
+    border-radius:12px; padding:8px 4px; font-size:12px; color:var(--ink-soft); }
+  .coll-cell b{ display:block; font-size:16px; color:var(--ink); }
+  .theme-row{ display:flex; gap:8px; justify-content:center; margin:10px 0 4px; }
+  .swatch{ width:34px; height:34px; border-radius:10px; border:2px solid rgba(255,255,255,.8);
+    box-shadow:0 2px 8px rgba(0,0,0,.12); cursor:pointer; }
+  .swatch.locked{ opacity:.32; cursor:default; }
+  .swatch.on{ outline:3px solid #c8743f; outline-offset:2px; }
+  .tip{ font-size:12px; color:var(--ink-soft); margin-top:8px; }
+  .credit{ position:fixed; right:10px; bottom:8px; font-size:11px; color:rgba(90,74,58,.4); pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<!-- top HUD -->
+<div class="hud top">
+  <div class="panel stat"><span class="k">关卡</span><span class="v" id="hLevel">1</span></div>
+  <div class="panel stat" style="text-align:center"><span class="k">步数</span><span class="v" id="hMoves">0</span></div>
+  <div class="panel stat" style="text-align:right"><span class="k">最佳</span><span class="v" id="hBest">第 0 关</span></div>
+</div>
+
+<!-- bottom HUD -->
+<div class="hud bottom">
+  <button class="btn" id="bUndo">↩ 撤销</button>
+  <button class="btn" id="bRestart">⟳ 重摆</button>
+  <button class="btn" id="bTheme">🌗 主题</button>
+  <button class="btn" id="bColl">📖 图鉴</button>
+  <button class="btn icon" id="bMute">🔊</button>
+</div>
+
+<!-- start overlay -->
+<div class="overlay show" id="ovStart">
+  <div class="card">
+    <h1>归色</h1>
+    <div class="sub">Hue Home · 把混在一起的颜色，各归各筒</div>
+    <p>点一个筒，再点另一个筒，就能把<b>同色</b>的球倒过去。<br>把每只筒都收拾成单色，这一关就归位了。<br>零失败、可随时撤销重摆——慢一点，也归得齐。</p>
+    <div class="row"><button class="btn" id="bStart" style="font-size:16px;padding:12px 28px">开始归色</button></div>
+    <div class="tip">桌面：鼠标点选 · 移动端：手指点选</div>
+  </div>
+</div>
+
+<!-- win overlay -->
+<div class="overlay" id="ovWin">
+  <div class="card">
+    <h1>归位啦 ✨</h1>
+    <div class="sub" id="winSub">第 1 关收拾整齐</div>
+    <div class="big" id="winMoves">0 步</div>
+    <p id="winNote">颜色各归各筒，看着就舒服。</p>
+    <div class="row"><button class="btn" id="bNext" style="font-size:16px;padding:12px 28px">下一关 →</button></div>
+  </div>
+</div>
+
+<!-- collection overlay -->
+<div class="overlay" id="ovColl">
+  <div class="card">
+    <h1>图鉴</h1>
+    <div class="sub">归色小屋的收藏</div>
+    <div class="coll-grid" id="collGrid"></div>
+    <div class="theme-row" id="themeRow"></div>
+    <div class="tip" id="collTip">过关越多，解锁越多温暖的主题。</div>
+    <div class="row"><button class="btn" id="bCollClose">回到小屋</button></div>
+  </div>
+</div>
+
+<div class="credit">归色 · Hue Home</div>
+
+<script>
+(function(){
+  "use strict";
+  // ===================== 配置 =====================
+  var CAP = 4;                       // 每筒容量
+  var MAX_COLORS = 6;                // 最大颜色数（控制屏幕密度）
+  var COLORS = [
+    {h:'#E8726B', n:'珊瑚红'}, {h:'#6BA8E8', n:'天空蓝'}, {h:'#86D49B', n:'薄荷绿'},
+    {h:'#F2C94C', n:'暖阳黄'}, {h:'#B18CD9', n:'薰衣草'}, {h:'#F0A868', n:'杏橙'}
+  ];
+  // 五声音阶频率（C 大调五声）
+  var PENTA = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25];
+  // 主题：背景渐变 + 木台色 + 球高光 + 解锁所需「累计通关数」
+  var THEMES = [
+    {name:'暖木', bg:['#f3e7d4','#e3cdb0'], wood:'#caa982', rim:'#b08f63', unlock:0},
+    {name:'薄荷', bg:['#e9f6ee','#cdebd9'], wood:'#a9c9b2', rim:'#86b094', unlock:8},
+    {name:'黄昏', bg:['#f7e6d8','#ecc6a6'], wood:'#d8a87e', rim:'#bb8554', unlock:20},
+    {name:'星夜', bg:['#2c2c52','#3d3a6c'], wood:'#4a4870', rim:'#373459', unlock:40, dark:true}
+  ];
+
+  // ===================== 持久化 =====================
+  function lsGet(k, d){ try{ var v=localStorage.getItem(k); return v===null?d:v; }catch(e){ return d; } }
+  function lsSet(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+  var best = parseInt(lsGet('dg_hue_best','0'),10) || 0;     // 已通关数（最高）
+  var themeChoice = parseInt(lsGet('dg_hue_theme','0'),10) || 0;
+  var muted = lsGet('dg_hue_muted','0') === '1';
+
+  // ===================== 画布 =====================
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var DPR = 1, W = 0, H = 0;          // CSS 像素尺寸
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2.6);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.max(1, Math.round(W*DPR));
+    cv.height = Math.max(1, Math.round(H*DPR));
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layout();
+  }
+
+  // ===================== 关卡生成（反向生成，保证可解） =====================
+  function rndI(a,b){ return a + Math.floor(Math.random()*(b-a+1)); }
+  function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i];a[i]=a[j];a[j]=t; } return a; }
+
+  function topColor(t){ return t.balls.length? t.balls[t.balls.length-1] : -1; }
+  function isUniform(t){ if(!t.balls.length) return true; var c=t.balls[0]; for(var i=1;i<t.balls.length;i++) if(t.balls[i]!==c) return false; return true; }
+  // 通关判定：每筒「空」或「满且单色」——颜色可能被拆到两支半满筒，那不算归位
+  function isComplete(t){ if(t.balls.length===0) return true; if(t.balls.length!==CAP) return false; var c=t.balls[0]; for(var i=1;i<t.balls.length;i++) if(t.balls[i]!==c) return false; return true; }
+  function isSolved(tubes){ for(var i=0;i<tubes.length;i++){ if(!isComplete(tubes[i])) return false; } return true; }
+
+  function genLevel(level){
+    var colors = Math.min(3 + Math.floor((level-1)/2), MAX_COLORS); // 3,3,4,4,5,5,6...
+    var empties = 2;
+    var tubes = [];
+    // 起点：colors 个满单色筒 + empties 个空筒
+    for(var c=0;c<colors;c++){ var t={balls:[]}; for(var k=0;k<CAP;k++) t.balls.push(c); tubes.push(t); }
+    for(var e=0;e<empties;e++) tubes.push({balls:[]});
+    // 反向打乱：从已解状态做随机合法移动，结果必然可解
+    var scramble = 14 + colors*4 + level*2;
+    var guard = 0;
+    while(guard++ < scramble*8){
+      var src = rndI(0, tubes.length-1);
+      if(!tubes[src].balls.length) continue;
+      var dst = rndI(0, tubes.length-1);
+      if(dst===src || tubes[dst].balls.length>=CAP) continue;
+      var tc = topColor(tubes[src]), td = topColor(tubes[dst]);
+      if(td!==-1 && td!==tc) continue;           // 仅空筒或同色顶可接收
+      tubes[dst].balls.push(tubes[src].balls.pop());
+      if(--scramble<=0) break;
+    }
+    // 确保非已解
+    var tries=0;
+    while(isSolved(tubes) && tries++<30){
+      var s=rndI(0,tubes.length-1), d=rndI(0,tubes.length-1);
+      if(s!==d && tubes[s].balls.length && tubes[d].balls.length<CAP){
+        var a=topColor(tubes[s]), b=topColor(tubes[d]);
+        if(b===-1||b===a){ tubes[d].balls.push(tubes[s].balls.pop()); }
+      }
+    }
+    return {tubes:tubes, colors:colors, empties:empties};
+  }
+
+  // ===================== 状态 =====================
+  var G = {
+    phase:'menu',            // menu | play | win
+    level:1,
+    tubes:[],
+    initTubes:[],            // 重摆用
+    selected:-1,
+    moves:0,
+    history:[],              // {from,to}
+    anim:null,               // 移动动画 {color,x0,y0,x1,y1,t,dur}
+    shake:{},                // tubeIndex -> 剩余抖动时间
+    time:0,
+    totalCleared: best,      // 累计通关（含历史最佳）
+    theme: 0
+  };
+  function curTheme(){
+    // 选最高已解锁主题与用户选择中较小的？这里：展示 themeChoice，但锁定未解锁的
+    var t = THEMES[themeChoice] || THEMES[0];
+    if((G.totalCleared) < t.unlock){ t = THEMES[0]; }
+    return t;
+  }
+
+  function startLevel(level){
+    var lv = genLevel(level);
+    G.level = level;
+    G.tubes = lv.tubes;
+    G.initTubes = JSON.parse(JSON.stringify(lv.tubes));
+    G.selected = -1; G.moves = 0; G.history = []; G.anim=null; G.shake={};
+    G.phase='play';
+    updateHUD();
+  }
+  function restartLevel(){ G.tubes = JSON.parse(JSON.stringify(G.initTubes)); G.selected=-1; G.moves=0; G.history=[]; G.anim=null; G.shake={}; updateHUD(); }
+
+  // ===================== 布局 =====================
+  var L = { tubes:[], ball:30, tubeW:46, tubeH:0, ox:0, oy:0 };
+  function layout(){
+    var N = G.tubes.length;
+    if(!N) return;
+    var availW = Math.min(W, 720) - 28;
+    var topPad = 70, botPad = 92;
+    var availH = H - topPad - botPad;
+    var perRow = N<=4 ? N : Math.ceil(N/2);
+    var rows = Math.ceil(N/perRow);
+    var gap = 16;
+    var tubeW = Math.min((availW - gap*(perRow-1))/perRow, 88);
+    var ball = Math.min(tubeW*0.74, 40);
+    var tubeH = ball*(CAP+0.7) + 14;
+    var rowGap = Math.min(28, (availH - tubeH*rows)/(rows+1));
+    L.ball = ball; L.tubeW = tubeW; L.tubeH = tubeH;
+    var totalH = tubeH*rows + rowGap*(rows-1);
+    var startY = topPad + Math.max(0,(availH - totalH)/2);
+    var totalW = perRow*tubeW + (perRow-1)*gap;
+    var startX = (W - totalW)/2;
+    L.tubes = [];
+    for(var i=0;i<N;i++){
+      var r = Math.floor(i/perRow), cI = i%perRow;
+      var cnt = (r===rows-1) ? (N - perRow*(rows-1)) : perRow;
+      var rowW = cnt*tubeW + (cnt-1)*gap;
+      var rowX = (W - rowW)/2;
+      var x = rowX + cI*(tubeW+gap);
+      var y = startY + r*(tubeH+rowGap);
+      L.tubes.push({x:x, y:y, w:tubeW, h:tubeH});
+    }
+    L.ox = 0; L.oy = 0;
+  }
+  function tubeRect(i){ return L.tubes[i]; }
+  function ballCenter(i, depth){ // depth: 0..len-1 from bottom
+    var r = L.tubes[i];
+    var cx = r.x + r.w/2;
+    var by = r.y + r.h - 8 - L.ball/2;   // 底部球中心
+    return {x:cx, y:by - depth*L.ball};
+  }
+
+  // ===================== 渲染 =====================
+  function rr(c,x,y,w,h,rad){ c.beginPath(); c.moveTo(x+rad,y); c.arcTo(x+w,y,x+w,y+h,rad); c.arcTo(x+w,y+h,x,y+h,rad); c.arcTo(x,y+h,x,y,rad); c.arcTo(x,y,x+w,y,rad); c.closePath(); }
+  function draw(){
+    if(L.tubes.length !== G.tubes.length) layout();   // 筒数变化（开局/重摆）后自愈布局
+    var t = curTheme();
+    // 背景
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, t.bg[0]); g.addColorStop(1, t.bg[1]);
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    if(t.dark){ ctx.fillStyle='rgba(255,255,255,.04)'; }
+    // 木台
+    var boardY = (L.tubes.length? L.tubes[0].y - 22 : H/2);
+    var boardX = 14, boardW = W-28, boardH = (L.tubes.length? (L.tubes[L.tubes.length-1].y + L.tubes[L.tubes.length-1].h + 22) - (L.tubes[0].y-22) : 120);
+    if(boardH<40) boardH=120;
+    ctx.save();
+    rr(ctx, boardX, boardY, boardW, boardH, 22);
+    ctx.fillStyle = t.wood; ctx.globalAlpha=.92; ctx.fill(); ctx.globalAlpha=1;
+    ctx.lineWidth=2; ctx.strokeStyle=t.rim; ctx.stroke();
+    ctx.restore();
+
+    var ink = t.dark ? 'rgba(255,255,255,.92)' : 'rgba(90,74,58,.85)';
+    // 筒与球
+    for(var i=0;i<G.tubes.length;i++){
+      var r = L.tubes[i];
+      var sh = G.shake[i]||0;
+      var sx = sh>0 ? Math.sin(G.time*40)*sh*6 : 0;
+      ctx.save(); ctx.translate(sx,0);
+      // 筒（玻璃）
+      rr(ctx, r.x, r.y, r.w, r.h, r.w*0.42);
+      ctx.fillStyle = t.dark ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.34)';
+      ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = t.dark ? 'rgba(255,255,255,.45)' : 'rgba(255,255,255,.85)';
+      ctx.stroke();
+      // 筒内阴影底
+      ctx.save(); rr(ctx, r.x+3, r.y+3, r.w-6, r.h-6, r.w*0.4); ctx.clip();
+      // 球
+      var len = G.tubes[i].balls.length;
+      for(var d=0; d<len; d++){
+        if(G.anim && G.anim.from===i && d===len-1) continue; // 正在移动的不在此画
+        var p = ballCenter(i,d);
+        var lift = (G.selected===i && d===len-1) ? -14 : 0;
+        drawBall(p.x, p.y+lift, L.ball*0.46, G.tubes[i].balls[d], t);
+      }
+      ctx.restore();
+      ctx.restore();
+      // 选中高亮
+      if(G.selected===i){
+        ctx.save(); rr(ctx, r.x-3, r.y-3, r.w+6, r.h+6, r.w*0.46);
+        ctx.lineWidth=3; ctx.strokeStyle='#c8743f'; ctx.globalAlpha=.9; ctx.stroke(); ctx.restore();
+      }
+    }
+    // 移动中的球
+    if(G.anim){
+      var a=G.anim, k=Math.min(1, a.t/a.dur);
+      var x = a.x0 + (a.x1-a.x0)*k;
+      var y = a.y0 + (a.y1-a.y0)*k - Math.sin(k*Math.PI)*Math.max(40, L.ball*1.4);
+      drawBall(x, y, L.ball*0.46, a.color, t);
+    }
+    // 提示文字
+    ctx.fillStyle = ink; ctx.font='600 13px "PingFang SC",system-ui,sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('点一个筒，再点同色顶端的筒倒过去', W/2, H - 70);
+  }
+  function drawBall(x,y,rad,ci,t){
+    var c = COLORS[ci%COLORS.length].h;
+    var g = ctx.createRadialGradient(x-rad*0.32, y-rad*0.36, rad*0.15, x, y, rad);
+    g.addColorStop(0, lighten(c, .42)); g.addColorStop(.55, c); g.addColorStop(1, darken(c,.16));
+    ctx.beginPath(); ctx.arc(x,y,rad,0,Math.PI*2); ctx.fillStyle=g; ctx.fill();
+    ctx.lineWidth=1.5; ctx.strokeStyle='rgba(255,255,255,.5)'; ctx.stroke();
+    // 高光
+    ctx.beginPath(); ctx.arc(x-rad*0.34, y-rad*0.36, rad*0.26, 0, Math.PI*2);
+    ctx.fillStyle='rgba(255,255,255,.55)'; ctx.fill();
+  }
+  function hex2rgb(h){ h=h.replace('#',''); return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)]; }
+  function lighten(h,f){ var c=hex2rgb(h); return 'rgb('+Math.round(c[0]+(255-c[0])*f)+','+Math.round(c[1]+(255-c[1])*f)+','+Math.round(c[2]+(255-c[2])*f)+')'; }
+  function darken(h,f){ var c=hex2rgb(h); return 'rgb('+Math.round(c[0]*(1-f))+','+Math.round(c[1]*(1-f))+','+Math.round(c[2]*(1-f))+')'; }
+
+  // ===================== 交互 =====================
+  function evtPos(e){
+    var rect = cv.getBoundingClientRect();
+    var px = (e.touches? e.touches[0].clientX : e.clientX) - rect.left;
+    var py = (e.touches? e.touches[0].clientY : e.clientY) - rect.top;
+    return {x:px, y:py};
+  }
+  function hitTube(p){
+    for(var i=0;i<L.tubes.length;i++){
+      var r=L.tubes[i];
+      if(p.x>=r.x-6 && p.x<=r.x+r.w+6 && p.y>=r.y-20 && p.y<=r.y+r.h+6) return i;
+    }
+    return -1;
+  }
+  function onDown(e){
+    if(G.phase!=='play') return;
+    e.preventDefault();
+    var p = evtPos(e); var i = hitTube(p);
+    if(i<0) return;
+    if(G.anim) return;                  // 动画中不接受操作
+    if(G.selected<0){
+      if(G.tubes[i].balls.length){ G.selected=i; blip(0); }
+    } else if(G.selected===i){
+      G.selected=-1;                    // 取消
+    } else {
+      tryPour(G.selected, i);
+    }
+  }
+  function tryPour(from, to){
+    var sf=G.tubes[from], st=G.tubes[to];
+    var tc=topColor(sf);
+    if(sf.balls.length===0){ G.selected=-1; return; }
+    if(st.balls.length>=CAP || (st.balls.length && topColor(st)!==tc)){
+      G.shake[to]=0.35; G.selected=-1; blip(5, 'sine', .18, .12); return; // 非法
+    }
+    // 合法：弹出一个，启动移动动画
+    var color = sf.balls.pop();
+    var p0 = ballCenter(from, sf.balls.length); // 弹出后该层
+    var p1 = ballCenter(to, st.balls.length);
+    G.anim = {color:color, x0:p0.x, y0:p0.y-14, x1:p1.x, y1:p1.y, t:0, dur:0.20, from:from, to:to, moved:G.moves+1};
+    G.history.push({from:from, to:to});
+    G.moves++;
+    blip(1 + Math.min(4, G.moves%5));
+    G.selected=-1;
+  }
+  function finishPour(){
+    var a=G.anim; G.tubes[a.to].balls.push(a.color); G.anim=null;
+    updateHUD();
+    if(isSolved(G.tubes)) winLevel();
+  }
+  function undo(){
+    if(G.phase!=='play' || G.anim || !G.history.length) return;
+    var m=G.history.pop();
+    var c=G.tubes[m.to].balls.pop();
+    G.tubes[m.from].balls.push(c);
+    G.moves=Math.max(0,G.moves-1); updateHUD(); blip(2,'sine',.14,.12);
+  }
+
+  // ===================== 胜负 / 进度 =====================
+  function winLevel(){
+    G.phase='win';
+    G.totalCleared = Math.max(G.totalCleared, G.level);
+    if(G.level>best){ best=G.level; lsSet('dg_hue_best', String(best)); }
+    lsSet('dg_hue_cleared', String(G.totalCleared));
+    updateHUD();
+    document.getElementById('winSub').textContent = '第 '+G.level+' 关收拾整齐';
+    document.getElementById('winMoves').textContent = G.moves+' 步';
+    var note='颜色各归各筒，看着就舒服。';
+    // 解锁提示
+    for(var i=0;i<THEMES.length;i++){ if(G.totalCleared===THEMES[i].unlock && THEMES[i].unlock>0) note='解锁了「'+THEMES[i].name+'」主题，去图鉴换上吧 ✨'; }
+    document.getElementById('winNote').textContent = note;
+    show('ovWin');
+    blip(5,'triangle',.5,.18); blip(4,'triangle',.5,.14);
+  }
+  function nextLevel(){
+    hide('ovWin');
+    startLevel(G.level+1);
+  }
+
+  // ===================== HUD / 弹层 =====================
+  function updateHUD(){
+    document.getElementById('hLevel').textContent = G.level;
+    document.getElementById('hMoves').textContent = G.moves;
+    document.getElementById('hBest').textContent = '第 '+best+' 关';
+  }
+  function show(id){ document.getElementById(id).classList.add('show'); }
+  function hide(id){ document.getElementById(id).classList.remove('show'); }
+
+  // ===================== 音频 =====================
+  var actx=null;
+  function ensureAudio(){ if(!actx){ try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; } } if(actx && actx.state==='suspended') actx.resume(); }
+  function blip(idx, type, dur, gain){
+    if(muted) return; ensureAudio(); if(!actx) return;
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type=type||'sine'; o.frequency.value=PENTA[idx%PENTA.length];
+    var t0=actx.currentTime; var gv=(gain||.16);
+    g.gain.setValueAtTime(0.0001,t0); g.gain.exponentialRampToValueAtTime(gv,t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+(dur||0.18));
+    o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0+(dur||0.18)+0.02);
+  }
+
+  // ===================== 主循环 =====================
+  var last=0;
+  function frame(ts){
+    if(!last) last=ts;
+    var dt=(ts-last)/1000; last=ts; if(dt<0)dt=0; if(dt>0.05)dt=0.05;
+    G.time += dt;
+    if(G.anim){ G.anim.t += dt; if(G.anim.t>=G.anim.dur) finishPour(); }
+    // 抖动衰减
+    for(var k in G.shake){ G.shake[k]-=dt; if(G.shake[k]<=0) delete G.shake[k]; }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ===================== 绑定 =====================
+  window.addEventListener('resize', resize);
+  cv.addEventListener('mousedown', onDown);
+  cv.addEventListener('touchstart', onDown, {passive:false});
+  document.getElementById('bUndo').onclick = function(){ ensureAudio(); undo(); };
+  document.getElementById('bRestart').onclick = function(){ ensureAudio(); restartLevel(); };
+  document.getElementById('bMute').onclick = function(){ muted=!muted; lsSet('dg_hue_muted', muted?'1':'0'); document.getElementById('bMute').textContent = muted?'🔇':'🔊'; };
+  document.getElementById('bStart').onclick = function(){ ensureAudio(); hide('ovStart'); startLevel(1); };
+  document.getElementById('bNext').onclick = function(){ ensureAudio(); nextLevel(); };
+  document.getElementById('bColl').onclick = function(){ ensureAudio(); openColl(); };
+  document.getElementById('bCollClose').onclick = function(){ hide('ovColl'); };
+  document.getElementById('bTheme').onclick = function(){ cycleTheme(); };
+  document.getElementById('bMute').textContent = muted?'🔇':'🔊';
+
+  function cycleTheme(){
+    // 在已解锁主题中循环
+    var unlocked=[]; for(var i=0;i<THEMES.length;i++) if(G.totalCleared>=THEMES[i].unlock) unlocked.push(i);
+    if(!unlocked.length) unlocked=[0];
+    var idx=unlocked.indexOf(themeChoice);
+    themeChoice = unlocked[(idx+1)%unlocked.length];
+    lsSet('dg_hue_theme', String(themeChoice));
+    blip(3);
+  }
+  function openColl(){
+    var grid=document.getElementById('collGrid'); grid.innerHTML='';
+    var cells=[['已通关', best+' 关'], ['本局步数', G.moves], ['颜色数', (G.tubes.length?Math.min(3+Math.floor((G.level-1)/2),MAX_COLORS):3)+' 色'], ['累计', G.totalCleared+' 关']];
+    cells.forEach(function(c){ var d=document.createElement('div'); d.className='coll-cell'; d.innerHTML='<b>'+c[1]+'</b>'+c[0]; grid.appendChild(d); });
+    var tr=document.getElementById('themeRow'); tr.innerHTML='';
+    THEMES.forEach(function(t,i){
+      var s=document.createElement('div'); s.className='swatch'+(G.totalCleared>=t.unlock?'':' locked')+(i===themeChoice?' on':'');
+      s.style.background='linear-gradient(135deg,'+t.bg[0]+','+t.bg[1]+')';
+      s.title=t.name+(G.totalCleared>=t.unlock?'':'（通关 '+t.unlock+' 关解锁）');
+      if(G.totalCleared>=t.unlock){ s.onclick=function(){ themeChoice=i; lsSet('dg_hue_theme',String(i)); blip(3); openColl(); }; }
+      tr.appendChild(s);
+    });
+    show('ovColl');
+  }
+
+  // ===================== 启动 =====================
+  resize();
+  var params = new URLSearchParams(location.search);
+  if(params.get('auto')==='1'){
+    document.documentElement.classList.add('autoshot');
+    hide('ovStart'); ensureAudio(); startLevel(1);
+  }
+  requestAnimationFrame(frame);
+
+  // ===================== 测试钩子 =====================
+  window.__HUE = {
+    state:function(){ return G; },
+    level:function(){ return G.level; },
+    moves:function(){ return G.moves; },
+    tubes:function(){ return G.tubes.map(function(t){return t.balls.slice();}); },
+    start:function(l){ hide('ovStart'); startLevel(l||1); },
+    undo:function(){ undo(); },
+    restart:function(){ restartLevel(); },
+    genLevel:function(l){ return genLevel(l||1); },
+    isSolved:function(){ return isSolved(G.tubes); },
+    selectTube:function(i){ G.selected=i; return G.selected; },
+    // 直接倒入（绕过动画）：from 顶部球倒入 to，若合法
+    pour:function(from,to){
+      if(G.phase!=='play') return false;
+      var sf=G.tubes[from], st=G.tubes[to];
+      if(!sf.balls.length) return false;
+      var tc=sf.balls[sf.balls.length-1];
+      if(st.balls.length>=CAP || (st.balls.length && st.balls[st.balls.length-1]!==tc)) return false;
+      sf.balls.pop(); st.balls.push(tc); G.history.push({from:from,to:to}); G.moves++;
+      updateHUD(); if(isSolved(G.tubes)) winLevel();
+      return true;
+    },
+    // 用广度优先求解并自动通关（仅测试用）
+    autoSolve:function(){
+      // 克隆状态做 BFS 找解，再逐步套用到真实状态
+      var start = G.tubes.map(function(t){return t.balls.slice();});
+      var sol = solve(start, CAP);
+      if(!sol) return false;
+      applyMoves(sol);
+      return true;
+    },
+    render:function(){ draw(); },
+    tick:function(dt){ G.time+=dt; if(G.anim){G.anim.t+=dt; if(G.anim.t>=G.anim.dur) finishPour();} }
+  };
+
+  // ---- 求解器（BFS，状态空间小） ----
+  function cloneT(a){ return a.map(function(t){return t.slice();}); }
+  function keyOf(a){ return a.map(function(t){return t.join(',')+'|';}).join(''); }
+  function tops(a){ return a.map(function(t){return t.length?t[t.length-1]:-1;}); }
+  function solved(a){ for(var i=0;i<a.length;i++){ var t=a[i]; if(t.length===0) continue; if(t.length!==CAP) return false; for(var j=1;j<t.length;j++) if(t[j]!==t[0]) return false; } return true; }
+  function solve(init, cap){
+    if(solved(init)) return [];
+    var q=[{a:cloneT(init), path:[]}];
+    var seen={}; seen[keyOf(init)]=1;
+    var steps=0;
+    while(q.length && steps<200000){
+      var cur=q.shift(); steps++;
+      var tp=tops(cur.a);
+      for(var i=0;i<cur.a.length;i++){
+        if(!cur.a[i].length) continue;
+        var c=tp[i];
+        for(var j=0;j<cur.a.length;j++){
+          if(i===j) continue;
+          if(cur.a[j].length>=cap) continue;
+          if(cur.a[j].length && tp[j]!==c) continue;
+          // 避免无意义地倒进一个和来源相同且已满意义的纯挪动（仍允许，BFS 会剪重）
+          var na=cloneT(cur.a); na[j].push(na[i].pop());
+          var k=keyOf(na);
+          if(seen[k]) continue;
+          var np=cur.path.concat([[i,j]]);
+          if(solved(na)) return np;
+          seen[k]=1; q.push({a:na, path:np});
+        }
+      }
+    }
+    return null;
+  }
+  function applyMoves(moves){
+    for(var m=0;m<moves.length;m++){
+      var from=moves[m][0], to=moves[m][1];
+      if(G.phase!=='play') break;
+      var sf=G.tubes[from], st=G.tubes[to];
+      if(!sf.balls.length) continue;
+      var c=sf.balls[sf.balls.length-1];
+      if(st.balls.length>=CAP || (st.balls.length && st.balls[st.balls.length-1]!==c)) continue;
+      sf.balls.pop(); st.balls.push(c); G.history.push({from:from,to:to}); G.moves++;
+    }
+    updateHUD(); if(isSolved(G.tubes)) winLevel();
+  }
+})();
+</script>
+</body>
+</html>

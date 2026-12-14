@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>翻翻乐 · 一套配齐</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#eaf1ff;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    touch-action:none; user-select:none; -webkit-user-select:none; }
+  #cv { display:block; width:100vw; height:100vh; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<script>
+(function(){
+  "use strict";
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+
+  // ---------- 自适应画布（逻辑坐标=CSS像素，DPR 清晰） ----------
+  let DPR = 1, W = 0, H = 0;
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 3);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR);
+    cv.height = Math.round(H * DPR);
+    cv.style.width = W + "px";
+    cv.style.height = H + "px";
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layout();
+  }
+  window.addEventListener("resize", resize);
+
+  // ---------- 配置 ----------
+  const EMOJIS = ["🌟","🍎","🌸","🐱","🚀","🌊","🔥","💡","🌿","🍉","🐟","🦋"];
+  const LEVEL_PAIRS = [6,8,10,12];              // 每关对数（关卡越高越多，封顶 12 对）
+  const GRID = { 6:[4,3], 8:[4,4], 10:[5,4], 12:[6,4] };
+  const FLIP_SPEED = 4.2;                        // 翻牌速度（每秒）
+  const COMPARE_TIME = 0.5;                      // 两张翻开后判定停留
+  const SCALE = [523.25,587.33,659.25,783.99,880.00]; // 五声音阶 C5 D5 E5 G5 A5
+
+  function pairsForLevel(lv){ return LEVEL_PAIRS[Math.min(lv-1, LEVEL_PAIRS.length-1)]; }
+  function peekTimeForLevel(lv){ return Math.max(0.6, 1.4 - (lv-1)*0.13); }
+
+  // ---------- 状态 ----------
+  let level = 1;
+  let score = 0;
+  let combo = 0;
+  let best = 0;
+  let bestLevel = 1;
+  let elapsed = 0;          // 总用时（秒）
+  let phase = "peek";       // peek | play | clear
+  let peekLeft = 0;
+  let cards = [];
+  let firstCard = null;
+  let compare = null;       // {a,b,t,matched}
+  let busy = false;
+  let clearTimer = 0;
+  let particles = [];
+  let floats = [];
+  let muted = false;
+  let hoverCard = null;
+  let hud = {};             // 交互热区
+
+  try { best = parseInt(localStorage.getItem("mm_best")||"0",10)||0; } catch(e){}
+  try { bestLevel = parseInt(localStorage.getItem("mm_bestlv")||"1",10)||1; } catch(e){}
+
+  // ---------- 关卡生成 ----------
+  function shuffle(arr){
+    for(let i=arr.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  function newLevel(){
+    const pairs = pairsForLevel(level);
+    const [cols, rows] = GRID[pairs];
+    const syms = [];
+    for(let i=0;i<pairs;i++){ syms.push(i); syms.push(i); }
+    shuffle(syms);
+    cards = [];
+    let k = 0;
+    for(let r=0;r<rows;r++){
+      for(let c=0;c<cols;c++){
+        cards.push({ sym:syms[k], col:c, row:r, flip:0, target:0, matched:false,
+                     x:0,y:0,w:0,h:0, hue: (syms[k]*37)%360 });
+        k++;
+      }
+    }
+    firstCard = null; compare = null; busy = false;
+    phase = "peek";
+    peekLeft = peekTimeForLevel(level);
+    layout();
+  }
+
+  function layout(){
+    const top = Math.max(64, H*0.10);
+    const bottom = Math.max(40, H*0.07);
+    const pad = 14;
+    const boardW = W - pad*2;
+    const boardH = H - top - bottom;
+    if(cards.length===0) return;
+    let cols=1, rows=1;
+    // 由卡片数量反推行列
+    const total = cards.length;
+    // 找最接近预期的网格
+    const want = Math.sqrt(total * (boardW/Math.max(1,boardH)));
+    cols = Math.max(1, Math.round(want));
+    rows = Math.ceil(total/cols);
+    // 调整使 cols*rows == total
+    while(cols*rows < total) cols++;
+    if(cols*rows > total){ rows = Math.ceil(total/cols); }
+    const gap = Math.max(6, Math.min(16, Math.min(boardW,boardH)*0.035));
+    let cellW = (boardW - gap*(cols-1))/cols;
+    let cellH = (boardH - gap*(rows-1))/rows;
+    const cell = Math.max(28, Math.min(cellW, cellH));
+    const gridW = cell*cols + gap*(cols-1);
+    const gridH = cell*rows + gap*(rows-1);
+    const startX = (W - gridW)/2;
+    const startY = top + (boardH - gridH)/2;
+    let idx = 0;
+    for(let r=0;r<rows;r++){
+      for(let c=0;c<cols;c++){
+        if(idx >= cards.length) break;
+        const card = cards[idx++];
+        card.x = startX + c*(cell+gap);
+        card.y = startY + r*(cell+gap);
+        card.w = cell; card.h = cell;
+      }
+    }
+  }
+
+  // ---------- 音效 ----------
+  let actx = null;
+  function audio(){
+    if(!actx){
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if(!AC) return null;
+      actx = new AC();
+    }
+    if(actx.state === "suspended") actx.resume();
+    return actx;
+  }
+  function blip(freq, dur, type, vol){
+    if(muted) return;
+    const a = audio(); if(!a) return;
+    const o = a.createOscillator();
+    const g = a.createGain();
+    o.type = type||"sine"; o.frequency.value = freq;
+    o.connect(g); g.connect(a.destination);
+    const t = a.currentTime;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol||0.16, t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.14));
+    o.start(t); o.stop(t+(dur||0.14)+0.02);
+  }
+  function sndMatch(c){ blip(SCALE[Math.min(c-1,4)], 0.20, "triangle", 0.20);
+    blip(SCALE[Math.min(c-1,4)]*2, 0.16, "sine", 0.07); }
+  function sndMiss(){ blip(174.61, 0.20, "sine", 0.12); }
+  function sndClear(){ const a=audio(); if(!a) return;
+    [0,1,2,3,4].forEach((i)=>{ setTimeout(()=>blip(SCALE[i],0.22,"triangle",0.16), i*70); }); }
+  function sndFlip(){ blip(660, 0.06, "sine", 0.05); }
+
+  // ---------- 粒子 / 浮字 ----------
+  function burst(x,y,color){
+    for(let i=0;i<14;i++){
+      const a = Math.random()*Math.PI*2;
+      const sp = 40 + Math.random()*120;
+      particles.push({ x,y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp - 30,
+        life:0.6+Math.random()*0.3, max:0.9, color, size:2+Math.random()*3 });
+    }
+    if(particles.length>400) particles.splice(0, particles.length-400);
+  }
+  function floatText(x,y,text,color){
+    floats.push({ x,y, text, color, life:0.9, max:0.9 });
+    if(floats.length>40) floats.splice(0,floats.length-40);
+  }
+
+  // ---------- 输入 ----------
+  function pointIn(px,py,rect){ return px>=rect.x && px<=rect.x+rect.w && py>=rect.y && py<=rect.y+rect.h; }
+
+  function cardAt(px,py){
+    for(let i=cards.length-1;i>=0;i--){
+      const c = cards[i];
+      if(c.matched) continue;
+      if(c.flip > 0.05 || c.target !== 0) continue;
+      if(pointIn(px,py,c)) return c;
+    }
+    return null;
+  }
+
+  function pointer(x,y){
+    audio();
+    if(hud.mute && pointIn(x,y,hud.mute)){ muted = !muted; return; }
+    if(hud.restart && pointIn(x,y,hud.restart)){ restart(); return; }
+    if(phase !== "play" || busy) return;
+    const hit = cardAt(x,y);
+    if(!hit) return;
+    hit.target = 1; sndFlip();
+    if(!firstCard){ firstCard = hit; }
+    else {
+      if(hit === firstCard) return;
+      compare = { a:firstCard, b:hit, t:0, matched: firstCard.sym === hit.sym };
+      firstCard = null; busy = true;
+    }
+  }
+
+  cv.addEventListener("pointerdown", function(e){
+    e.preventDefault();
+    const r = cv.getBoundingClientRect();
+    pointer(e.clientX - r.left, e.clientY - r.top);
+  }, {passive:false});
+
+  cv.addEventListener("pointermove", function(e){
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    hoverCard = cardAt(x,y);
+  });
+
+  window.addEventListener("keydown", function(e){
+    if(e.key === "r" || e.key === "R"){ restart(); }
+    if(e.key === "m" || e.key === "M"){ muted = !muted; }
+  });
+
+  function restart(){
+    level = 1; score = 0; combo = 0; elapsed = 0;
+    particles = []; floats = [];
+    newLevel();
+  }
+
+  // ---------- 更新 ----------
+  function resolveCompare(){
+    const a = compare.a, b = compare.b;
+    if(compare.matched){
+      a.matched = true; b.matched = true; a.target = 1; b.target = 1;
+      combo++;
+      const gain = 100 * Math.max(1, combo);
+      score += gain;
+      sndMatch(combo);
+      burst(a.x+a.w/2, a.y+a.h/2, "hsl("+a.hue+",80%,62%)");
+      burst(b.x+b.w/2, b.y+b.h/2, "hsl("+b.hue+",80%,62%)");
+      floatText((a.x+b.x)/2 + a.w/2, (a.y+b.y)/2, "+"+gain, "#2e7d5b");
+      // 通关检测
+      if(cards.every(c=>c.matched)){
+        phase = "clear"; clearTimer = 1.1; sndClear();
+        const reached = level + 1;            // 即将进入的关卡即已达到的最高关
+        if(reached > bestLevel){ bestLevel = reached; try{localStorage.setItem("mm_bestlv", String(bestLevel));}catch(e){} }
+      }
+    } else {
+      a.target = 0; b.target = 0; combo = 0; sndMiss();
+    }
+    compare = null; busy = false;
+  }
+
+  function update(dt){
+    elapsed += dt;
+    // 翻牌动画
+    for(const c of cards){
+      const d = c.target - c.flip;
+      if(Math.abs(d) < 0.001) c.flip = c.target;
+      else c.flip += Math.sign(d) * Math.min(Math.abs(d), dt*FLIP_SPEED);
+    }
+    // 粒子
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 160*dt; p.life -= dt;
+      if(p.life<=0) particles.splice(i,1);
+    }
+    for(let i=floats.length-1;i>=0;i--){
+      const f = floats[i]; f.y -= 26*dt; f.life -= dt;
+      if(f.life<=0) floats.splice(i,1);
+    }
+    // 阶段
+    if(phase === "peek"){
+      peekLeft -= dt;
+      if(peekLeft <= 0){
+        for(const c of cards){ c.target = 0; }
+        phase = "play";
+      }
+    } else if(phase === "play"){
+      if(compare){
+        compare.t += dt;
+        // 让两张都翻到位再判定（至少翻到一半才看得清）
+        if(compare.t >= COMPARE_TIME){
+          resolveCompare();
+        }
+      }
+    } else if(phase === "clear"){
+      clearTimer -= dt;
+      if(clearTimer <= 0){
+        level++;
+        if(score > best){ best = score; try{localStorage.setItem("mm_best", String(best));}catch(e){} }
+        newLevel();
+      }
+    }
+  }
+
+  // ---------- 绘制 ----------
+  function roundRect(x,y,w,h,r){
+    r = Math.min(r, w/2, h/2);
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  function drawCard(c){
+    const cx = c.x + c.w/2, cy = c.y + c.h/2;
+    const angle = c.flip * Math.PI;            // 0=背面全开, 1=正面全开
+    let sx = Math.cos(angle);                  // 1 → -1
+    const faceUp = sx < 0;
+    const scaleX = Math.abs(sx);
+    const w = c.w * scaleX;
+    if(w < 0.5) return;
+    const x = cx - w/2, y = c.y, h = c.h;
+    ctx.save();
+    if(faceUp){
+      // 正面
+      roundRect(x,y,w,h, Math.min(12, w*0.18));
+      ctx.fillStyle = c.matched ? "rgba(255,251,240,0.96)" : "#fffdf7";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.matched ? "rgba(120,200,150,0.9)" : "rgba(180,190,210,0.6)";
+      ctx.stroke();
+      if(c.matched){
+        ctx.shadowColor = "rgba(120,200,150,0.5)"; ctx.shadowBlur = 12;
+        roundRect(x,y,w,h, Math.min(12, w*0.18)); ctx.stroke(); ctx.shadowBlur = 0;
+      }
+      const fs = h*0.5;
+      ctx.font = fs + "px serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(EMOJIS[c.sym], cx, cy+1);
+    } else {
+      // 背面
+      roundRect(x,y,w,h, Math.min(12, w*0.18));
+      const g = ctx.createLinearGradient(x,y,x,y+h);
+      g.addColorStop(0, "hsl("+c.hue+",70%,66%)");
+      g.addColorStop(1, "hsl("+((c.hue+30)%360)+",68%,56%)");
+      ctx.fillStyle = g; ctx.fill();
+      // 中央小标记
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      const r = Math.min(w,h)*0.13;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "hsl("+c.hue+",60%,50%)";
+      ctx.beginPath(); ctx.arc(cx, cy, r*0.5, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawHUD(){
+    // 顶栏背景
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.fillRect(0,0,W, Math.max(56, H*0.09));
+    ctx.textBaseline = "middle";
+    const cy = Math.max(28, H*0.045);
+    // 左：关卡
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#44507a";
+    ctx.font = "600 16px sans-serif";
+    ctx.fillText("第 "+level+" 关", 16, cy);
+    ctx.fillStyle = "#8a93b5";
+    ctx.font = "12px sans-serif";
+    ctx.fillText("配对 "+cards.filter(c=>c.matched).length+"/"+Math.floor(cards.length/2), 16, cy+20);
+    // 中：分数 + 连击
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#2b3358";
+    ctx.font = "700 22px sans-serif";
+    ctx.fillText(String(score), W/2, cy-2);
+    if(combo>1){
+      ctx.fillStyle = "#e8743b";
+      ctx.font = "700 14px sans-serif";
+      ctx.fillText("连击 ×"+combo, W/2, cy+18);
+    } else {
+      ctx.fillStyle = "#9aa2c2";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("连击 ×"+combo, W/2, cy+18);
+    }
+    // 右：最佳
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#44507a";
+    ctx.font = "600 14px sans-serif";
+    ctx.fillText("最佳 "+best, W-54, cy-6);
+    ctx.fillStyle = "#8a93b5";
+    ctx.font = "11px sans-serif";
+    ctx.fillText("最高 "+bestLevel+" 关", W-54, cy+12);
+    // 静音按钮（右上）
+    const mr = 18;
+    const mx = W-30, my = cy;
+    hud.mute = {x:mx-mr, y:my-mr, w:mr*2, h:mr*2};
+    ctx.strokeStyle = "#5a6390"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(mx-4, my, 5, -Math.PI/2, Math.PI/2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mx+1,my-6); ctx.lineTo(mx+6,my-6);
+    ctx.lineTo(mx+10,my); ctx.lineTo(mx+6,my+6); ctx.lineTo(mx+1,my+6); ctx.stroke();
+    if(muted){
+      ctx.beginPath(); ctx.moveTo(mx+2,my-7); ctx.lineTo(mx+13,my+7); ctx.strokeStyle="#c0584f"; ctx.stroke();
+    }
+    // 底栏提示 + 重开
+    const by = H - Math.max(22, H*0.035);
+    ctx.textAlign = "center"; ctx.fillStyle = "#7b84a6"; ctx.font = "13px sans-serif";
+    let tip = "";
+    if(phase==="peek") tip = "记住它们的位置…";
+    else if(phase==="play") tip = "翻两张一样的，配成一对";
+    else tip = "这一关清空啦！";
+    ctx.fillText(tip, W/2, by);
+    ctx.textAlign = "right"; ctx.fillStyle = "#9aa2c2"; ctx.font = "12px sans-serif";
+    ctx.fillText("重新开始 (R)", W-14, by);
+    hud.restart = {x:W-110, y:by-16, w:100, h:30};
+  }
+
+  function render(){
+    // 背景
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, "#f2f6ff");
+    g.addColorStop(1, "#e3ecff");
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    // 卡片
+    for(const c of cards) drawCard(c);
+
+    // 悬停高亮（桌面）
+    if(hoverCard && phase==="play" && !busy && hoverCard.flip<0.05){
+      ctx.save(); ctx.strokeStyle="rgba(90,110,200,0.5)"; ctx.lineWidth=2;
+      roundRect(hoverCard.x,hoverCard.y,hoverCard.w,hoverCard.h, Math.min(12,hoverCard.w*0.18));
+      ctx.stroke(); ctx.restore();
+    }
+
+    // 粒子
+    for(const p of particles){
+      ctx.globalAlpha = Math.max(0, p.life/p.max);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // 浮字
+    for(const f of floats){
+      ctx.globalAlpha = Math.max(0, f.life/f.max);
+      ctx.fillStyle = f.color; ctx.font = "700 18px sans-serif";
+      ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+
+    drawHUD();
+
+    // peek 倒计时遮罩提示
+    if(phase==="peek"){
+      ctx.fillStyle="rgba(40,50,90,0.10)";
+      ctx.fillRect(0,0,W,H);
+    }
+  }
+
+  // ---------- 主循环 ----------
+  let last = performance.now();
+  function frame(now){
+    let dt = (now - last)/1000; last = now;
+    if(dt > 0.05) dt = 0.05;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // 初始化
+  resize();
+  newLevel();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

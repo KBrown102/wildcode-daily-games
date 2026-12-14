@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>原 · 还在老地方</title>
+<style>
+  html,body{margin:0;height:100%;background:#ded6c6;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#6a5f4f;}
+  #c{display:block;touch-action:none;}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(120% 120% at 50% 44%,rgba(0,0,0,0) 56%,rgba(70,60,44,.20) 100%);}
+  .hint{position:fixed;left:0;right:0;top:22px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.42;pointer-events:none;transition:opacity 1.4s;z-index:4;}
+  .ctrl{position:fixed;right:14px;top:14px;display:flex;gap:10px;z-index:5;}
+  .ctrl button{width:44px;height:44px;border-radius:13px;font-size:16px;
+    background:rgba(255,252,245,.42);border:1px solid rgba(120,104,72,.24);
+    color:#6a5f4f;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);transition:.25s;}
+  .ctrl button:hover{border-color:rgba(120,104,72,.5);}
+  .mask{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:24px;
+    background:radial-gradient(120% 120% at 50% 40%,#efe9dc 0%,#ddd3bf 100%);
+    transition:opacity 1s ease;}
+  .mask.gone{opacity:0;pointer-events:none;}
+  .mask h1{font-size:26px;font-weight:500;letter-spacing:4px;color:#5d5238;margin:0 0 6px;}
+  .mask .sub{font-size:12px;letter-spacing:3px;color:#90825e;margin-bottom:26px;}
+  .mask .how{font-size:14px;line-height:2;color:#6a5f4a;max-width:440px;white-space:pre-line;
+    background:rgba(255,253,247,.34);border:1px solid rgba(120,104,72,.16);
+    border-radius:16px;padding:22px 24px;margin-bottom:28px;}
+  .mask .start{background:rgba(150,128,86,.6);color:#fffaf0;border:1px solid rgba(120,104,72,.4);
+    border-radius:999px;padding:12px 34px;font-size:15px;letter-spacing:3px;cursor:pointer;
+    transition:.25s;}
+  .mask .start:hover{border-color:rgba(120,104,72,.85);box-shadow:0 0 22px rgba(150,128,86,.3);}
+  .fin{position:fixed;left:50%;top:50%;transform:translate(-50%,-46%) scale(.92);
+    width:min(360px,84vw);background:rgba(252,249,242,.95);backdrop-filter:blur(14px);
+    border:1px solid rgba(120,104,72,.22);border-radius:18px;padding:30px 28px;
+    text-align:center;opacity:0;pointer-events:none;transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1);z-index:8;}
+  .fin.show{opacity:1;transform:translate(-50%,-50%) scale(1);pointer-events:auto;}
+  .fin .ftx{font-size:15px;line-height:2.05;color:#5d5238;white-space:pre-line;}
+  .fin .fbtn{margin-top:22px;background:rgba(150,128,86,.6);color:#fffaf0;
+    border:1px solid rgba(120,104,72,.4);border-radius:999px;padding:10px 26px;
+    font-size:14px;letter-spacing:2px;cursor:pointer;transition:.25s;}
+  .fin .fbtn:hover{border-color:rgba(120,104,72,.85);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+
+<div class="hint" id="hint">点一下，让灯往前挪一步；不点也行</div>
+
+<div class="ctrl">
+  <button id="mute" title="静音">声</button>
+  <button id="reset" title="重新来过">重来</button>
+</div>
+
+<div class="mask" id="mask">
+  <h1>原 · 还在老地方</h1>
+  <div class="sub">你停的地方，光也亮着</div>
+  <div class="how">别人都往前走了，你好像还停在原地——不是偷懒，也不是退步，这一步你只是还没迈出去，或者想多待一会儿。
+
+你的灯就在这儿。想往前挪一步，点一下屏幕；不想动，看着它轻轻亮着也行。
+
+（没人催你走。停在原地，也站得稳。）</div>
+  <button class="start" id="start">开始</button>
+</div>
+
+<div class="fin" id="fin">
+  <div class="ftx">他们走远了，你的灯还亮着。
+
+你没停下，只是还在这儿——而这里，光也够亮。
+
+原地，不是落后。</div>
+  <button class="fbtn" id="finClose">再待一会儿</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const mask=document.getElementById('mask');
+  const fin=document.getElementById('fin'), finClose=document.getElementById('finClose');
+  const muteBtn=document.getElementById('mute'), resetBtn=document.getElementById('reset'), startBtn=document.getElementById('start');
+
+  let W=0,H=0,DPR=1;
+  const NUDGE_GAIN=0.045;       // 每挪一步，安心值快一点
+  const IDLE_GAIN=0.011;        // 只是看着，也慢慢安心
+  const MAX_FOOT=40;
+  const MAX_OTHER=6;
+  const COL={
+    warm:'rgba(245,198,128,',
+    cool:'rgba(206,222,200,',
+    ring:'rgba(244,196,128,'
+  };
+
+  let S=null, actx=null, master=null, lastDownT=0;
+  let stars=[];
+
+  function lerp(a,b,t){return a+(b-a)*t;}
+  function ease(p){return p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;}
+  function hexToRgb(h){h=h.replace('#','');return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];}
+  function mixHex(a,b,t){
+    const A=hexToRgb(a),B=hexToRgb(b);
+    return 'rgb('+Math.round(lerp(A[0],B[0],t))+','+Math.round(lerp(A[1],B[1],t))+','+Math.round(lerp(A[2],B[2],t))+')';
+  }
+  function rand(a,b){return a+Math.random()*(b-a);}
+
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    buildStars();
+  }
+
+  // 灯在地平线之上一点；x 用归一化 px(0..1) 表示在旷野里的位置
+  function horizonY(){ return H*0.70; }
+  function lanternX(px){ return lerp(W*0.16, W*0.84, px); }
+  function lanternY(){ return horizonY()-H*0.04; }
+
+  function buildStars(){
+    stars=[];
+    const n=Math.round((W*H)/42000);
+    for(let i=0;i<n;i++){
+      stars.push({x:Math.random()*W, y:Math.random()*H*0.5, r:rand(0.5,1.5), tw:rand(0,Math.PI*2)});
+    }
+  }
+
+  function softReset(){
+    const wasStarted=S?S.started:false;
+    const wasMuted=S?S.muted:false;
+    S={
+      started:wasStarted, ended:false,
+      calm:0, px:0.30, tpx:0.30, open:0,
+      footprints:[], others:[], idle:0, t:0,
+      muted:wasMuted,
+      finT:0,
+      eggCd:0, comp:null,
+      step:0
+    };
+    fin.style.transition='none';
+    fin.classList.remove('show');
+    void fin.offsetWidth;
+    setTimeout(function(){ fin.style.transition=''; },40);
+  }
+
+  function initAudio(){
+    if(actx) return;
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      master=actx.createGain();
+      master.gain.value=S.muted?0:1;
+      master.connect(actx.destination);
+      [110,110*1.5,110*2].forEach((f,idx)=>{
+        const o=actx.createOscillator(), g=actx.createGain();
+        o.type='sine'; o.frequency.value=f*(1+idx*0.002);
+        g.gain.value=0.009; o.connect(g); g.connect(master); o.start();
+      });
+    }catch(e){ actx=null; }
+  }
+
+  function nudgeSound(){
+    if(!actx||S.muted) return;
+    const t=actx.currentTime;
+    // 温软的一步：低钝的「咚」+ 一声轻轻上扬的叮
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.setValueAtTime(150,t);
+    o.frequency.exponentialRampToValueAtTime(104,t+0.14);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.11,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.32);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+0.34);
+    const o2=actx.createOscillator(), g2=actx.createGain();
+    const base=494+S.step*8;
+    o2.type='sine'; o2.frequency.setValueAtTime(base,t+0.05);
+    g2.gain.setValueAtTime(0.0001,t+0.05);
+    g2.gain.exponentialRampToValueAtTime(0.06,t+0.08);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+0.85);
+    o2.connect(g2); g2.connect(master);
+    o2.start(t+0.05); o2.stop(t+0.95);
+  }
+
+  function doNudge(){
+    if(!S.started || S.ended) return;
+    S.idle=0; S.step++;
+    S.tpx=Math.min(0.90, S.tpx+0.05);     // 永远走不出这片旷野
+    S.calm=Math.min(1,S.calm+NUDGE_GAIN);
+    // 留下一个脚印，证明来过这一步
+    const x=lanternX(S.px);
+    S.footprints.push({x:x, y:horizonY()+H*0.015, life:0, max:6});
+    if(S.footprints.length>MAX_FOOT) S.footprints.shift();
+    nudgeSound();
+    if(S.calm>=1 && !S.ended){ S.ended=true; S.finT=0; }
+  }
+
+  function onTap(){
+    if(!S.started) return;
+    doNudge();
+  }
+
+  function spawnOther(near){
+    if(S.others.length>=MAX_OTHER && !near) return;
+    if(near){
+      // 陪伴彩蛋：一盏灯停在玩家灯旁边待一会儿
+      S.comp={x:lanternX(S.px)-W*0.10, y:lanternY(), t:0, life:3.0, pause:true};
+      return;
+    }
+    const sx=rand(W*0.30,W*0.62);
+    S.others.push({x:sx, y:horizonY()-H*rand(0.02,0.10), vx:W*rand(0.012,0.026),
+      s:rand(0.7,1.1), life:0, max:rand(9,14), a:0, fade:0});
+  }
+
+  function update(dt){
+    if(!S) return;
+    if(S.started){
+      S.t+=dt; S.idle+=dt;
+      if(!S.ended) S.calm=Math.min(1,S.calm+IDLE_GAIN*dt);
+      // 灯缓动到目标位置
+      S.px+=(S.tpx-S.px)*Math.min(1,dt*3.2);
+      // 同路人的灯缓缓向前飘远
+      if(S.started && !S.ended){
+        for(let i=S.others.length-1;i>=0;i--){
+          const o=S.others[i];
+          o.life+=dt; o.x+=o.vx*dt; // 缓慢向右上方飘远
+          o.y-=o.vx*dt*0.4;
+          o.a=Math.min(1,o.life/1.2)*(1-Math.max(0,(o.life-(o.max-2))/2));
+          if(o.life>=o.max || o.x>W*1.05){ S.others.splice(i,1); }
+        }
+        if(Math.random()<dt*0.18) spawnOther(false);
+        // 闲置久了，一盏灯停在身边陪一会儿
+        if(S.eggCd>0) S.eggCd-=dt;
+        if(!S.comp && S.idle>16 && S.eggCd<=0){ spawnOther(true); S.eggCd=22; }
+        if(S.comp){
+          S.comp.t+=dt;
+          if(S.comp.t>S.comp.life){ S.comp=null; }
+        }
+      }
+      if(S.calm>=1 && !S.ended){ S.ended=true; S.finT=0; }
+    }
+    if(S.ended){
+      S.open=Math.min(1,S.open+dt*0.5);
+      S.finT+=dt;
+      if(S.finT>1.0) fin.classList.add('show');
+    }
+    for(let i=S.footprints.length-1;i>=0;i--){
+      const f=S.footprints[i]; f.life+=dt;
+      if(f.life>=f.max) S.footprints.splice(i,1);
+    }
+  }
+
+  function drawLantern(x,y,r,glowA){
+    const halo=ctx.createRadialGradient(x,y,0,x,y,r*3.4);
+    halo.addColorStop(0,COL.warm+(glowA)+')');
+    halo.addColorStop(1,COL.warm+'0)');
+    ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(x,y,r*3.4,0,Math.PI*2); ctx.fill();
+    const core=ctx.createRadialGradient(x-r*0.3,y-r*0.3,1,x,y,r);
+    core.addColorStop(0,'#fff4dc'); core.addColorStop(1,'#e8c07e');
+    ctx.fillStyle=core; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+
+  function draw(){
+    const r=S.calm;
+    // 背景：随安心渐渐变暖、变亮（大量留白）
+    const bgTop=mixHex('#ded6c6','#f2ead9',r);
+    const bgBot=mixHex('#cfc6b2','#e7dcc4',r);
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,bgTop); g.addColorStop(1,bgBot);
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // 远处星点（随安心更亮一点）
+    for(const s of stars){
+      const tw=0.5+0.5*Math.sin(S.t*1.4+s.tw);
+      ctx.fillStyle='rgba(120,110,90,'+(0.10+0.12*tw+r*0.10)+')';
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+    }
+
+    // 地平线柔光带（很淡）
+    const hy=horizonY();
+    const hg=ctx.createLinearGradient(0,hy-H*0.06,0,hy+H*0.10);
+    hg.addColorStop(0,'rgba(150,135,100,0)');
+    hg.addColorStop(0.5,'rgba(150,135,100,'+(0.06+r*0.05)+')');
+    hg.addColorStop(1,'rgba(150,135,100,0)');
+    ctx.fillStyle=hg; ctx.fillRect(0,hy-H*0.06,W,H*0.16);
+
+    // 脚印（来过的证据）
+    for(const f of S.footprints){
+      const k=f.life/f.max; if(k>=1) continue;
+      const a=(1-k)*0.22;
+      ctx.fillStyle='rgba(95,76,48,'+a+')';
+      ctx.beginPath(); ctx.ellipse(f.x,f.y,5,3,0,0,Math.PI*2); ctx.fill();
+    }
+
+    // 同路人的灯：缓缓向前飘远（路过，不是比赛）
+    for(const o of S.others){
+      if(o.a<=0) continue;
+      const rr2=9*o.s*(1+o.life*0.02);
+      const halo=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,rr2*3);
+      halo.addColorStop(0,COL.cool+(0.30*o.a)+')');
+      halo.addColorStop(1,COL.cool+'0)');
+      ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(o.x,o.y,rr2*3,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(225,236,214,'+(0.85*o.a)+')';
+      ctx.beginPath(); ctx.arc(o.x,o.y,rr2,0,Math.PI*2); ctx.fill();
+    }
+
+    // 陪伴彩蛋：停在身边的一盏灯
+    if(S.comp){
+      const k=Math.sin(Math.min(1,S.comp.t/S.comp.life)*Math.PI);
+      const cx=S.comp.x, cy=S.comp.y;
+      const pulse=0.5+0.5*Math.sin(S.t*1.6);
+      const halo=ctx.createRadialGradient(cx,cy,0,cx,cy,34);
+      halo.addColorStop(0,COL.cool+(0.22*k)+')');
+      halo.addColorStop(1,COL.cool+'0)');
+      ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(cx,cy,34,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(214,230,206,'+(0.9*k)+')';
+      ctx.beginPath(); ctx.arc(cx,cy,10+pulse*1.5,0,Math.PI*2); ctx.fill();
+    }
+
+    // 自己的灯：呼吸般微光
+    const lx=lanternX(S.px), ly=lanternY();
+    const breathe=0.5+0.5*Math.sin(S.t*1.6);
+    // 地面柔影
+    ctx.fillStyle='rgba(60,48,30,0.10)';
+    ctx.beginPath(); ctx.ellipse(lx,hy+H*0.02,18,5,0,0,Math.PI*2); ctx.fill();
+    drawLantern(lx,ly,14+breathe*1.5, 0.30+0.18*breathe);
+
+    // 安心弧（极细，绕在灯上方，涨满即安）
+    if(r>0.01){
+      ctx.beginPath();
+      ctx.arc(lx,ly-46,30,-Math.PI*0.85,-Math.PI*0.85+Math.PI*1.7*r);
+      ctx.strokeStyle=COL.ring+(0.30+0.4*r)+')'; ctx.lineWidth=2.2; ctx.stroke();
+    }
+
+    // 终章：灯轻轻升起、更亮
+    if(S.ended){
+      const k=S.open;
+      drawLantern(lx,ly-k*18,15,0.5);
+    }
+  }
+
+  let last=0;
+  function loop(ts){
+    const dt=last?Math.min(0.05,(ts-last)/1000):0;
+    last=ts;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+
+  function setHint(t){ hint.textContent=t; hint.style.opacity=.42;
+    clearTimeout(setHint._t); setHint._t=setTimeout(function(){ hint.style.opacity=0; },4200); }
+
+  cv.addEventListener('pointerdown',function(e){
+    const t=performance.now();
+    if(t-lastDownT<70) return;
+    lastDownT=t;
+    onTap();
+  });
+  window.addEventListener('resize',function(){ resize(); });
+  startBtn.addEventListener('click',function(){
+    initAudio();
+    S.started=true;
+    mask.classList.add('gone');
+    mask.style.pointerEvents='none';
+    setTimeout(function(){ hint.style.opacity='0'; },4200);
+  });
+  resetBtn.addEventListener('click',function(){
+    softReset();
+    hint.style.opacity='0.42';
+    setTimeout(function(){ hint.style.opacity='0'; },3600);
+  });
+  muteBtn.addEventListener('click',function(){
+    if(!S) return;
+    S.muted=!S.muted;
+    if(master) master.gain.value=S.muted?0:1;
+    muteBtn.textContent=S.muted?'默':'声';
+  });
+  finClose.addEventListener('click',function(){ fin.classList.remove('show'); });
+
+  resize(); softReset();
+  requestAnimationFrame(loop);
+
+  globalThis.__G={
+    get S(){return S;},
+    update:update, draw:draw, onTap:onTap,
+    start:function(){ initAudio(); S.started=true; mask.classList.add('gone'); mask.style.pointerEvents='none'; },
+    reset:softReset,
+    nudge:function(){ onTap(); },
+    calmVal:function(){return S?S.calm:0;}
+  };
+})();
+</script>
+</body></html>

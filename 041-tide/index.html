@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>汐 · 养光</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#05070f;}
+  #cv{position:fixed;inset:0;touch-action:none;cursor:none;}
+  #hud{position:fixed;top:18px;left:20px;color:rgba(214,222,240,.5);
+    font:13px/1.6 "PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.12em;
+    pointer-events:none;user-select:none;}
+  #poem{position:fixed;left:0;right:0;bottom:10%;text-align:center;
+    color:rgba(238,226,198,.85);font:15px/2 "PingFang SC","Kaiti SC","Microsoft YaHei",serif;
+    letter-spacing:.22em;opacity:0;transition:opacity 6s ease;pointer-events:none;user-select:none;
+    text-shadow:0 0 18px rgba(180,220,255,.22);}
+  #hint{position:fixed;left:0;right:0;top:27%;text-align:center;
+    color:rgba(206,214,234,.42);font:13px/2 "PingFang SC","Microsoft YaHei",sans-serif;
+    letter-spacing:.28em;pointer-events:none;user-select:none;transition:opacity 3s ease;}
+  #snd{position:fixed;right:16px;top:14px;color:rgba(200,210,232,.4);
+    font:12px/1 "PingFang SC",sans-serif;letter-spacing:.1em;cursor:pointer;
+    user-select:none;padding:8px 10px;border-radius:14px;border:1px solid rgba(200,210,232,.14);
+    background:rgba(10,14,28,.3);}
+  #snd:hover{color:rgba(230,236,250,.75);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud">你温柔照见的小物 · 0</div>
+<div id="hint">夜潮一起一落。潮水退时，沙上会露出一些小东西 —— 把光慢慢移过去，轻轻照见它们</div>
+<div id="poem">你不必一直亮着；潮退下去，也会自己涨回来。</div>
+<div id="snd">♪ 声音</div>
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+var hud=document.getElementById('hud'),poem=document.getElementById('poem'),
+    hint=document.getElementById('hint'),sndBtn=document.getElementById('snd');
+var W=0,H=0,DPR=1;
+function rgba(r,g,b,a){return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a.toFixed?a.toFixed(3):a)+')';}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+var rndSeed=4127;
+function srnd(){rndSeed=(rndSeed*9301+49297)%233280;return rndSeed/233280;}
+
+/* ------- 状态 ------- */
+var fx=0,fy=0,tx=0,ty=0;        // 你的光（随指针缓动）
+var trail=[];
+var pulseT=0;
+var seen=0, warm=0;
+var stars=[],hills=[],treasures=[],rings=[],dust=[];
+var lastT=0, elapsed=0, hintFade=0;
+var soundOn=false, actx=null;
+
+/* ------- 潮汐参数 ------- */
+var waterTop=0, tideLevel=1;     // waterTop: 水面 y；tideLevel: 1=涨潮(亮) 0=落潮(暗)
+var WTOP_HI=0.50, WTOP_LO=0.66, WTOP_MID=0.58, WTOP_AMP=0.08;
+var TIDE_PERIOD=48;              // 秒，一轮起落
+
+/* ------- 布局 ------- */
+function layout(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth;H=window.innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  buildScene();
+}
+function buildScene(){
+  rndSeed=4127;
+  stars=[];hills=[];treasures=[];
+  var i,n;
+  for(i=0;i<90;i++)stars.push({x:srnd()*W,y:srnd()*H*0.42,r:srnd()*1.1+0.3,tw:srnd()*6.28,sp:0.4+srnd()*1.2});
+  hills=[{yb:H*0.46,amp:H*0.045,ph:srnd()*9,col:[18,24,46]},
+         {yb:H*0.52,amp:H*0.05,ph:srnd()*9,col:[13,18,38]}];
+  var types=['shell','pebble','weed','starsand'];
+  n=Math.max(14,Math.min(26,Math.floor(W/55)));
+  for(i=0;i<n;i++){
+    treasures.push({
+      x:W*0.05+srnd()*W*0.9,
+      y:H*(0.49+srnd()*0.20),       // 落在潮间带：潮退才露出
+      t:types[Math.floor(srnd()*4)],
+      lit:0, seen:false, ph:srnd()*6.28, s:0.85+srnd()*0.6
+    });
+  }
+  if(fx===0&&fy===0){fx=tx=W/2;fy=ty=H*0.56;}
+}
+window.addEventListener('resize',layout);
+
+/* ------- 声音（懒加载，默认静音） ------- */
+var PENTA=[523.25,587.33,659.25,783.99,880.0];
+function initAudio(){
+  if(actx)return;
+  try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){actx=null;}
+}
+function chime(fi,vol){
+  if(!soundOn||!actx)return;
+  try{
+    var t0=actx.currentTime;
+    var o=actx.createOscillator(),g=actx.createGain(),f=actx.createBiquadFilter();
+    o.type='sine';o.frequency.value=PENTA[fi%PENTA.length];
+    f.type='lowpass';f.frequency.value=2600;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.06,t0+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+1.4);
+    o.connect(f);f.connect(g);g.connect(actx.destination);
+    o.start(t0);o.stop(t0+1.5);
+  }catch(e){}
+}
+sndBtn.addEventListener('click',function(ev){
+  ev.stopPropagation();
+  initAudio();
+  if(actx&&actx.state==='suspended'){actx.resume();}
+  soundOn=!soundOn;
+  sndBtn.textContent=soundOn?'♪ 声音开':'♪ 声音';
+  if(soundOn)chime(2,0.05);
+});
+
+/* ------- 交互 ------- */
+function setPtr(e){tx=e.clientX;ty=e.clientY;hintFade=1;}
+cv.addEventListener('pointermove',setPtr);
+cv.addEventListener('pointerdown',function(e){
+  setPtr(e);
+  initAudio();
+  if(actx&&actx.state==='suspended'){actx.resume();}
+  pulseT=1;
+  rings.push({x:fx,y:fy,r:8,max:120,a:0.5});
+  chime(4,0.04);
+});
+
+/* ------- 小物绘制 ------- */
+function drawTreasure(o,now){
+  var exposed = waterTop > o.y;                       // 退潮后露出
+  var b;
+  if(!exposed && o.lit<=0.03) return;                // 水下的、没照见过的：不画
+  b = exposed ? Math.max(o.lit,0.12) : o.lit*0.42;   // 露出的淡轮廓 / 已照见的水下微光
+  var s=o.s, ph=o.ph+now*0.0011;
+  ctx.save();
+  ctx.translate(o.x,o.y);
+  if(o.t==='shell'){ // 贝壳：淡扇 + 纹肋
+    ctx.strokeStyle=rgba(lerp(120,255,b),lerp(150,238,b),lerp(165,212,b),0.3+b*0.55);
+    ctx.lineWidth=1.1*s;
+    ctx.beginPath();ctx.arc(0,2*s,5.4*s,Math.PI*0.12,Math.PI*0.88,false);ctx.stroke();
+    var k;
+    for(k=-2;k<=2;k++){
+      ctx.beginPath();ctx.moveTo(0,2*s);
+      ctx.lineTo(Math.sin((k/2.4))*5.2*s,-2.6*s*Math.abs(k/2.4)+(-0.4*s));
+      ctx.stroke();
+    }
+  }else if(o.t==='pebble'){ // 小石：暖润椭圆
+    ctx.fillStyle=rgba(lerp(90,236,b),lerp(96,222,b),lerp(110,210,b),0.28+b*0.6);
+    ctx.beginPath();ctx.ellipse(0,0,6*s,4.2*s,0.4,0,6.283);ctx.fill();
+    ctx.fillStyle=rgba(255,250,235,0.18+b*0.5);
+    ctx.beginPath();ctx.ellipse(-1.6*s,-1.2*s,2.4*s,1.6*s,0.4,0,6.283);ctx.fill();
+  }else if(o.t==='weed'){ // 发光海草：几缕弯叶
+    var sh=Math.sin(ph)*2.4;
+    ctx.strokeStyle=rgba(lerp(70,120,b),lerp(140,250,b),lerp(120,180,b),0.3+b*0.6);
+    ctx.lineWidth=1.2*s;
+    for(var j=-1;j<=1;j++){
+      ctx.beginPath();ctx.moveTo(j*2.4*s,5*s);
+      ctx.quadraticCurveTo(j*2.4*s+sh*0.6,-3*s, j*2.4*s+sh,-9*s);
+      ctx.stroke();
+    }
+  }else{ // 星砂：几点微光
+    var m;
+    for(m=0;m<4;m++){
+      var ang=ph+m*1.7, rr=2.6*s+m*1.5*s;
+      ctx.fillStyle=rgba(lerp(150,255,b),lerp(200,245,b),lerp(230,255,b),0.25+b*0.6);
+      ctx.beginPath();ctx.arc(Math.cos(ang)*rr,Math.sin(ang)*rr*0.6,1.3*s,0,6.283);ctx.fill();
+    }
+  }
+  // 照见后的柔光晕（不消散）
+  if(o.lit>0.05){
+    var gr=ctx.createRadialGradient(0,0,0,0,0,18*s+8*o.lit);
+    gr.addColorStop(0,rgba(190,224,255,0.16*o.lit));
+    gr.addColorStop(1,rgba(190,224,255,0));
+    ctx.fillStyle=gr;
+    ctx.beginPath();ctx.arc(0,0,18*s+8*o.lit,0,6.283);ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ------- 主循环 ------- */
+function frame(now){
+  requestAnimationFrame(frame);
+  if(!lastT)lastT=now;
+  var dt=Math.min(0.05,(now-lastT)/1000);lastT=now;
+  elapsed+=dt;
+
+  /* 潮汐 */
+  var ph=elapsed*2*Math.PI/TIDE_PERIOD;
+  waterTop=H*(WTOP_MID+WTOP_AMP*Math.sin(ph));
+  tideLevel=clamp((WTOP_HI*H - waterTop)/((WTOP_HI-WTOP_LO)*H),0,1); // 涨潮=1 落潮=0
+
+  /* 更新 */
+  fx+=(tx-fx)*Math.min(1,dt*4.0);
+  fy+=(ty-fy)*Math.min(1,dt*4.0);
+  var bobY=Math.sin(elapsed*1.7)*3, bobX=Math.sin(elapsed*1.1)*2;
+  var px=fx+bobX, py=fy+bobY;
+
+  trail.push({x:px,y:py,a:0.5});
+  if(trail.length>9)trail.shift();
+  var i,o;
+  for(i=0;i<trail.length;i++)trail[i].a*=0.90;
+
+  if(pulseT>0)pulseT=Math.max(0,pulseT-dt*1.4);
+  var seeR=42+pulseT*70;
+
+  // 照见小物（仅潮退露出的、且未照见过）
+  for(i=0;i<treasures.length;i++){
+    o=treasures[i];
+    if(o.lit<1)o.lit=Math.min(1,o.lit+dt*0.9); // 一旦触发，缓缓亮定
+    if(o.seen)continue;
+    if(waterTop<=o.y)continue;                  // 还浸在水里
+    var dx=o.x-px,dy=o.y-py,d=Math.sqrt(dx*dx+dy*dy);
+    if(d<seeR){
+      o.seen=true;seen++;
+      hud.textContent='你温柔照见的小物 · '+seen;
+      rings.push({x:o.x,y:o.y,r:4,max:54,a:0.6});
+      chime(seen%5,0.06);
+      warm=Math.min(1,seen/13);
+      if(seen>=12)poem.style.opacity='1';
+    }
+  }
+
+  // 光尘：已照见的偶尔升起一点
+  if(Math.random()<dt*2.4&&seen>0){
+    var lit=[];for(i=0;i<treasures.length;i++)if(treasures[i].seen)lit.push(treasures[i]);
+    if(lit.length){
+      o=lit[Math.floor(Math.random()*lit.length)];
+      dust.push({x:o.x+(Math.random()-0.5)*8,y:o.y,vy:-(5+Math.random()*9),a:0.45,life:0});
+    }
+  }
+  for(i=dust.length-1;i>=0;i--){
+    o=dust[i];o.life+=dt;o.y+=o.vy*dt;o.x+=Math.sin(o.life*3+i)*7*dt;
+    o.a=0.45*Math.max(0,1-o.life/3.2);
+    if(o.life>3.2)dust.splice(i,1);
+  }
+  for(i=rings.length-1;i>=0;i--){
+    o=rings[i];o.r+=(o.max-o.r)*dt*2.2;o.a*=(1-dt*1.6);
+    if(o.a<0.01)rings.splice(i,1);
+  }
+  if(hintFade>0&&elapsed>10){hint.style.opacity='0';}
+
+  /* 绘制 —— 首行硬清屏 */
+  ctx.fillStyle='#05070f';ctx.fillRect(0,0,W,H);
+
+  // 天空（随照见渐暖）
+  var sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,rgba(8,11,28,1));
+  sky.addColorStop(0.42,rgba(lerp(10,20,warm),lerp(15,22,warm),lerp(34,46,warm),1));
+  sky.addColorStop(1,rgba(lerp(18,40,warm),lerp(22,34,warm),lerp(42,52,warm),1));
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+
+  // 星
+  for(i=0;i<stars.length;i++){
+    o=stars[i];
+    var twk=0.4+0.6*Math.abs(Math.sin(elapsed*o.sp+o.tw));
+    ctx.fillStyle=rgba(210,220,244,0.5*twk);
+    ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,6.283);ctx.fill();
+  }
+
+  // 远山 + 地平暖线
+  for(i=0;i<hills.length;i++){
+    o=hills[i];
+    ctx.fillStyle=rgba(o.col[0],o.col[1],o.col[2],1);
+    ctx.beginPath();ctx.moveTo(0,H);
+    for(var xx=0;xx<=W;xx+=24)ctx.lineTo(xx,o.yb-Math.abs(Math.sin(xx*0.004+o.ph))*o.amp);
+    ctx.lineTo(W,H);ctx.closePath();ctx.fill();
+  }
+  var hz=ctx.createLinearGradient(0,waterTop-H*0.06,0,waterTop+H*0.04);
+  hz.addColorStop(0,rgba(lerp(40,120,warm),lerp(60,110,warm),lerp(90,120,warm),0));
+  hz.addColorStop(0.6,rgba(lerp(60,150,warm),lerp(82,140,warm),lerp(120,150,warm),0.32));
+  hz.addColorStop(1,rgba(lerp(40,120,warm),lerp(60,110,warm),lerp(90,120,warm),0));
+  ctx.fillStyle=hz;ctx.fillRect(0,waterTop-H*0.06,W,H*0.1);
+
+  // 湿沙（潮间带）
+  var sand=ctx.createLinearGradient(0,waterTop,0,H);
+  sand.addColorStop(0,rgba(lerp(30,46,warm),lerp(30,42,warm),lerp(42,52,warm),1));
+  sand.addColorStop(1,rgba(lerp(12,24,warm),lerp(14,22,warm),lerp(26,36,warm),1));
+  ctx.fillStyle=sand;ctx.fillRect(0,waterTop,W,H-waterTop);
+
+  // 小物
+  for(i=0;i<treasures.length;i++)drawTreasure(treasures[i],now);
+
+  // 海面（半透明，盖在沙上 → 露出处的湿沙可见）
+  var sea=ctx.createLinearGradient(0,waterTop,0,H);
+  sea.addColorStop(0,rgba(lerp(26,40,warm),lerp(52,66,warm),lerp(86,96,warm),0.5));
+  sea.addColorStop(0.5,rgba(lerp(16,30,warm),lerp(38,52,warm),lerp(70,80,warm),0.42));
+  sea.addColorStop(1,rgba(lerp(8,18,warm),lerp(20,32,warm),lerp(44,56,warm),0.3));
+  ctx.fillStyle=sea;ctx.fillRect(0,waterTop,W,H-waterTop);
+  // 海面波光
+  ctx.strokeStyle=rgba(lerp(120,180,warm),lerp(170,200,warm),lerp(220,235,warm),0.10+0.06*tideLevel);
+  ctx.lineWidth=1;
+  for(i=0;i<7;i++){
+    var wy=waterTop+i*((H-waterTop)/7)+Math.sin(elapsed*0.8+i)*3;
+    ctx.beginPath();ctx.moveTo(0,wy);
+    for(var wx=0;wx<=W;wx+=18)ctx.lineTo(wx,wy+Math.sin(wx*0.05+elapsed*0.7+i)*1.6);
+    ctx.stroke();
+  }
+
+  // 涟漪环
+  for(i=0;i<rings.length;i++){
+    o=rings[i];
+    ctx.strokeStyle=rgba(190,224,255,o.a);
+    ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,6.283);ctx.stroke();
+  }
+  // 光尘
+  for(i=0;i<dust.length;i++){
+    o=dust[i];
+    ctx.fillStyle=rgba(200,228,255,o.a);
+    ctx.beginPath();ctx.arc(o.x,o.y,1.3,0,6.283);ctx.fill();
+  }
+
+  // 你的尾迹
+  for(i=0;i<trail.length;i++){
+    o=trail[i];
+    ctx.fillStyle=rgba(190,224,255,o.a*0.30);
+    ctx.beginPath();ctx.arc(o.x,o.y,2.4*(i/trail.length),0,6.283);ctx.fill();
+  }
+
+  // 你的光（落潮时自然暗一些 —— 不必一直亮着）
+  var self=0.45+0.45*tideLevel+0.12*Math.sin(elapsed*2.6)+pulseT*0.5;
+  var fg=ctx.createRadialGradient(px,py,0,px,py,seeR*1.5);
+  fg.addColorStop(0,rgba(190,224,255,0.20*self));
+  fg.addColorStop(0.45,rgba(170,210,250,0.07*self));
+  fg.addColorStop(1,rgba(170,210,250,0));
+  ctx.fillStyle=fg;ctx.beginPath();ctx.arc(px,py,seeR*1.5,0,6.283);ctx.fill();
+  // 灯芯
+  ctx.fillStyle=rgba(225,238,255,0.6+0.35*self);
+  ctx.beginPath();ctx.arc(px,py,2.6,0,6.283);ctx.fill();
+}
+layout();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

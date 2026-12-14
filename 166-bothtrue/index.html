@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>两 · 都真</title>
+<style>
+  html,body{margin:0;height:100%;background:#1a1d26;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#d8d3c8;}
+  #c{display:block;touch-action:none;}
+  /* 暗角留白（合成层） */
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:3;
+    background:radial-gradient(120% 120% at 50% 46%,rgba(0,0,0,0) 52%,rgba(8,10,16,.42) 100%);}
+  /* 顶部提示 */
+  .hint{position:fixed;left:0;right:0;top:24px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:0;pointer-events:none;transition:opacity 1.4s;z-index:4;color:#cfc9bd;}
+  /* 重置（右上角） */
+  .reset{position:fixed;right:16px;top:16px;z-index:6;
+    background:rgba(20,22,30,.4);color:#a9a397;border:1px solid rgba(190,184,170,.18);
+    border-radius:999px;padding:8px 15px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(6px);transition:.25s;}
+  .reset:hover{border-color:rgba(190,184,170,.45);}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(160deg,#20242f,#161922);transition:opacity 1.2s ease;}
+  .maskInner{text-align:center;}
+  .maskTitle{font-size:30px;letter-spacing:8px;color:#e6e0d3;font-weight:500;margin-bottom:14px;}
+  .maskSub{font-size:13.5px;letter-spacing:2px;color:#9c968a;line-height:2;margin-bottom:30px;}
+  #bStart{background:rgba(255,255,255,.06);color:#e6e0d3;border:1px solid rgba(190,184,170,.3);
+    border-radius:999px;padding:12px 38px;font-size:15px;letter-spacing:4px;cursor:pointer;
+    backdrop-filter:blur(8px);transition:.3s;}
+  #bStart:hover{border-color:rgba(190,184,170,.6);background:rgba(255,255,255,.1);}
+  /* 终章 */
+  #fin{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.4s ease;
+    background:radial-gradient(120% 120% at 50% 50%,rgba(20,22,30,.0) 30%,rgba(14,16,22,.62) 100%);}
+  .finInner{font-size:18px;letter-spacing:3px;line-height:2.4;text-align:center;color:#ece6d9;
+    padding:0 24px;text-shadow:0 2px 18px rgba(0,0,0,.4);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+<div class="hint" id="hint"></div>
+<button class="reset" id="reset">↺ 重来</button>
+
+<div id="fin"><div class="finInner">你想留，也松了口气。<br>两样都真，不必二选一。</div></div>
+
+<div id="mask">
+  <div class="maskInner">
+    <div class="maskTitle">两 · 都真</div>
+    <div class="maskSub">允许自己同时有两种相反的感觉<br>纠结不是病，两样都真</div>
+    <button id="bStart">开始</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hintEl=document.getElementById('hint');
+  const mask=document.getElementById('mask');
+  const bStart=document.getElementById('bStart');
+  const fin=document.getElementById('fin');
+  const resetBtn=document.getElementById('reset');
+
+  const WARM='rgb(255,198,128)';     // 暖光
+  const COOL='rgb(138,184,232)';     // 凉光
+  const GOAL=8;                      // 每种被看见的目标次数
+
+  let W,H,dpr;
+  let GEO={};                        // 每帧现算的布局
+  let now=0;                         // 单调时钟（ms）
+  let lastDownT=0;
+  let audio=null, audioReady=false;
+
+  // 状态（探针用 getter 暴露）
+  const S={
+    started:false,
+    warmSeen:0, coolSeen:0,
+    warmGlow:0, coolGlow:0,          // 当前亮度（会回落）
+    warmWord:'', coolWord:'',
+    together:0,                      // 0..1 两团光靠拢程度（动画）
+    ripples:[],                      // {x,y,age,max,col}
+    motes:[],                        // 浮尘
+    idle:0,                          // 玩家静止秒数
+    finShown:false, ended:false
+  };
+
+  /* ---------- 音效 ---------- */
+  function initAudio(){
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(AC){ audio=new AC(); audioReady=true; }
+    }catch(e){ audioReady=false; }
+  }
+  function tone(freq,dur,type,gain){
+    if(!audioReady||!audio) return;
+    try{
+      const t=audio.currentTime;
+      const o=audio.createOscillator(), g=audio.createGain();
+      o.type=type||'sine'; o.frequency.value=freq;
+      g.gain.setValueAtTime(0,t);
+      g.gain.linearRampToValueAtTime(gain||0.12,t+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+      o.connect(g); g.connect(audio.destination);
+      o.start(t); o.stop(t+dur+0.05);
+    }catch(e){}
+  }
+  function chimeWarm(){ tone(523.25,1.1,'sine',0.10); tone(659.25,1.1,'sine',0.05); }
+  function chimeCool(){ tone(392.00,1.1,'sine',0.10); tone(293.66,1.1,'sine',0.05); }
+  function padBlend(){ tone(196.00,2.2,'sine',0.06); tone(261.63,2.2,'sine',0.04); }
+
+  /* ---------- 布局 ---------- */
+  function layout(){
+    dpr=Math.min(2,window.devicePixelRatio||1);
+    W=cv.width=Math.floor(innerWidth*dpr); H=cv.height=Math.floor(innerHeight*dpr);
+    cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  function geo(){
+    const w=innerWidth, h=innerHeight;
+    const cy=h*0.52;
+    const orbR=Math.max(34,Math.min(w,h)*0.09);
+    const outer=Math.min(w*0.30, w*0.5- orbR*1.6);
+    const gap=orbR*1.5;
+    GEO={
+      w,h,cy,orbR,
+      warmX0:w*0.5-outer, coolX0:w*0.5+outer,
+      warmX1:w*0.5-gap,  coolX1:w*0.5+gap
+    };
+    // 浮尘维持
+    if(S.motes.length===0){
+      for(let i=0;i<16;i++) S.motes.push({x:Math.random()*w,y:Math.random()*h,
+        vy:-(4+Math.random()*8), ph:Math.random()*6.28, a:0.12+Math.random()*0.18});
+    }
+  }
+
+  /* ---------- 提示 ---------- */
+  let hintT=0;
+  function setHint(txt,hold){ hintEl.textContent=txt; hintEl.style.opacity=1; hintT=hold||4; }
+
+  /* ---------- 交互 ---------- */
+  const WARM_WORDS=['想留','舍不得','还暖','有点眷恋'];
+  const COOL_WORDS=['想走','松了口气','有点空','想喘口气'];
+  function pick(a){ return a[(Math.random()*a.length)|0]; }
+
+  function onDown(x,y){
+    if(!S.started||S.finShown) return;
+    S.idle=0;                                // 仅手动行为清 idle（规则 8d）
+    geo();
+    const warmX=GEO.warmX0+(GEO.warmX1-GEO.warmX0)*S.together;
+    const coolX=GEO.coolX0+(GEO.coolX1-GEO.coolX0)*S.together;
+    const ry=GEO.cy;
+    const dw=Math.hypot(x-warmX,y-ry), dc=Math.hypot(x-coolX,y-ry);
+    const hitR=GEO.orbR*1.15;                // 命中用实体核心（规则 8c）
+    if(dw<=hitR && dw<=dc){
+      S.warmSeen++; S.warmGlow=1; S.warmWord=pick(WARM_WORDS);
+      S.ripples.push({x:warmX,y:ry,age:0,max:GEO.orbR*2.6,col:WARM});
+      chimeWarm();
+      if(S.warmSeen===1) setHint('暖的被看见了。凉的，也点一下试试',5);
+    } else if(dc<=hitR){
+      S.coolSeen++; S.coolGlow=1; S.coolWord=pick(COOL_WORDS);
+      S.ripples.push({x:coolX,y:ry,age:0,max:GEO.orbR*2.6,col:COOL});
+      chimeCool();
+      if(S.coolSeen===1) setHint('凉的被看见了。暖的，也点一下试试',5);
+    } else {
+      // 点空白：不惩罚，只把光轻轻唤一下
+      return;
+    }
+    if(S.warmSeen>=1 && S.coolSeen>=1) setHint('两样都被看见了 —— 不必选边',6);
+  }
+
+  function ptr(e){
+    const r=cv.getBoundingClientRect();
+    const t=(e.touches&&e.touches[0])||e;
+    const x=t.clientX-r.left, y=t.clientY-r.top;
+    const tnow=performance.now();
+    if(tnow-lastDownT<70) return;            // 70ms 防抖（规则 6）
+    lastDownT=tnow;
+    onDown(x,y);
+  }
+  cv.addEventListener('pointerdown',ptr);
+
+  /* ---------- 更新 ---------- */
+  function update(dt){
+    now+=dt*1000;
+    if(!S.started) return;
+    // 亮度回落
+    S.warmGlow=Math.max(0,S.warmGlow-dt*0.5);
+    S.coolGlow=Math.max(0,S.coolGlow-dt*0.5);
+    // 靠拢动画
+    const tgt=Math.min(1,Math.min(S.warmSeen,S.coolSeen)/GOAL);
+    S.together+=(tgt-S.together)*Math.min(1,dt*0.7);
+    // 涟漪
+    for(let i=S.ripples.length-1;i>=0;i--){
+      const rp=S.ripples[i]; rp.age+=dt;
+      if(rp.age>1.1) S.ripples.splice(i,1);
+    }
+    if(S.ripples.length>40) S.ripples.splice(0,S.ripples.length-40);
+    // 浮尘
+    for(const m of S.motes){
+      m.y+=m.vy*dt; m.ph+=dt*0.6;
+      if(m.y<-10){ m.y=GEO.h+10; m.x=Math.random()*GEO.w; }
+    }
+    // 静止计时（仅用于收尾与彩蛋）
+    if(!S.finShown) S.idle+=dt;
+    // 闲置彩蛋
+    if(!S.finShown && S.idle>16 && S.warmSeen+S.coolSeen>0){
+      setHint('也可以只是看着它们，两个都在',6);
+    }
+    // 收尾触发：两样都充分被看见 + 静下来
+    if(!S.finShown && S.together>=0.985 && S.idle>2.5){
+      S.finShown=true; S.ended=true;
+      fin.style.opacity=1;
+      padBlend();
+    }
+    // 提示淡出
+    if(hintT>0){ hintT-=dt; if(hintT<=0 && !S.finShown) hintEl.style.opacity=0; }
+  }
+
+  /* ---------- 绘制 ---------- */
+  function mix(a,b,t){ return a+(b-a)*t; }
+  function draw(){
+    const g=GEO; if(!g.w) return;
+    const wn=Math.min(1,S.warmSeen/GOAL), cn=Math.min(1,S.coolSeen/GOAL);
+    // 背景暮色渐变（清冷→同时含暖与凉）
+    const topR=mix(40,72,cn), topG=mix(46,104,cn), topB=mix(64,142,cn);
+    const botR=mix(46,132,wn), botG=mix(42,92,wn), botB=mix(54,76,wn);
+    const grad=ctx.createLinearGradient(0,0,0,g.h);
+    grad.addColorStop(0,'rgb('+(topR|0)+','+(topG|0)+','+(topB|0)+')');
+    grad.addColorStop(1,'rgb('+(botR|0)+','+(botG|0)+','+(botB|0)+')');
+    ctx.fillStyle=grad; ctx.fillRect(0,0,g.w,g.h);   // 硬清屏（规则 1）
+
+    // 浮尘
+    for(const m of S.motes){
+      const a=m.a*(0.6+0.4*Math.sin(m.ph));
+      ctx.fillStyle='rgba(230,224,210,'+a.toFixed(3)+')';
+      ctx.beginPath(); ctx.arc(m.x,m.y,1.3,0,6.2832); ctx.fill();
+    }
+
+    const warmX=g.warmX0+(g.warmX1-g.warmX0)*S.together;
+    const coolX=g.coolX0+(g.coolX1-g.coolX0)*S.together;
+    const ry=g.cy, R=g.orbR;
+
+    // 两团光之间的柔光带（都看见时浮现）
+    if(S.together>0.05){
+      const bx=Math.min(warmX,coolX), bw=Math.abs(coolX-warmX);
+      const lg=ctx.createLinearGradient(bx,0,bx+bw,0);
+      lg.addColorStop(0,'rgba(255,198,128,0)');
+      lg.addColorStop(0.5,'rgba(235,205,180,'+(0.16*S.together).toFixed(3)+')');
+      lg.addColorStop(1,'rgba(138,184,232,0)');
+      ctx.fillStyle=lg;
+      ctx.fillRect(bx,ry-R*1.4,bw,R*2.8);
+    }
+
+    // 涟漪
+    ctx.save();
+    for(const rp of S.ripples){
+      const k=rp.age/1.1, r=rp.max*k, a=(1-k)*0.5;
+      ctx.strokeStyle=rp.col.replace('rgb','rgba').replace(')',','+a.toFixed(3)+')');
+      ctx.lineWidth=2; ctx.beginPath(); ctx.arc(rp.x,rp.y,r,0,6.2832); ctx.stroke();
+    }
+    ctx.restore();
+
+    // 光晕（additive）
+    function orb(x,baseCol,glow,word){
+      const pulse=0.5+0.5*Math.sin(now*0.0016);
+      const bright=0.45+0.55*glow;
+      const gr=ctx.createRadialGradient(x,ry,0,x,ry,R*2.4);
+      gr.addColorStop(0,baseCol.replace('rgb','rgba').replace(')',','+(0.55*bright).toFixed(3)+')'));
+      gr.addColorStop(0.4,baseCol.replace('rgb','rgba').replace(')',','+(0.22*bright).toFixed(3)+')'));
+      gr.addColorStop(1,baseCol.replace('rgb','rgba').replace(')',',0)'));
+      ctx.globalCompositeOperation='lighter';
+      ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(x,ry,R*2.4,0,6.2832); ctx.fill();
+      ctx.globalCompositeOperation='source-over';
+      // 核心
+      const cg=ctx.createRadialGradient(x,ry-R*0.2,0,x,ry,R);
+      cg.addColorStop(0,'rgba(255,255,255,'+(0.85*bright).toFixed(3)+')');
+      cg.addColorStop(0.5,baseCol.replace('rgb','rgba').replace(')',','+(0.9*bright).toFixed(3)+')'));
+      cg.addColorStop(1,baseCol.replace('rgb','rgba').replace(')',',0)'));
+      ctx.fillStyle=cg; ctx.beginPath(); ctx.arc(x,ry,R,0,6.2832); ctx.fill();
+      // 文字（被点过才显）
+      if(glow>0.45 && word){
+        ctx.fillStyle='rgba(245,240,232,'+(0.5*glow).toFixed(3)+')';
+        ctx.font='15px system-ui,"PingFang SC",sans-serif';
+        ctx.textAlign='center';
+        ctx.fillText(word,x,ry-R-14);
+      }
+    }
+    orb(warmX,WARM,S.warmGlow,S.warmWord);
+    orb(coolX,COOL,S.coolGlow,S.coolWord);
+  }
+
+  /* ---------- 主循环 ---------- */
+  let lastT=0;
+  function frame(t){
+    if(!lastT) lastT=t;
+    let dt=(t-lastT)/1000; lastT=t;
+    if(dt>0.1) dt=0.1;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- 开始 / 重置 ---------- */
+  function startGame(){
+    initAudio();
+    if(audio&&audio.state==='suspended'){ try{audio.resume();}catch(e){} }
+    mask.style.opacity=0;
+    mask.style.pointerEvents='none';      // 规则 8b：必须同步关掉事件
+    S.started=true;
+    setHint('轻触这两团光 —— 暖的，凉的，都被看见',6);
+  }
+  function resetGame(){
+    S.warmSeen=0; S.coolSeen=0; S.warmGlow=0; S.coolGlow=0;
+    S.warmWord=''; S.coolWord=''; S.together=0; S.ripples.length=0;
+    S.idle=0; S.finShown=false; S.ended=false;
+    // 长过渡元素瞬清零（规则：transition:none 再恢复）
+    fin.style.transition='none'; fin.style.opacity=0;
+    setTimeout(function(){ fin.style.transition='opacity 2.4s ease'; },40);
+  }
+  bStart.addEventListener('click',startGame);
+  resetBtn.addEventListener('click',resetGame);
+
+  window.addEventListener('resize',function(){ layout(); geo(); });
+
+  layout(); geo();
+  requestAnimationFrame(frame);
+
+  // 探针（规则：S 必须用 getter）
+  globalThis.__G={
+    get S(){return S;},
+    start:startGame,
+    tap:onDown,                 // 绕过防抖，供测试直接触发
+    update:update
+  };
+})();
+</script>
+</body>
+</html>

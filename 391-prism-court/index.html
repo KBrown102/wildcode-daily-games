@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>棱光庭 · Prism Court</title>
+<style>
+  :root{
+    --bg0:#070912; --bg1:#0d1426; --ink:#e8ecff; --ink-dim:#8b95c4;
+    --glass:rgba(20,28,52,.55); --glass-bd:rgba(140,160,255,.22);
+    --accent:#9ad0ff; --good:#7ef0c8;
+    --r:14px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg0);color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;overflow:hidden}
+  #stage{position:fixed;inset:0;display:flex;flex-direction:column}
+  canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+  .hud{position:absolute;left:0;right:0;pointer-events:none;z-index:5}
+  .hud .row{display:flex;align-items:center;gap:8px;pointer-events:auto}
+  #top{top:0;padding:10px 14px}
+  #bottom{bottom:0;padding:10px 12px 16px;flex-direction:column;gap:10px}
+  .panel{background:var(--glass);border:1px solid var(--glass-bd);border-radius:var(--r);
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 4px 20px rgba(0,0,0,.35)}
+  .ttl{font-weight:700;font-size:15px;letter-spacing:.5px}
+  .sub{font-size:11px;color:var(--ink-dim)}
+  .spacer{flex:1}
+  .btn{pointer-events:auto;cursor:pointer;border:1px solid var(--glass-bd);background:var(--glass);
+    color:var(--ink);border-radius:11px;padding:8px 12px;font-size:13px;font-weight:600;
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:.15s;user-select:none}
+  .btn:hover{border-color:var(--accent);color:#fff}
+  .btn:active{transform:scale(.96)}
+  .btn.icon{padding:8px 10px;min-width:40px;text-align:center}
+  .btn.ghost{background:transparent}
+  /* target chips */
+  #targets{display:flex;flex-wrap:wrap;gap:7px;justify-content:center}
+  .chip{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px;
+    background:var(--glass);border:1px solid var(--glass-bd);font-size:12px}
+  .dot{width:14px;height:14px;border-radius:50%;box-shadow:0 0 8px currentColor}
+  .chip.done{ border-color:var(--good); color:#fff }
+  .chip.done .dot{box-shadow:0 0 12px var(--good)}
+  /* tray */
+  #tray{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .pcell{position:relative;width:56px;height:56px;border-radius:12px;background:var(--glass);
+    border:1px solid var(--glass-bd);display:flex;align-items:center;justify-content:center;
+    cursor:pointer;transition:.15s;user-select:none}
+  .pcell.sel{border-color:var(--accent);box-shadow:0 0 0 2px rgba(154,208,255,.4) inset}
+  .pcell.empty{opacity:.28;pointer-events:none}
+  .pcell canvas{position:static;width:46px;height:46px}
+  .pcell .cnt{position:absolute;right:-4px;top:-4px;background:#223;color:#fff;
+    font-size:11px;font-weight:700;border-radius:10px;padding:1px 6px;border:1px solid var(--glass-bd)}
+  /* overlays */
+  .overlay{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 120% at 50% 30%,rgba(10,16,34,.72),rgba(5,7,16,.92));
+    backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);padding:18px}
+  .card{width:min(560px,94vw);max-height:90vh;overflow:auto;background:var(--glass);
+    border:1px solid var(--glass-bd);border-radius:20px;padding:22px;text-align:center;
+    box-shadow:0 10px 50px rgba(0,0,0,.5)}
+  .card h1{margin:0 0 4px;font-size:24px;letter-spacing:1px}
+  .card p{color:var(--ink-dim);font-size:13px;line-height:1.6;margin:8px 0}
+  .lvgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
+  .lv{aspect-ratio:1;border-radius:14px;background:rgba(15,22,44,.7);border:1px solid var(--glass-bd);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;transition:.15s}
+  .lv:hover{border-color:var(--accent);transform:translateY(-2px)}
+  .lv.locked{opacity:.4;pointer-events:none}
+  .lv .n{font-size:20px;font-weight:800}
+  .lv .s{font-size:11px;color:var(--good);height:14px;letter-spacing:1px}
+  .stars{font-size:26px;letter-spacing:4px;color:var(--good);margin:6px 0}
+  .hide{display:none!important}
+  html.autoshot .overlay{display:none!important}
+  .hint{font-size:12px;color:var(--ink-dim);margin-top:10px}
+  @media (max-width:480px){ .pcell{width:50px;height:50px} .lvgrid{grid-template-columns:repeat(3,1fr)} }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv"></canvas>
+
+  <div id="top" class="hud">
+    <div class="row panel" style="padding:8px 12px">
+      <div>
+        <div class="ttl" id="lvName">棱光庭</div>
+        <div class="sub" id="lvSub">第 1 / 12 关</div>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn icon" id="btnMenu" title="关卡">▦</button>
+      <button class="btn icon" id="btnMute" title="静音">♪</button>
+    </div>
+  </div>
+
+  <div id="bottom" class="hud">
+    <div id="targets"></div>
+    <div id="tray"></div>
+    <div class="row" style="justify-content:center;flex-wrap:wrap">
+      <button class="btn ghost" id="btnErase">✕ 拆除</button>
+      <button class="btn ghost" id="btnReset">↺ 重置</button>
+      <button class="btn" id="btnHint">💡 提示</button>
+    </div>
+  </div>
+
+  <!-- start / level select -->
+  <div id="start" class="overlay">
+    <div class="card">
+      <h1>棱光庭 · Prism Court</h1>
+      <p>白光穿过棱镜散作七彩。放置棱镜、镜面与滤色片，把正确的光色引到每一枚晶石上。<br>无时限、无惩罚——慢慢试，光会替你记住每一条路。</p>
+      <div class="lvgrid" id="lvGrid"></div>
+      <p class="hint">点选关卡开始 · 拖动或点击落子 · 点已落子可旋转</p>
+    </div>
+  </div>
+
+  <!-- clear -->
+  <div id="clear" class="overlay hide">
+    <div class="card">
+      <h1 id="clearTitle">晶石共鸣</h1>
+      <div class="stars" id="clearStars">★★★</div>
+      <p id="clearMsg"></p>
+      <div class="row" style="justify-content:center;gap:10px;margin-top:8px">
+        <button class="btn ghost" id="btnReplay">重玩</button>
+        <button class="btn" id="btnNext">下一关 →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- help -->
+  <div id="help" class="overlay hide">
+    <div class="card" style="text-align:left">
+      <h1 style="text-align:center">怎么玩</h1>
+      <p>· <b>白光</b>从光源射出，遇到<b>棱镜</b>会分成红/绿/蓝三束。<br>
+         · <b>镜面</b>把光折射 90°，点击已放置的镜面可切换朝向。<br>
+         · <b>滤色片</b>只放行对应颜色的光。<br>
+         · 让每枚<b>晶石</b>收到它需要的颜色即可通关（可混合，如红+绿=黄）。<br>
+         · 底部托盘是可用零件；放错可「拆除」或「重置」。</p>
+      <div class="row" style="justify-content:center;margin-top:10px">
+        <button class="btn" id="btnHelpClose">明白了</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="prism-core.js"></script>
+<script>
+(function(){
+  "use strict";
+  var P = window.PrismCore;
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+  var DPR = 1, W = 0, H = 0;
+  var st = {
+    idx: 0, L: null, place: {}, sim: null,
+    mode: { placeType: null, erase: false },
+    cleared: false, t: 0
+  };
+  var progress = loadNum("prismcourt.progress", 0);
+  var starsMap = loadJSON("prismcourt.stars", {});
+  var muted = loadNum("prismcourt.mute", 0) === 1;
+
+  function loadNum(k, d){ try{ var v=localStorage.getItem(k); return v==null?d:parseInt(v,10);}catch(e){return d;} }
+  function loadJSON(k, d){ try{ var v=localStorage.getItem(k); return v==null?d:JSON.parse(v);}catch(e){return d;} }
+  function saveNum(k, v){ try{ localStorage.setItem(k, String(v)); }catch(e){} }
+  function saveJSON(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+
+  // ---------- audio ----------
+  var AC = null;
+  function actx(){ if(!AC){ try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } return AC; }
+  var PENT = [523.25, 587.33, 659.25, 783.99, 880.0];
+  function tone(freq, when, dur, gain){
+    if(muted) return; var a=actx(); if(!a) return;
+    var o=a.createOscillator(), g=a.createGain();
+    o.type="sine"; o.frequency.value=freq;
+    var t=a.currentTime+(when||0);
+    g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(gain||0.18,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.4));
+    o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+(dur||0.4)+0.02);
+  }
+  function chime(i){ tone(PENT[i%5],0,0.5,0.16); }
+  function chord(){ [0,2,4,2].forEach(function(n,k){ tone(PENT[n], k*0.07, 0.6, 0.14); }); }
+  function tick(){ tone(220,0,0.08,0.06); }
+
+  // ---------- layout ----------
+  function resize(){
+    DPR = Math.min(2.6, window.devicePixelRatio||1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+"px"; cv.style.height = H+"px";
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  function boardMetrics(){
+    var availTop = 64, availBottom = H - 168;
+    if(availBottom < 200) availBottom = H - 150;
+    var availH = Math.max(120, availBottom - availTop);
+    var availW = W - 16;
+    var L = st.L;
+    var cell = Math.floor(Math.min(availW/L.w, availH/L.h));
+    cell = Math.max(28, cell);
+    var bw = cell*L.w, bh = cell*L.h;
+    var ox = Math.round((W - bw)/2);
+    var oy = Math.round(availTop + (availH - bh)/2);
+    return { cell:cell, ox:ox, oy:oy, bw:bw, bh:bh };
+  }
+  function cellCenter(cx, cy, m){ return [m.ox+(cx+0.5)*m.cell, m.oy+(cy+0.5)*m.cell]; }
+
+  // ---------- level control ----------
+  function loadLevel(i){
+    st.idx = i; st.L = P.LEVELS[i];
+    st.place = {}; st.cleared = false; st.mode = { placeType:null, erase:false };
+    st.sim = P.simulate(st.L, st.place);
+    document.getElementById("lvName").textContent = "棱光庭 · " + st.L.name;
+    document.getElementById("lvSub").textContent = "第 " + (i+1) + " / " + P.LEVELS.length + " 关";
+    buildTargets(); buildTray();
+    setErase(false);
+    hide("clear"); hide("start"); hide("help");
+    if(location.search.indexOf("auto=1")<0) {} // auto handled elsewhere
+  }
+  function usedCount(){ return Object.keys(st.place).length; }
+  function remaining(type){
+    var total = 0; st.L.tray.forEach(function(t){ if(t.type===type) total += t.count; });
+    var used = 0; Object.keys(st.place).forEach(function(k){ if(st.place[k].type===type) used++; });
+    return total - used;
+  }
+  function recompute(){
+    st.sim = P.simulate(st.L, st.place);
+    updateTargets();
+    if(st.sim.solved && !st.cleared){ onSolved(); }
+  }
+  function onSolved(){
+    st.cleared = true; chord();
+    var used = usedCount();
+    var par = st.L.par;
+    var s = used<=par ? 3 : (used<=par+2 ? 2 : 1);
+    starsMap[st.idx] = Math.max(starsMap[st.idx]||0, s);
+    saveJSON("prismcourt.stars", starsMap);
+    if(st.idx+1 > progress){ progress = Math.min(P.LEVELS.length-1, st.idx+1); saveNum("prismcourt.progress", progress); }
+    document.getElementById("clearStars").textContent = "★★★☆☆☆".substr(3-s,3);
+    document.getElementById("clearMsg").textContent =
+      "用了 "+used+" 枚零件（参考 "+par+"）。" + (s===3?"完美路径！":s===2?"干净利落。":"通关达成。");
+    var isLast = st.idx >= P.LEVELS.length-1;
+    document.getElementById("btnNext").textContent = isLast ? "已通关 🎉" : "下一关 →";
+    setTimeout(function(){ show("clear"); }, 520);
+  }
+
+  // ---------- HUD build ----------
+  function buildTargets(){
+    var box = document.getElementById("targets"); box.innerHTML = "";
+    st.L.targets.forEach(function(tg, i){
+      var d = document.createElement("div"); d.className="chip"; d.dataset.k = tg.x+","+tg.y; d.dataset.i=i;
+      var c = P.colorCss(tg.need);
+      d.innerHTML = '<span class="dot" style="background:'+c+';color:'+c+'"></span><span>'+needLabel(tg.need)+'</span>';
+      box.appendChild(d);
+    });
+    updateTargets();
+  }
+  function needLabel(n){ return P.COLORS[n] ? P.COLORS[n].name : "混色"; }
+  function updateTargets(){
+    var chips = document.querySelectorAll("#targets .chip");
+    chips.forEach(function(d){
+      var k = d.dataset.k; var got = (st.sim.tstate&&st.sim.tstate[k])||0;
+      var tg = st.L._targetMap[k];
+      if((got & tg.need)===tg.need) d.classList.add("done"); else d.classList.remove("done");
+    });
+  }
+  function buildTray(){
+    var box = document.getElementById("tray"); box.innerHTML="";
+    st.L.tray.forEach(function(t){
+      var el = document.createElement("div"); el.className="pcell"; el.dataset.type=t.type;
+      if(t.color) el.dataset.color=t.color;
+      el.innerHTML = '<canvas width="46" height="46"></canvas><span class="cnt">'+remaining(t.type)+'</span>';
+      el.addEventListener("click", function(){ onTray(t.type); });
+      box.appendChild(el);
+      drawPieceIcon(el.querySelector("canvas"), t.type, 0, t.color);
+    });
+    refreshTray();
+  }
+  function refreshTray(){
+    document.querySelectorAll("#tray .pcell").forEach(function(el){
+      var type = el.dataset.type, color = el.dataset.color?parseInt(el.dataset.color,10):0;
+      var r = remaining(type);
+      el.querySelector(".cnt").textContent = r;
+      if(r<=0) el.classList.add("empty"); else el.classList.remove("empty");
+      if(st.mode.placeType===type) el.classList.add("sel"); else el.classList.remove("sel");
+      drawPieceIcon(el.querySelector("canvas"), type, 0, color);
+    });
+  }
+
+  // ---------- interaction ----------
+  function onTray(type){
+    if(remaining(type)<=0 && st.mode.placeType!==type) return;
+    st.mode.placeType = (st.mode.placeType===type) ? null : type;
+    st.mode.erase = false; setErase(false);
+    refreshTray();
+  }
+  function setErase(v){
+    st.mode.erase = v;
+    var b=document.getElementById("btnErase");
+    b.style.borderColor = v ? "var(--accent)" : "";
+    b.style.color = v ? "#fff" : "";
+  }
+  function eventCell(e){
+    var m = boardMetrics();
+    var r = cv.getBoundingClientRect();
+    var px = (e.clientX!=null?e.clientX:(e.touches&&e.touches[0].clientX)) - r.left;
+    var py = (e.clientY!=null?e.clientY:(e.touches&&e.touches[0].clientY)) - r.top;
+    var cx = Math.floor((px - m.ox)/m.cell), cy = Math.floor((py - m.oy)/m.cell);
+    if(cx<0||cy<0||cx>=st.L.w||cy>=st.L.h) return null;
+    return [cx, cy];
+  }
+  function onDown(e){
+    e.preventDefault();
+    var c = eventCell(e); if(!c) return;
+    var k = c[0]+","+c[1];
+    var occupied = st.place[k];
+    var isFixed = st.L._targetMap[k] || st.L._wallSet.has(k) || st.L._sourceMap[k];
+    if(st.mode.erase){
+      if(occupied){ delete st.place[k]; tick(); recompute(); refreshTray(); }
+      return;
+    }
+    if(st.mode.placeType){
+      if(occupied || isFixed) return;
+      if(remaining(st.mode.placeType)<=0) return;
+      st.place[k] = { type: st.mode.placeType, rot:0, color:0 };
+      // rotate prism to a useful default 0
+      tick(); recompute(); refreshTray();
+      return;
+    }
+    if(occupied){
+      // rotate
+      var p = st.place[k];
+      if(p.type==="mirror") p.rot = p.rot?0:1;
+      else if(p.type==="prism") p.rot = (p.rot+1)&3;
+      // filter: no rotate
+      tick(); recompute();
+    }
+  }
+  cv.addEventListener("pointerdown", onDown);
+
+  // ---------- drawing pieces (shared) ----------
+  function drawPieceIcon(c, type, rot, color){
+    var g = c.getContext("2d"); g.clearRect(0,0,46,46);
+    g.save(); g.translate(23,23); g.scale(0.85,0.85); g.translate(-23,-23);
+    drawPiece(g, type, rot, color, 46); g.restore();
+  }
+  function drawPiece(g, type, rot, color, S){
+    var u = S/2;
+    if(type==="mirror"){
+      g.lineCap="round"; g.lineWidth=S*0.16;
+      var a = rot? [S*0.18,S*0.18,S*0.82,S*0.82] : [S*0.18,S*0.82,S*0.82,S*0.18];
+      var grad=g.createLinearGradient(a[0],a[1],a[2],a[3]);
+      grad.addColorStop(0,"#cfe6ff"); grad.addColorStop(1,"#7fa8d8");
+      g.strokeStyle=grad; g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(a[2],a[3]); g.stroke();
+      g.strokeStyle="rgba(255,255,255,.6)"; g.lineWidth=S*0.04;
+      g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(a[2],a[3]); g.stroke();
+    } else if(type==="prism"){
+      g.beginPath(); g.moveTo(u,S*0.82); g.lineTo(S*0.16,S*0.22); g.lineTo(S*0.84,S*0.22); g.closePath();
+      var pg=g.createLinearGradient(0,S*0.2,0,S*0.85);
+      pg.addColorStop(0,"rgba(255,90,110,.55)");pg.addColorStop(.5,"rgba(70,230,160,.5)");pg.addColorStop(1,"rgba(90,168,255,.55)");
+      g.fillStyle=pg; g.fill();
+      g.strokeStyle="rgba(220,235,255,.85)"; g.lineWidth=S*0.05; g.stroke();
+    } else if(type==="filter"){
+      var col = color? P.COLORS[color].css : "#fff";
+      roundRect(g,S*0.2,S*0.2,S*0.6,S*0.6,S*0.12);
+      g.fillStyle = hexA(col,0.5); g.fill();
+      g.strokeStyle=col; g.lineWidth=S*0.05; g.stroke();
+    }
+  }
+  function roundRect(g,x,y,w,h,r){ g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); }
+  function hexA(hex,a){ if(hex[0]!=="#") return hex; var n=parseInt(hex.slice(1),16); return "rgba("+((n>>16)&255)+","+((n>>8)&255)+","+(n&255)+","+a+")"; }
+
+  // ---------- render ----------
+  var stars = [];
+  function ensureStars(){ if(stars.length) return; for(var i=0;i<70;i++) stars.push({x:Math.random(),y:Math.random(),r:Math.random()*1.3+0.3,p:Math.random()*6.28}); }
+  function render(){
+    st.t += 1;
+    ctx.clearRect(0,0,W,H);
+    // bg
+    var bg = ctx.createRadialGradient(W*0.5,H*0.32,40, W*0.5,H*0.5, Math.max(W,H)*0.75);
+    bg.addColorStop(0,"#101a36"); bg.addColorStop(.55,"#0b1124"); bg.addColorStop(1,"#05070f");
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+    ensureStars();
+    for(var i=0;i<stars.length;i++){ var s=stars[i]; var a=0.3+0.3*Math.sin(st.t*0.02+s.p);
+      ctx.fillStyle="rgba(200,220,255,"+a.toFixed(2)+")"; ctx.beginPath(); ctx.arc(s.x*W,s.y*H*0.7,s.r,0,6.28); ctx.fill(); }
+
+    var m = boardMetrics(); var L = st.L;
+    // board frame
+    ctx.fillStyle="rgba(10,16,34,.55)"; roundRect(ctx,m.ox-6,m.oy-6,m.bw+12,m.bh+12,16); ctx.fill();
+    ctx.strokeStyle="rgba(140,160,255,.18)"; ctx.lineWidth=1; ctx.stroke();
+    // grid
+    ctx.strokeStyle="rgba(150,170,255,.08)"; ctx.lineWidth=1;
+    for(var x=0;x<=L.w;x++){ ctx.beginPath(); ctx.moveTo(m.ox+x*m.cell,m.oy); ctx.lineTo(m.ox+x*m.cell,m.oy+m.bh); ctx.stroke(); }
+    for(var y=0;y<=L.h;y++){ ctx.beginPath(); ctx.moveTo(m.ox,m.oy+y*m.cell); ctx.lineTo(m.ox+m.bw,m.oy+y*m.cell); ctx.stroke(); }
+
+    // walls
+    L.walls.forEach(function(w){ var p=cellCenter(w[0],w[1],m); ctx.fillStyle="rgba(60,70,110,.8)"; roundRect(ctx,p[0]-m.cell*0.42,p[1]-m.cell*0.42,m.cell*0.84,m.cell*0.84,m.cell*0.16); ctx.fill(); ctx.strokeStyle="rgba(120,140,200,.4)";ctx.stroke(); });
+
+    // beams (additive)
+    ctx.save(); ctx.globalCompositeOperation="lighter";
+    var segs = st.sim.segments;
+    for(var si=0; si<segs.length; si++){
+      var sg=segs[si]; var a=cellCenter(sg.x1,sg.y1,m), b=cellCenter(sg.x2,sg.y2,m);
+      var bits=[1,2,4].filter(function(bt){return sg.color&bt;});
+      bits.forEach(function(bt){
+        var col=P.COLORS[bt].css;
+        ctx.strokeStyle=hexA(col,0.22); ctx.lineWidth=m.cell*0.46; ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+        ctx.strokeStyle=hexA(col,0.95); ctx.lineWidth=m.cell*0.10; ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+      });
+    }
+    ctx.restore();
+
+    // sources
+    L.sources.forEach(function(s){ var p=cellCenter(s.x,s.y,m); drawSource(p[0],p[1],m.cell); });
+    // placed pieces + fixed cells
+    Object.keys(st.place).forEach(function(k){ var p=st.place[k]; var xy=k.split(","); var c=cellCenter(+xy[0],+xy[1],m); drawPlaced(ctx,p.type,p.rot,p.color,m.cell,c[0],c[1]); });
+    // targets
+    L.targets.forEach(function(tg){ var c=cellCenter(tg.x,tg.y,m); var got=(st.sim.tstate&&st.sim.tstate[tg.x+","+tg.y])||0; var ok=(got&tg.need)===tg.need; drawTarget(c[0],c[1],m.cell,tg.need,ok); });
+
+    requestAnimationFrame(render);
+  }
+  function drawSource(cx,cy,s){
+    var pulse=0.5+0.5*Math.sin(st.t*0.05);
+    var g=ctx.createRadialGradient(cx,cy,2,cx,cy,s*0.5);
+    g.addColorStop(0,"rgba(255,255,255,1)"); g.addColorStop(.5,"rgba(255,245,220,"+(0.7+0.2*pulse)+")"); g.addColorStop(1,"rgba(255,220,150,0)");
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cx,cy,s*0.5,0,6.28); ctx.fill();
+    ctx.fillStyle="#fff7e6"; ctx.beginPath(); ctx.arc(cx,cy,s*0.18,0,6.28); ctx.fill();
+  }
+  function drawPlaced(g,type,rot,color,s,cx,cy){
+    g.save(); g.translate(cx,cy); g.translate(-s/2,-s/2);
+    drawPiece(g,type,rot,color,s);
+    g.restore();
+  }
+  function drawTarget(cx,cy,s,need,ok){
+    var pulse=0.5+0.5*Math.sin(st.t*0.06);
+    var col=P.colorCss(need);
+    ctx.save(); ctx.translate(cx,cy);
+    var r=s*0.30;
+    if(ok){
+      var g=ctx.createRadialGradient(0,0,2,0,0,r*1.8);
+      g.addColorStop(0,hexA(col,0.9)); g.addColorStop(1,hexA(col,0));
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,r*1.8*(0.85+0.15*pulse),0,6.28); ctx.fill();
+    }
+    ctx.rotate(Math.PI/4);
+    ctx.strokeStyle=col; ctx.lineWidth=s*0.06; ctx.strokeRect(-r,-r,r*2,r*2);
+    if(ok){ ctx.fillStyle=hexA(col,0.5+0.3*pulse); ctx.fillRect(-r,-r,r*2,r*2); }
+    ctx.rotate(-Math.PI/4);
+    ctx.restore();
+  }
+
+  // ---------- overlays / buttons ----------
+  function show(id){ document.getElementById(id).classList.remove("hide"); }
+  function hide(id){ document.getElementById(id).classList.add("hide"); }
+  function buildLevelGrid(){
+    var g=document.getElementById("lvGrid"); g.innerHTML="";
+    P.LEVELS.forEach(function(L,i){
+      var d=document.createElement("div"); d.className="lv"+(i>progress?" locked":"");
+      var s=starsMap[i]||0;
+      d.innerHTML='<div class="n">'+(i+1)+'</div><div class="s">'+(s?"★".repeat(s):"")+'</div>';
+      d.addEventListener("click",function(){ if(i<=progress) loadLevel(i); });
+      g.appendChild(d);
+    });
+  }
+  function applyHint(){
+    if(!st.L.sol) return;
+    st.place={}; st.L.sol.forEach(function(s){ st.place[s.x+","+s.y]={type:s.type,rot:s.rot,color:s.color||0}; });
+    recompute(); refreshTray(); tick();
+  }
+
+  document.getElementById("btnMenu").addEventListener("click",function(){ buildLevelGrid(); show("start"); });
+  document.getElementById("btnMute").addEventListener("click",function(){ muted=!muted; saveNum("prismcourt.mute",muted?1:0); document.getElementById("btnMute").textContent=muted?"♪̶":"♪"; if(!muted) tick(); });
+  document.getElementById("btnErase").addEventListener("click",function(){ setErase(!st.mode.erase); if(st.mode.erase){st.mode.placeType=null;refreshTray();} });
+  document.getElementById("btnReset").addEventListener("click",function(){ st.place={}; st.cleared=false; hide("clear"); recompute(); refreshTray(); });
+  document.getElementById("btnHint").addEventListener("click",applyHint);
+  document.getElementById("btnReplay").addEventListener("click",function(){ loadLevel(st.idx); });
+  document.getElementById("btnNext").addEventListener("click",function(){ if(st.idx<P.LEVELS.length-1) loadLevel(st.idx+1); else { buildLevelGrid(); show("start"); } });
+  document.getElementById("btnHelpClose").addEventListener("click",function(){ hide("help"); });
+
+  window.addEventListener("resize", resize);
+
+  // ---------- boot ----------
+  resize();
+  if(location.search.indexOf("auto=1")>=0){
+    document.documentElement.classList.add("autoshot");
+    loadLevel(0); applyHint(); // show a solved frame for thumbnails
+  } else {
+    buildLevelGrid(); show("start"); loadLevel(0);
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

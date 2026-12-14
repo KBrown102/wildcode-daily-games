@@ -1,0 +1,15 @@
+// 319-carslide · 关卡数据（由 _gen319.cjs 确定性生成，BFS 已验证可解且 optimal 递增）
+// 格式：exitRow = 朱柿红车所在行；cars 中 id:"R" 为目标车（必须水平、从右侧出口开出）
+const LEVELS = [
+{exitRow:1,cars:[{id:"R",o:"h",len:2,r:1,c:1,col:"#C4523B"},{id:"1",o:"v",len:2,r:0,c:5,col:"#4F6D7A"},{id:"2",o:"v",len:3,r:0,c:0,col:"#6E8B5B"},{id:"3",o:"v",len:2,r:2,c:3,col:"#D9A441"}]},
+{exitRow:2,cars:[{id:"R",o:"h",len:2,r:2,c:2,col:"#C4523B"},{id:"1",o:"h",len:2,r:3,c:3,col:"#4F6D7A"},{id:"2",o:"v",len:2,r:1,c:4,col:"#6E8B5B"},{id:"3",o:"h",len:2,r:4,c:2,col:"#D9A441"},{id:"4",o:"v",len:3,r:1,c:5,col:"#3E8E9C"}]},
+{exitRow:3,cars:[{id:"R",o:"h",len:2,r:3,c:0,col:"#C4523B"},{id:"1",o:"v",len:3,r:2,c:2,col:"#4F6D7A"},{id:"2",o:"v",len:2,r:0,c:1,col:"#6E8B5B"},{id:"3",o:"h",len:3,r:0,c:3,col:"#D9A441"},{id:"4",o:"v",len:3,r:3,c:5,col:"#3E8E9C"},{id:"5",o:"h",len:2,r:5,c:0,col:"#B5654A"}]},
+{exitRow:4,cars:[{id:"R",o:"h",len:2,r:4,c:1,col:"#C4523B"},{id:"1",o:"h",len:2,r:2,c:3,col:"#4F6D7A"},{id:"2",o:"v",len:2,r:3,c:3,col:"#6E8B5B"},{id:"3",o:"h",len:2,r:0,c:3,col:"#D9A441"},{id:"4",o:"v",len:3,r:1,c:5,col:"#3E8E9C"},{id:"5",o:"h",len:3,r:2,c:0,col:"#B5654A"},{id:"6",o:"h",len:2,r:5,c:2,col:"#7A6F9B"}]},
+{exitRow:5,cars:[{id:"R",o:"h",len:2,r:5,c:2,col:"#C4523B"},{id:"1",o:"h",len:3,r:3,c:3,col:"#4F6D7A"},{id:"2",o:"v",len:3,r:3,c:0,col:"#6E8B5B"},{id:"3",o:"v",len:2,r:1,c:0,col:"#D9A441"},{id:"4",o:"v",len:2,r:1,c:2,col:"#3E8E9C"},{id:"5",o:"v",len:2,r:4,c:4,col:"#B5654A"},{id:"6",o:"h",len:3,r:0,c:2,col:"#7A6F9B"},{id:"7",o:"v",len:2,r:3,c:2,col:"#C97B84"}]},
+{exitRow:0,cars:[{id:"R",o:"h",len:2,r:0,c:2,col:"#C4523B"},{id:"1",o:"v",len:3,r:2,c:2,col:"#4F6D7A"},{id:"2",o:"v",len:2,r:1,c:0,col:"#6E8B5B"},{id:"3",o:"h",len:3,r:5,c:0,col:"#D9A441"},{id:"4",o:"v",len:3,r:0,c:4,col:"#3E8E9C"},{id:"5",o:"h",len:2,r:1,c:2,col:"#B5654A"},{id:"6",o:"h",len:2,r:5,c:3,col:"#7A6F9B"},{id:"7",o:"h",len:2,r:3,c:3,col:"#C97B84"},{id:"8",o:"v",len:3,r:3,c:5,col:"#5B8C6E"}]},
+{exitRow:1,cars:[{id:"R",o:"h",len:2,r:1,c:1,col:"#C4523B"},{id:"1",o:"h",len:2,r:4,c:2,col:"#4F6D7A"},{id:"2",o:"v",len:2,r:2,c:0,col:"#6E8B5B"},{id:"3",o:"v",len:3,r:1,c:5,col:"#D9A441"},{id:"4",o:"v",len:2,r:2,c:1,col:"#3E8E9C"},{id:"5",o:"h",len:2,r:3,c:2,col:"#B5654A"},{id:"6",o:"h",len:3,r:5,c:2,col:"#7A6F9B"},{id:"7",o:"v",len:2,r:1,c:3,col:"#C97B84"},{id:"8",o:"v",len:2,r:4,c:1,col:"#5B8C6E"},{id:"9",o:"v",len:2,r:2,c:4,col:"#A8743B"}]},
+{exitRow:2,cars:[{id:"R",o:"h",len:2,r:2,c:1,col:"#C4523B"},{id:"1",o:"v",len:2,r:0,c:2,col:"#4F6D7A"},{id:"2",o:"h",len:2,r:3,c:1,col:"#6E8B5B"},{id:"3",o:"v",len:3,r:1,c:0,col:"#D9A441"},{id:"4",o:"h",len:3,r:5,c:2,col:"#3E8E9C"},{id:"5",o:"v",len:3,r:3,c:5,col:"#B5654A"},{id:"6",o:"v",len:2,r:1,c:4,col:"#7A6F9B"},{id:"7",o:"h",len:3,r:4,c:0,col:"#C97B84"},{id:"8",o:"h",len:2,r:4,c:3,col:"#5B8C6E"},{id:"9",o:"v",len:2,r:0,c:3,col:"#A8743B"},{id:"10",o:"h",len:2,r:0,c:4,col:"#557A95"}]}
+];
+
+if (typeof module !== 'undefined' && module.exports) module.exports = LEVELS;
+if (typeof window !== 'undefined') window.LEVELS = LEVELS;

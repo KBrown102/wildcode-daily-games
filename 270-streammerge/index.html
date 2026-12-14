@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>溪畔合成 · Streamside Merge</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #cfe6ec; }
+  #c { display: block; width: 100vw; height: 100vh; touch-action: none; -webkit-tap-highlight-color: transparent; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  const G = window.STREAMMERGE.Game;
+  const R = window.STREAMMERGE.Render;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  let W = 0, H = 0, dpr = 1;
+  let layout = null;
+  let state = G.createState();
+  G.start(state);
+
+  let best = parseInt(localStorage.getItem('streammerge_best') || '0', 10) || 0;
+  let bestPoems = parseInt(localStorage.getItem('streammerge_poems') || '0', 10) || 0;
+  let muted = localStorage.getItem('streammerge_mute') === '1';
+  let lastSpawn = 0;
+  let drag = { active: false, from: -1, x: 0, y: 0, target: -1, overRelease: false, startX: 0, startY: 0, moved: false };
+
+  // ---- 音频 ----
+  let actx = null;
+  const SCALE = [261.63, 293.66, 329.63, 392.00, 440.00];
+  function ensureAudio() {
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; } }
+    if (actx && actx.state === 'suspended') actx.resume();
+  }
+  function beep(freq, dur, type, gain) {
+    if (muted || !actx) return;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    const now = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(gain || 0.18, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + (dur || 0.18));
+    o.connect(g); g.connect(actx.destination);
+    o.start(now); o.stop(now + (dur || 0.18) + 0.02);
+  }
+  function noteForTier(tier) {
+    const deg = (tier - 1) % 5, oct = Math.floor((tier - 1) / 5);
+    return SCALE[deg] * Math.pow(2, oct);
+  }
+  function sndSpawn() { beep(SCALE[0] * 0.5, 0.16, 'sine', 0.12); }
+  function sndMerge(tier) { beep(noteForTier(tier), 0.22, 'triangle', 0.16); }
+  function sndDiscover() { [0, 2, 4].forEach((d, i) => setTimeout(() => beep(SCALE[d] * 1.5, 0.3, 'sine', 0.14), i * 90)); }
+  function sndClick() { beep(180, 0.1, 'sine', 0.08); }
+
+  // ---- 尺寸 / DPR ----
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layout = R.computeLayout(W, H);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- 输入 ----
+  function pos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    ensureAudio();
+    const p = pos(e);
+    if (R.hitMute(layout, p.x, p.y)) { muted = !muted; localStorage.setItem('streammerge_mute', muted ? '1' : '0'); return; }
+    if (R.hitSource(layout, p.x, p.y)) {
+      const now = Date.now();
+      if (now - lastSpawn > 600) {
+        lastSpawn = now;
+        const slot = G.manualSpawn(state);
+        if (slot >= 0) { R.fxSpawn(layout, slot); sndSpawn(); }
+        else { sndClick(); }
+      }
+      return;
+    }
+    const cell = R.cellAt(layout, p.x, p.y);
+    if (cell >= 0 && state.grid[cell] > 0) {
+      drag.active = true; drag.from = cell; drag.x = p.x; drag.y = p.y;
+      drag.target = -1; drag.overRelease = false; drag.startX = p.x; drag.startY = p.y; drag.moved = false;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag.active) return;
+    const p = pos(e);
+    drag.x = p.x; drag.y = p.y;
+    if (Math.abs(p.x - drag.startX) > 6 || Math.abs(p.y - drag.startY) > 6) drag.moved = true;
+    drag.target = R.cellAt(layout, p.x, p.y);
+    drag.overRelease = R.hitRelease(layout, p.x, p.y);
+  });
+  function endDrag(e) {
+    if (!drag.active) return;
+    const p = e ? pos(e) : { x: drag.x, y: drag.y };
+    const target = R.cellAt(layout, p.x, p.y);
+    if (R.hitRelease(layout, p.x, p.y)) {
+      G.release(state, drag.from); sndClick();
+    } else if (target >= 0 && target !== drag.from) {
+      const res = G.doMerge(state, drag.from, target);
+      if (res.merged) {
+        R.fxMerge(layout, target, res.newTier); sndMerge(res.newTier);
+        if (res.firstDiscover) {
+          R.fxDiscover(layout, res.newTier); sndDiscover();
+          const pc = G.poemCount(state);
+          if (pc > bestPoems) { bestPoems = pc; localStorage.setItem('streammerge_poems', String(bestPoems)); }
+        }
+        if (state.score > best) { best = state.score; localStorage.setItem('streammerge_best', String(best)); }
+      } else if (res.moved) { sndClick(); }
+      else { sndClick(); }
+    }
+    drag.active = false; drag.from = -1; drag.target = -1; drag.overRelease = false; drag.moved = false;
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  // ---- 主循环 ----
+  let last = performance.now();
+  function frame(now) {
+    let dt = (now - last) / 1000; last = now;
+    if (dt > 0.1) dt = 0.1;
+    const si = G.tick(state, dt * 1000);
+    if (si >= 0) { R.fxSpawn(layout, si); if (!drag.active) sndSpawn(); }
+    R.update(dt);
+    const curPoems = Math.max(G.poemCount(state), bestPoems);
+    R.draw(ctx, state, layout, { drag, t: now / 1000, best, poems: curPoems, muted });
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---- 测试钩子（无头冒烟可用） ----
+  window.__STREAMMERGE = {
+    state: function () { return state; },
+    start: function () { G.start(state); return state; },
+    manualSpawn: function () { return G.manualSpawn(state); },
+    merge: function (from, to) { return G.doMerge(state, from, to); },
+    tickStep: function (ms) { return G.tick(state, ms); },
+    release: function (i) { return G.release(state, i); },
+    snapshot: function () { return { score: state.score, grid: state.grid.slice(), discovered: state.discovered.slice(), poems: G.poemCount(state), full: G.isFull(state) }; },
+    setCell: function (i, v) { state.grid[i] = v; },
+    Game: G, Render: R
+  };
+})();
+</script>
+</body>
+</html>

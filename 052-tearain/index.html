@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>泪雨 · 落下来就好</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0d1428;overflow:hidden}
+  canvas{display:block;touch-action:none;cursor:default}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+'use strict';
+var canvas=document.getElementById('c');
+var ctx=canvas.getContext('2d');
+var DPR=Math.min(2,(window.devicePixelRatio||1));
+var W=0,H=0,MIN=0;
+
+/* ---------- helpers ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){return a+(b-a)*t;}
+function rgba(r,g,b,a){
+  a=(a==null||isNaN(a))?0:a; a=clamp(a,0,1); a=+a.toFixed(3);
+  return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a+')';
+}
+function rnd(a,b){return a+Math.random()*(b-a);}
+
+/* ---------- state ---------- */
+var state={
+  t:0,               // 总时间
+  rained:0,          // 落进土里的雨
+  plants:0,          // 醒来的绿
+  blooms:0,          // 开出的花
+  cried:0,           // 痛快哭完的场数
+  warmth:0,          // 0..1 缓慢变化弧线
+  poem:false,
+  sound:false,
+  started:false      // 第一滴雨之后隐藏提示
+};
+var flags={firstDrop:false,firstEmpty:false,firstPlant:false,firstBloom:false};
+
+var cloud={nx:0.5,ny:0.30,r:80,full:1,raining:false,held:false,acc:0,bob:Math.random()*6};
+var GROUND=0.78;     // groundY = H*GROUND
+var SEG=26;
+var segs=[];         // {moist, plant}
+var cracks=[];       // {nx, pts:[{dx,dy}..]} 归一化，resize 不变
+var drops=[];        // {x,y,vy,vx}
+var ripples=[];      // {x,y,r,max,a}
+var dust=[];         // {x,y,vy,age,life,hue}
+var whispers=[];     // {text,age,life}
+var stars=[];
+var i;
+
+for(i=0;i<SEG;i++)segs.push({moist:0,plant:null});
+for(i=0;i<46;i++)stars.push({nx:Math.random(),ny:Math.random()*0.55,ph:Math.random()*6.28,s:rnd(0.5,1.4)});
+for(i=0;i<SEG;i++){
+  var n=Math.random()<0.7?1:2;
+  for(var k=0;k<n;k++){
+    var pts=[],x0=(i+Math.random())/SEG,y0=Math.random()*0.5;
+    var px=0,py=y0;
+    for(var j=0;j<4;j++){pts.push({dx:px,dy:py});px+=rnd(-0.008,0.008);py+=rnd(0.08,0.16);}
+    cracks.push({seg:i,nx:x0,pts:pts});
+  }
+}
+
+/* ---------- audio（默认静音） ---------- */
+var AC=null;
+function ensureAC(){
+  if(!state.sound)return null;
+  if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;}}
+  if(AC&&AC.state==='suspended'){try{AC.resume();}catch(e){}}
+  return AC;
+}
+var PENTA=[392,440,523.25,587.33,659.25];
+function ding(n,gain){
+  var ac=ensureAC(); if(!ac)return;
+  try{
+    var o=ac.createOscillator(),g=ac.createGain();
+    o.type='sine';o.frequency.value=PENTA[n%5];
+    g.gain.setValueAtTime(0.0001,ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(gain||0.05,ac.currentTime+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+0.7);
+    o.connect(g);g.connect(ac.destination);
+    o.start();o.stop(ac.currentTime+0.75);
+  }catch(e){}
+}
+function plink(){
+  var ac=ensureAC(); if(!ac)return;
+  try{
+    var o=ac.createOscillator(),g=ac.createGain();
+    o.type='triangle';o.frequency.value=rnd(1100,1700);
+    g.gain.setValueAtTime(0.0001,ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.012,ac.currentTime+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+0.16);
+    o.connect(g);g.connect(ac.destination);
+    o.start();o.stop(ac.currentTime+0.18);
+  }catch(e){}
+}
+
+/* ---------- events / feedback ---------- */
+function whisper(text){whispers.push({text:text,age:0,life:5});}
+function ripple(x,y,max){ripples.push({x:x,y:y,r:2,max:max||34,a:0.5});}
+function puffDust(x,y,n){
+  for(var j=0;j<n;j++)dust.push({x:x+rnd(-8,8),y:y+rnd(-4,4),vy:rnd(-22,-10),age:0,life:rnd(1.6,3),hue:Math.random()<0.5?0:1});
+}
+
+/* ---------- update ---------- */
+function update(dt){
+  state.t+=dt;
+  var groundY=H*GROUND;
+  var cx=cloud.nx*W, cy=cloud.ny*H+Math.sin(state.t*0.7+cloud.bob)*4;
+  cloud.r=MIN*0.125;
+
+  /* 云：下雨 / 慢慢再攒 */
+  if(cloud.raining&&cloud.full>0){
+    cloud.full=Math.max(0,cloud.full-dt*0.045);
+    cloud.acc+=dt*70*(0.35+0.65*cloud.full);
+    while(cloud.acc>=1){
+      cloud.acc-=1;
+      drops.push({x:cx+rnd(-0.85,0.85)*cloud.r,y:cy+cloud.r*0.32,vy:rnd(290,410),vx:rnd(-6,6)});
+    }
+    if(cloud.full<=0){
+      cloud.raining=false;state.cried++;
+      if(!flags.firstEmpty){flags.firstEmpty=true;whisper('哭完了？天，好像轻一点了。');}
+      ding(4,0.05);
+    }
+  }else{
+    cloud.full=Math.min(1,cloud.full+dt*0.007); /* 委屈会再攒，没关系 */
+  }
+
+  /* 雨滴 */
+  for(i=drops.length-1;i>=0;i--){
+    var d=drops[i];
+    d.y+=d.vy*dt;d.x+=d.vx*dt;
+    if(d.y>=groundY){
+      drops.splice(i,1);
+      state.rained++;
+      var si=clamp(Math.floor(d.x/W*SEG),0,SEG-1);
+      segs[si].moist=Math.min(1,segs[si].moist+0.02);
+      if(Math.random()<0.28)ripple(d.x,groundY+2,rnd(10,20));
+      if(Math.random()<0.05)plink();
+      if(!flags.firstDrop){flags.firstDrop=true;state.started=true;whisper('落下来就好，这里没人笑你。');ding(0,0.04);}
+      /* 眼泪叫醒种子 */
+      if(!segs[si].plant&&segs[si].moist>0.42&&Math.random()<0.055){
+        segs[si].plant={nx:(si+rnd(0.25,0.75))/SEG,h:0,maxH:rnd(0.05,0.085),sway:Math.random()*6.28,bloom:0,bloomed:false};
+        state.plants++;
+        if(!flags.firstPlant){flags.firstPlant=true;whisper('你的眼泪，把一粒种子叫醒了。');}
+        ding(state.plants%5,0.045);
+        puffDust(d.x,groundY-6,4);
+      }
+    }
+  }
+
+  /* 植物生长 → 开花 */
+  for(i=0;i<SEG;i++){
+    var s=segs[i];
+    if(s.plant){
+      var p=s.plant;
+      if(p.h<1)p.h=Math.min(1,p.h+dt*(0.025+0.075*s.moist));
+      else if(s.moist>0.55&&p.bloom<1){
+        p.bloom=Math.min(1,p.bloom+dt*0.10);
+        if(p.bloom>=1&&!p.bloomed){
+          p.bloomed=true;state.blooms++;
+          if(!flags.firstBloom){flags.firstBloom=true;whisper('看，哭过的地方，开花了。');}
+          ding((state.blooms+2)%5,0.05);
+          puffDust(p.nx*W,groundY-p.maxH*H,6);
+        }
+      }
+    }
+    s.moist=Math.max(0,s.moist-dt*0.0016); /* 极缓慢风干，鼓励再来一场雨 */
+  }
+
+  /* 暖意弧线 */
+  var target=clamp(0.10*state.cried+state.plants*0.03+state.blooms*0.09+Math.min(state.rained/1500,0.25),0,1);
+  state.warmth+=(target-state.warmth)*Math.min(1,dt*0.25);
+  if(!state.poem&&state.warmth>=0.72){state.poem=true;ding(2,0.05);}
+
+  /* 涟漪 / 光尘 / 低语 */
+  for(i=ripples.length-1;i>=0;i--){var rp=ripples[i];rp.r+=dt*46;rp.a-=dt*0.8;if(rp.a<=0||rp.r>rp.max)ripples.splice(i,1);}
+  for(i=dust.length-1;i>=0;i--){var du=dust[i];du.age+=dt;du.y+=du.vy*dt;du.vy*=0.995;if(du.age>=du.life)dust.splice(i,1);}
+  for(i=whispers.length-1;i>=0;i--){whispers[i].age+=dt;if(whispers[i].age>=whispers[i].life)whispers.splice(i,1);}
+
+  /* 云不被按住时轻轻漂 */
+  if(!cloud.held)cloud.nx=clamp(cloud.nx+Math.sin(state.t*0.11+1.7)*0.00016,0.14,0.86);
+}
+
+/* ---------- draw ---------- */
+function draw(){
+  ctx.fillStyle='#0d1428';ctx.fillRect(0,0,W,H); /* 硬清屏 */
+  var w=state.warmth;
+  var groundY=H*GROUND;
+
+  /* 天空 */
+  var g=ctx.createLinearGradient(0,0,0,groundY);
+  g.addColorStop(0,rgba(mix(13,40,w),mix(20,30,w),mix(40,60,w),1));
+  g.addColorStop(1,rgba(mix(28,70,w),mix(34,50,w),mix(58,74,w),1));
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,groundY);
+
+  /* 星 */
+  for(i=0;i<stars.length;i++){
+    var st=stars[i];
+    var tw=0.35+0.3*Math.sin(state.t*0.8+st.ph);
+    ctx.fillStyle=rgba(210,220,240,tw*(0.5+0.4*w));
+    ctx.beginPath();ctx.arc(st.nx*W,st.ny*H,st.s,0,6.283);ctx.fill();
+  }
+
+  /* 月亮 */
+  var mx=W*0.82,my=H*0.16,mr=MIN*0.045;
+  var mg=ctx.createRadialGradient(mx,my,0,mx,my,mr*4);
+  mg.addColorStop(0,rgba(246,242,222,0.25+0.30*w));
+  mg.addColorStop(1,rgba(246,242,222,0));
+  ctx.fillStyle=mg;ctx.beginPath();ctx.arc(mx,my,mr*4,0,6.283);ctx.fill();
+  ctx.fillStyle=rgba(240,236,214,0.8+0.2*w);
+  ctx.beginPath();ctx.arc(mx,my,mr,0,6.283);ctx.fill();
+
+  /* 月虹（哭过之后才有） */
+  if(w>0.55){
+    var ba=(w-0.55)*0.85;
+    var bcols=[[236,180,190],[240,214,170],[196,226,186],[178,208,234],[206,190,230]];
+    for(i=0;i<5;i++){
+      ctx.strokeStyle=rgba(bcols[i][0],bcols[i][1],bcols[i][2],ba*0.16);
+      ctx.lineWidth=MIN*0.008;
+      ctx.beginPath();ctx.arc(W*0.5,groundY+H*0.30,H*0.52+i*MIN*0.009,Math.PI*1.15,Math.PI*1.85);ctx.stroke();
+    }
+  }
+
+  /* 雨 */
+  ctx.lineWidth=1.2;
+  for(i=0;i<drops.length;i++){
+    var d=drops[i];
+    ctx.strokeStyle=rgba(182,202,236,0.5);
+    ctx.beginPath();ctx.moveTo(d.x,d.y);ctx.lineTo(d.x-d.vx*0.02,d.y-13);ctx.stroke();
+  }
+
+  /* 云（越哭越轻越白） */
+  var cx=cloud.nx*W, cy=cloud.ny*H+Math.sin(state.t*0.7+cloud.bob)*4;
+  var lift=(1-cloud.full)*MIN*0.03; cy-=lift;
+  var L=1-cloud.full*0.82;
+  var cr2=mix(66,232,L),cg2=mix(74,235,L),cb2=mix(100,242,L);
+  var offs=[[0,0,1],[-0.7,0.12,0.72],[0.7,0.10,0.75],[-0.36,-0.3,0.62],[0.34,-0.32,0.66],[0,0.28,0.8]];
+  for(i=0;i<offs.length;i++){
+    var o=offs[i];
+    var pg=ctx.createRadialGradient(cx+o[0]*cloud.r,cy+o[1]*cloud.r,0,cx+o[0]*cloud.r,cy+o[1]*cloud.r,cloud.r*o[2]);
+    pg.addColorStop(0,rgba(cr2,cg2,cb2,0.85));
+    pg.addColorStop(1,rgba(cr2,cg2,cb2,0));
+    ctx.fillStyle=pg;
+    ctx.beginPath();ctx.arc(cx+o[0]*cloud.r,cy+o[1]*cloud.r,cloud.r*o[2],0,6.283);ctx.fill();
+  }
+  /* 云攒着的委屈（淡淡示意） */
+  if(!state.started){
+    ctx.fillStyle=rgba(214,222,240,0.55+0.2*Math.sin(state.t*2));
+    ctx.font=(MIN*0.026|0)+'px "Microsoft YaHei",sans-serif';ctx.textAlign='center';
+    ctx.fillText('按住这朵云，让它替你哭一会儿',cx,cy-cloud.r*1.25);
+  }
+
+  /* 土地 */
+  for(i=0;i<SEG;i++){
+    var s=segs[i],m=s.moist;
+    var er=mix(88,52,m),eg=mix(76,46,m),eb=mix(62,40,m);
+    var x0=i/SEG*W,x1=(i+1)/SEG*W+1;
+    var eg2=ctx.createLinearGradient(0,groundY,0,H);
+    eg2.addColorStop(0,rgba(er,eg,eb,1));
+    eg2.addColorStop(1,rgba(er*0.55,eg*0.55,eb*0.55,1));
+    ctx.fillStyle=eg2;ctx.fillRect(x0,groundY,x1-x0,H-groundY);
+  }
+  /* 裂缝（湿了就慢慢合上） */
+  ctx.lineWidth=1;
+  for(i=0;i<cracks.length;i++){
+    var ck=cracks[i],mm=segs[ck.seg].moist;
+    var ca=(1-mm)*0.45; if(ca<=0.01)continue;
+    ctx.strokeStyle=rgba(26,20,16,ca);
+    ctx.beginPath();
+    for(var j=0;j<ck.pts.length;j++){
+      var px=(ck.nx+ck.pts[j].dx)*W, py=groundY+ck.pts[j].dy*(H-groundY);
+      if(j===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+    }
+    ctx.stroke();
+  }
+
+  /* 植物 */
+  for(i=0;i<SEG;i++){
+    var pl=segs[i].plant;if(!pl)continue;
+    var bx=pl.nx*W, hpx=pl.h*pl.maxH*H;
+    var sw=Math.sin(state.t*1.1+pl.sway)*hpx*0.08;
+    var topx=bx+sw, topy=groundY-hpx;
+    ctx.strokeStyle=rgba(122,168,118,0.55+0.4*pl.h);
+    ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(bx,groundY);
+    ctx.quadraticCurveTo(bx+sw*0.4,groundY-hpx*0.6,topx,topy);ctx.stroke();
+    if(pl.h>0.5){ /* 两片叶 */
+      ctx.fillStyle=rgba(132,178,128,0.7);
+      ctx.beginPath();ctx.ellipse(bx+sw*0.3-4,groundY-hpx*0.55,5,2.2,-0.5,0,6.283);ctx.fill();
+      ctx.beginPath();ctx.ellipse(bx+sw*0.3+4,groundY-hpx*0.5,5,2.2,0.5,0,6.283);ctx.fill();
+    }
+    if(pl.bloom>0){ /* 花 */
+      var fs=pl.bloom*MIN*0.011;
+      for(var pj=0;pj<5;pj++){
+        var an=pj/5*6.283+pl.sway;
+        ctx.fillStyle=rgba(234,188,204,0.7*pl.bloom);
+        ctx.beginPath();ctx.arc(topx+Math.cos(an)*fs,topy+Math.sin(an)*fs,fs*0.85,0,6.283);ctx.fill();
+      }
+      ctx.fillStyle=rgba(246,222,160,0.85*pl.bloom);
+      ctx.beginPath();ctx.arc(topx,topy,fs*0.6,0,6.283);ctx.fill();
+      var fg=ctx.createRadialGradient(topx,topy,0,topx,topy,fs*4);
+      fg.addColorStop(0,rgba(246,222,180,0.12*pl.bloom));
+      fg.addColorStop(1,rgba(246,222,180,0));
+      ctx.fillStyle=fg;ctx.beginPath();ctx.arc(topx,topy,fs*4,0,6.283);ctx.fill();
+    }
+  }
+
+  /* 涟漪 */
+  for(i=0;i<ripples.length;i++){
+    var rp=ripples[i];
+    ctx.strokeStyle=rgba(198,214,240,rp.a);
+    ctx.lineWidth=1;
+    ctx.beginPath();ctx.ellipse(rp.x,rp.y,rp.r,rp.r*0.32,0,0,6.283);ctx.stroke();
+  }
+
+  /* 光尘 */
+  for(i=0;i<dust.length;i++){
+    var du=dust[i],da=(1-du.age/du.life)*0.6;
+    ctx.fillStyle=du.hue?rgba(238,214,168,da):rgba(198,226,190,da);
+    ctx.beginPath();ctx.arc(du.x,du.y,1.6,0,6.283);ctx.fill();
+  }
+
+  /* 低语 */
+  ctx.textAlign='center';
+  for(i=0;i<whispers.length;i++){
+    var wp=whispers[i];
+    var wa=wp.age<0.6?wp.age/0.6:(wp.age>wp.life-1?(wp.life-wp.age):1);
+    ctx.fillStyle=rgba(226,230,242,clamp(wa,0,1)*0.8);
+    ctx.font=(MIN*0.03|0)+'px "Microsoft YaHei",sans-serif';
+    ctx.fillText(wp.text,W/2,H*0.56-wp.age*6-i*MIN*0.045);
+  }
+
+  /* 诗 */
+  if(state.poem){
+    ctx.fillStyle=rgba(238,232,214,0.85);
+    ctx.font=(MIN*0.032|0)+'px "Microsoft YaHei",sans-serif';
+    ctx.fillText('想哭就哭一会儿吧；',W/2,H-MIN*0.14);
+    ctx.fillText('雨落过的地方，才长得出东西。',W/2,H-MIN*0.14+MIN*0.045);
+  }
+
+  /* 标题 + HUD */
+  ctx.textAlign='left';
+  ctx.fillStyle=rgba(214,220,236,0.5);
+  ctx.font=(MIN*0.026|0)+'px "Microsoft YaHei",sans-serif';
+  ctx.fillText('泪雨 · 落下来就好',MIN*0.03,MIN*0.05);
+  ctx.fillStyle=rgba(198,208,228,0.42);
+  ctx.font=(MIN*0.022|0)+'px "Microsoft YaHei",sans-serif';
+  ctx.fillText('替你落下的雨 · '+state.rained,MIN*0.03,H-MIN*0.055);
+  ctx.fillText('醒来的绿 · '+state.plants+(state.blooms?('　开出的花 · '+state.blooms):''),MIN*0.03,H-MIN*0.025);
+
+  /* 声音开关 */
+  var bx2=W-MIN*0.06,by2=MIN*0.06,br2=MIN*0.028;
+  ctx.strokeStyle=rgba(206,214,234,state.sound?0.8:0.35);
+  ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.arc(bx2,by2,br2,0,6.283);ctx.stroke();
+  ctx.fillStyle=rgba(206,214,234,state.sound?0.85:0.4);
+  ctx.font=(br2*1.1|0)+'px sans-serif';ctx.textAlign='center';
+  ctx.fillText('♪',bx2,by2+br2*0.38);
+}
+
+/* ---------- loop ---------- */
+var last=0,running=false;
+function frame(ts){
+  if(!last)last=ts;
+  var dt=Math.min(0.05,(ts-last)/1000);last=ts;
+  update(dt);draw();
+  requestAnimationFrame(frame);
+}
+function step(dt){update(dt);draw();} /* 供测试 */
+
+/* ---------- input ---------- */
+function toXY(e){
+  var r=canvas.getBoundingClientRect?canvas.getBoundingClientRect():{left:0,top:0};
+  return {x:(e.clientX-r.left),y:(e.clientY-r.top)};
+}
+function onDown(x,y){
+  var bx2=W-MIN*0.06,by2=MIN*0.06,br2=MIN*0.028;
+  if((x-bx2)*(x-bx2)+(y-by2)*(y-by2)<br2*br2*2.6){
+    state.sound=!state.sound;
+    if(state.sound)ding(2,0.04);
+    return;
+  }
+  var cx=cloud.nx*W,cy=cloud.ny*H;
+  var dx=x-cx,dy=y-cy;
+  if(dx*dx+dy*dy<cloud.r*cloud.r*2.6){
+    cloud.held=true;
+    if(cloud.full>0.02)cloud.raining=true;
+    else whisper('云还轻着；等它再攒一会儿，或就这样晴着。');
+  }else{
+    ripple(x,Math.max(y,H*GROUND+4),26);
+  }
+}
+function onMove(x,y){
+  if(cloud.held)cloud.nx=clamp(mix(cloud.nx,x/W,0.18),0.12,0.88);
+}
+function onUp(){
+  cloud.held=false;cloud.raining=false;
+}
+canvas.addEventListener('pointerdown',function(e){e.preventDefault();var p=toXY(e);onDown(p.x,p.y);});
+canvas.addEventListener('pointermove',function(e){e.preventDefault();var p=toXY(e);onMove(p.x,p.y);});
+canvas.addEventListener('pointerup',function(e){e.preventDefault();onUp();});
+canvas.addEventListener('pointercancel',function(){onUp();});
+
+/* ---------- resize ---------- */
+function resize(){
+  W=window.innerWidth;H=window.innerHeight;MIN=Math.min(W,H);
+  canvas.width=W*DPR;canvas.height=H*DPR;
+  canvas.style.width=W+'px';canvas.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize);
+resize();
+
+/* ---------- expose for smoke test ---------- */
+window.__G={state:state,cloud:cloud,segs:segs,drops:drops,step:step,onDown:onDown,onMove:onMove,onUp:onUp,flags:flags};
+
+if(typeof requestAnimationFrame==='function'){running=true;requestAnimationFrame(frame);}
+})();
+</script>
+</body>
+</html>

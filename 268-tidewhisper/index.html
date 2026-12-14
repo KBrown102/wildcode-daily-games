@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>潮汐留白</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#dfe6ea;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;touch-action:none;user-select:none;}
+  #c{display:block;position:fixed;inset:0;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+'use strict';
+var canvas=document.getElementById('c');
+var ctx=canvas.getContext('2d');
+var W=800,H=600,DPR=1,R=20;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth||800; H=window.innerHeight||600;
+  canvas.width=Math.floor(W*DPR); canvas.height=Math.floor(H*DPR);
+  canvas.style.width=W+'px'; canvas.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  R=Math.max(15,Math.min(28,Math.min(W,H)*0.032));
+}
+resize();
+window.addEventListener('resize',resize);
+
+// 莫奈印象派水面配色：绿调水池 + 粉调花海 + 蓝紫天光 + 暖黄点光
+var COLORS=[
+  {core:'#f3a98f',glow:'rgba(248,200,182,'}, // 粉
+  {core:'#9fd3bf',glow:'rgba(196,230,216,'}, // 绿
+  {core:'#a7c0e3',glow:'rgba(200,216,239,'}, // 蓝
+  {core:'#efce93',glow:'rgba(246,226,182,'}, // 金
+  {core:'#c3b1e0',glow:'rgba(220,207,239,'}  // 紫
+];
+
+var POEM=[
+ '浪退了，岸还在。',
+ '没连上的，随潮去了。',
+ '慢一点，光就亮了。',
+ '留白处，风经过。',
+ '你连起的，都是想留下的。',
+ '海把话，说得很轻。',
+ '停一下，世界不急。',
+ '浮起来的，终会落回水里。',
+ '空着的那块，是给自己的。',
+ '潮声里，藏着一句没说完的。'
+];
+
+// ---- state ----
+var phase='menu'; // menu | play
+var orbs=[], fx=[], chain=[], chainColor=-1;
+var dragging=false, pointer={x:0,y:0,down:false};
+var score=0, best=0, collected=0, longest=0, streak=0;
+var revealed=[], poemIdx=0, toast=null;
+var nextId=1;
+
+// ---- storage ----
+function load(){
+  try{
+    best=parseInt(localStorage.getItem('tw_best')||'0',10)||0;
+    longest=parseInt(localStorage.getItem('tw_longest')||'0',10)||0;
+  }catch(e){}
+}
+function saveBest(){
+  try{ localStorage.setItem('tw_best',String(best)); localStorage.setItem('tw_longest',String(longest)); }catch(e){}
+}
+load();
+
+// ---- audio (soft pentatonic pluck) ----
+var actx=null, masterGain=null, muted=false;
+function initAudio(){
+  if(actx) return;
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return;
+    actx=new AC();
+    masterGain=actx.createGain(); masterGain.gain.value=muted?0:0.5;
+    masterGain.connect(actx.destination);
+  }catch(e){ actx=null; }
+}
+var PENTA=[0,2,4,7,9,12];
+function playPluck(len){
+  if(!actx||muted) return;
+  try{
+    var now=actx.currentTime, base=330;
+    var note=PENTA[Math.min(len-2,PENTA.length-1)];
+    var freq=base*Math.pow(2,note/12);
+    var o=actx.createOscillator(); o.type='triangle';
+    o.frequency.setValueAtTime(freq,now);
+    var g=actx.createGain();
+    g.gain.setValueAtTime(0.0001,now);
+    g.gain.exponentialRampToValueAtTime(0.4,now+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,now+0.5);
+    o.connect(g); g.connect(masterGain);
+    o.start(now); o.stop(now+0.55);
+  }catch(e){}
+}
+
+// ---- spawn ----
+function targetCount(){ return 18+Math.min(18,Math.floor(collected/8)); }
+function spawnOrb(nearColor){
+  var ci = nearColor!=null ? nearColor : ((Math.random()*COLORS.length)|0);
+  var x,y=H+30+Math.random()*40;
+  var same=orbs.filter(function(o){return o.ci===ci;});
+  if(nearColor!=null && same.length){
+    var near=same[(Math.random()*same.length)|0];
+    x=near.x+(Math.random()*2-1)*R*2.4;
+    x=Math.max(R*1.5,Math.min(W-R*1.5,x));
+  } else {
+    x=R*1.5+Math.random()*(W-R*3);
+  }
+  orbs.push({id:nextId++,x:x,y:y,vx:(Math.random()*2-1)*8,vy:-(18+Math.random()*22),ci:ci,r:R,phase:Math.random()*6.28});
+}
+
+function reset(){
+  orbs=[]; fx=[]; chain=[]; chainColor=-1; dragging=false;
+  score=0; collected=0; longest=0; streak=0;
+  revealed=[]; poemIdx=0; toast=null;
+  var n=targetCount(), i;
+  for(i=0;i<n;i++) spawnOrb();
+}
+function startGame(){ initAudio(); reset(); phase='play'; }
+
+// ---- update ----
+function update(dt){
+  if(phase!=='play') return;
+  // 维持满屏：每帧最多补 2 颗，确保被连走后能迅速回满
+  var budget=2;
+  while(orbs.length<targetCount() && budget>0){
+    var canCluster=orbs.length>0 && Math.random()<0.45;
+    spawnOrb(canCluster?orbs[(Math.random()*orbs.length)|0].ci:null);
+    budget--;
+  }
+  var i,o;
+  for(i=0;i<orbs.length;i++){
+    o=orbs[i];
+    o.phase+=dt*1.5;
+    o.x+=o.vx*dt+Math.sin(o.phase)*6*dt;
+    o.y+=o.vy*dt-2.5*dt;        // 海面缓升：光点慢慢上浮
+    o.vy*= (1-0.4*dt);
+    o.vx*= (1-0.8*dt);
+    if(o.x<R*1.2){o.x=R*1.2;o.vx=Math.abs(o.vx);}
+    if(o.x>W-R*1.2){o.x=W-R*1.2;o.vx=-Math.abs(o.vx);}
+  }
+  orbs=orbs.filter(function(o){return o.y>-R*3;}); // 漂出顶端的随潮去，无惩罚
+  for(i=0;i<fx.length;i++){ o=fx[i]; o.x+=o.vx*dt; o.y+=o.vy*dt; o.vy+=30*dt; o.life-=dt; }
+  fx=fx.filter(function(p){return p.life>0;});
+  if(toast){ toast.t-=dt; if(toast.t<=0) toast=null; }
+}
+
+// ---- connect ----
+function orbAt(x,y){
+  for(var i=0;i<orbs.length;i++){ var o=orbs[i]; var dx=o.x-x,dy=o.y-y; if(dx*dx+dy*dy<=(o.r*1.25)*(o.r*1.25)) return o; }
+  return null;
+}
+function tryExtendChain(){
+  if(!dragging||chain.length===0) return;
+  var last=chain[chain.length-1];
+  var cd=chain[0].r*1.7, cm=chain[0].r*4.2;
+  for(var i=0;i<orbs.length;i++){
+    var o=orbs[i];
+    if(o.ci!==chainColor) continue;
+    if(chain.indexOf(o)>=0) continue;
+    var dpx=o.x-pointer.x, dpy=o.y-pointer.y;
+    if(dpx*dpx+dpy*dpy>cd*cd) continue;
+    var dnx=o.x-last.x, dny=o.y-last.y;
+    if(dnx*dnx+dny*dny>cm*cm) continue;
+    chain.push(o);
+    break;
+  }
+}
+function doCollect(arr){
+  if(arr.length<3) return false;
+  var ids={}; for(var i=0;i<arr.length;i++) ids[arr[i].id]=1;
+  orbs=orbs.filter(function(o){return !ids[o.id];});
+  var len=arr.length;
+  streak+=1;
+  var mult=1+Math.min(streak,10)*0.1;
+  var gain=Math.round(len*(len+1)/2*10*mult);
+  score+=gain; collected+=len;
+  if(len>longest) longest=len;
+  revealed.push(POEM[poemIdx%POEM.length]); poemIdx++;
+  toast={text:revealed[revealed.length-1],t:3.2};
+  for(i=0;i<arr.length;i++){
+    var o=arr[i], k;
+    for(k=0;k<6;k++){ var a=Math.random()*6.28,s=30+Math.random()*60;
+      fx.push({x:o.x,y:o.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-20,life:0.6+Math.random()*0.4,color:COLORS[o.ci].glow}); }
+  }
+  playPluck(len);
+  if(score>best){ best=score; saveBest(); }
+  return gain;
+}
+
+// ---- input ----
+function pos(e){ var r=canvas.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+function inBtn(x,y,b){ return x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h; }
+var btnMute={x:0,y:0,w:44,h:44}, btnRestart={x:0,y:0,w:44,h:44};
+function onDown(e){
+  if(e.cancelable) e.preventDefault();
+  var p=pos(e); pointer.x=p.x; pointer.y=p.y; pointer.down=true;
+  if(phase==='play'){
+    if(inBtn(p.x,p.y,btnMute)){ muted=!muted; if(masterGain) masterGain.gain.value=muted?0:0.5; return; }
+    if(inBtn(p.x,p.y,btnRestart)){ startGame(); return; }
+    var o=orbAt(p.x,p.y);
+    if(o){ dragging=true; chain=[o]; chainColor=o.ci; }
+    return;
+  }
+  if(phase==='menu'){ startGame(); return; }
+}
+function onMove(e){
+  if(!pointer.down) return;
+  if(e.cancelable) e.preventDefault();
+  var p=pos(e); pointer.x=p.x; pointer.y=p.y;
+  if(dragging) tryExtendChain();
+}
+function onUp(e){
+  if(!pointer.down) return;
+  if(e.cancelable) e.preventDefault();
+  pointer.down=false;
+  if(dragging){ doCollect(chain); dragging=false; chain=[]; chainColor=-1; }
+}
+canvas.addEventListener('pointerdown',onDown);
+canvas.addEventListener('pointermove',onMove);
+window.addEventListener('pointerup',onUp);
+
+// ---- render ----
+function drawBackground(){
+  var horizon=H*0.42;
+  var sky=ctx.createLinearGradient(0,0,0,horizon);
+  sky.addColorStop(0,'#cdd6ec'); sky.addColorStop(0.6,'#e6e1ec'); sky.addColorStop(1,'#f3e3d6');
+  ctx.fillStyle=sky; ctx.fillRect(0,0,W,horizon);
+  var wat=ctx.createLinearGradient(0,horizon,0,H);
+  wat.addColorStop(0,'#dfe9e2'); wat.addColorStop(1,'#bcd6d2');
+  ctx.fillStyle=wat; ctx.fillRect(0,horizon,W,H-horizon);
+  var sg=ctx.createRadialGradient(W*0.5,horizon,4,W*0.5,horizon,H*0.3);
+  sg.addColorStop(0,'rgba(245,221,160,0.55)'); sg.addColorStop(1,'rgba(245,221,160,0)');
+  ctx.fillStyle=sg; ctx.fillRect(0,horizon-H*0.15,W,H*0.45);
+  ctx.save(); ctx.globalAlpha=0.22;
+  for(var i=0;i<7;i++){
+    var yy=horizon+(i+1)*(H-horizon)/9;
+    ctx.fillStyle = (i%2)?'rgba(255,255,255,0.5)':'rgba(243,227,214,0.5)';
+    var off=(Math.sin(performance.now()*0.0003+i)*0.5+0.5)*W*0.3;
+    ctx.fillRect(off,yy,W*0.5,2);
+  }
+  ctx.restore();
+}
+function drawOrb(o,hl){
+  ctx.save();
+  var g=ctx.createRadialGradient(o.x,o.y,o.r*0.2,o.x,o.y,o.r*1.8);
+  g.addColorStop(0,COLORS[o.ci].glow+'0.5)'); g.addColorStop(1,COLORS[o.ci].glow+'0)');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(o.x,o.y,o.r*1.8,0,6.2832); ctx.fill();
+  ctx.fillStyle=COLORS[o.ci].core; ctx.beginPath(); ctx.arc(o.x,o.y,o.r,0,6.2832); ctx.fill();
+  if(hl){ ctx.strokeStyle='rgba(255,255,255,0.9)'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(o.x,o.y,o.r+4,0,6.2832); ctx.stroke(); }
+  ctx.restore();
+}
+function drawChain(){
+  if(chain.length===0) return;
+  ctx.save();
+  ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=4; ctx.lineCap='round'; ctx.lineJoin='round';
+  ctx.beginPath(); ctx.moveTo(chain[0].x,chain[0].y);
+  for(var i=1;i<chain.length;i++) ctx.lineTo(chain[i].x,chain[i].y);
+  if(dragging) ctx.lineTo(pointer.x,pointer.y);
+  ctx.stroke();
+  if(chain.length>=2){
+    var t='×'+chain.length;
+    ctx.fillStyle='rgba(60,70,80,0.85)'; ctx.font='600 18px sans-serif';
+    ctx.textAlign='left'; ctx.textBaseline='middle';
+    ctx.fillText(t,pointer.x+14,pointer.y);
+  }
+  ctx.restore();
+}
+function drawHUD(){
+  ctx.save();
+  ctx.fillStyle='rgba(60,70,80,0.85)'; ctx.font='600 16px sans-serif'; ctx.textBaseline='top'; ctx.textAlign='left';
+  ctx.fillText('分数 '+score,14,12);
+  ctx.fillText('最佳 '+best,14,34);
+  ctx.textAlign='center';
+  ctx.fillText('已连 '+collected+'  ·  最长 '+longest,W/2,12);
+  btnMute.x=W-54; btnMute.y=10; btnMute.w=44; btnMute.h=44;
+  btnRestart.x=W-54-52; btnRestart.y=10; btnRestart.w=44; btnRestart.h=44;
+  drawIconBtn(btnRestart,'↻');
+  drawIconBtn(btnMute,muted?'🔇':'🔊');
+  if(revealed.length){
+    ctx.textAlign='left'; ctx.textBaseline='bottom'; ctx.fillStyle='rgba(60,70,80,0.55)'; ctx.font='14px sans-serif';
+    var maxLines=Math.min(revealed.length,4);
+    for(var i=0;i<maxLines;i++){ ctx.fillText(revealed[revealed.length-1-i],14,H-14-i*20); }
+  }
+  ctx.restore();
+}
+function drawIconBtn(b,label){
+  ctx.save();
+  ctx.fillStyle='rgba(255,255,255,0.7)';
+  ctx.beginPath(); ctx.arc(b.x+b.w/2,b.y+b.h/2,b.w/2,0,6.2832); ctx.fill();
+  ctx.fillStyle='rgba(60,70,80,0.9)'; ctx.font='20px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(label,b.x+b.w/2,b.y+b.h/2+1);
+  ctx.restore();
+}
+function drawToast(){
+  if(!toast) return;
+  ctx.save(); ctx.globalAlpha=Math.max(0,Math.min(1,toast.t));
+  ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.font='22px sans-serif'; ctx.fillStyle='rgba(60,70,80,0.9)';
+  ctx.fillText(toast.text,W/2,H*0.3); ctx.restore();
+}
+function drawMenu(){
+  drawBackground();
+  ctx.save(); ctx.textAlign='center';
+  ctx.fillStyle='rgba(50,60,70,0.9)'; ctx.font='600 40px sans-serif';
+  ctx.fillText('潮汐留白',W/2,H*0.32);
+  ctx.font='16px sans-serif'; ctx.fillStyle='rgba(60,70,80,0.7)';
+  ctx.fillText('把漂在水上的同色光点，拖成一条线',W/2,H*0.32+44);
+  ctx.fillText('连起 3 颗以上就收下，攒一句微诗',W/2,H*0.32+70);
+  ctx.fillText('潮水会带走没连上的，不着急',W/2,H*0.32+96);
+  var pulse=0.5+0.5*Math.sin(performance.now()*0.003);
+  ctx.fillStyle='rgba(60,70,80,'+(0.5+0.4*pulse)+')'; ctx.font='600 22px sans-serif';
+  ctx.fillText('点一下，开始',W/2,H*0.62);
+  if(best>0){ ctx.font='15px sans-serif'; ctx.fillStyle='rgba(60,70,80,0.6)';
+    ctx.fillText('最佳 '+best+'  ·  最长链 '+longest,W/2,H*0.62+34); }
+  ctx.restore();
+}
+function render(){
+  ctx.clearRect(0,0,W,H);
+  if(phase==='menu'){ drawMenu(); return; }
+  drawBackground();
+  var i;
+  for(i=0;i<fx.length;i++){ var p=fx[i]; ctx.globalAlpha=Math.max(0,p.life); ctx.fillStyle=p.color+'1)';
+    ctx.beginPath(); ctx.arc(p.x,p.y,3,0,6.2832); ctx.fill(); }
+  ctx.globalAlpha=1;
+  for(i=0;i<orbs.length;i++) drawOrb(orbs[i],chain.indexOf(orbs[i])>=0);
+  drawChain(); drawToast(); drawHUD();
+}
+
+// ---- loop ----
+var lastT=0;
+function loop(t){
+  var now=t||0, dt=lastT?(now-lastT)/1000:0.016;
+  lastT=now; if(dt>0.05) dt=0.05;
+  update(dt); render();
+  requestAnimationFrame(loop);
+}
+
+// ---- test hook ----
+window.__TIDEWHISPER={
+  get state(){ return {phase:phase,score:score,best:best,collected:collected,longest:longest,streak:streak,orbs:orbs.length,fx:fx.length,chain:chain.length}; },
+  start:function(){ startGame(); },
+  update:function(dt){ update(dt||1/60); },
+  tick:function(n){ n=n||1; for(var i=0;i<n;i++) update(1/60); },
+  spawn:function(n){ n=n||1; for(var i=0;i<n;i++) spawnOrb(); },
+  collectRandomChain:function(){
+    var byC={}, i;
+    for(i=0;i<orbs.length;i++){ (byC[orbs[i].ci]=byC[orbs[i].ci]||[]).push(orbs[i]); }
+    for(var k in byC){ if(byC[k].length>=3) return doCollect(byC[k].slice(0,Math.min(6,byC[k].length))); }
+    return false;
+  },
+  _reset:function(){ reset(); }
+};
+
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

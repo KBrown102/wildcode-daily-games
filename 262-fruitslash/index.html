@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>果刃 · fruitslash</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0c0f18;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body { display: flex; justify-content: center; align-items: center; }
+  #stage {
+    display: block;
+    background: #10131f;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+    cursor: crosshair;
+  }
+  .corner {
+    position: fixed; bottom: 8px; right: 12px;
+    color: rgba(255,255,255,0.3); font-size: 10px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="corner">fruitslash · 262</div>
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  const canvas = document.getElementById('stage');
+  const storage = (function () {
+    try { return window.localStorage; } catch (e) { return null; }
+  })();
+
+  const game = GameLib.createGame({ storage: storage });
+  const render = RenderLib.createRender(canvas, game);
+
+  // 简易 WebAudio 五声音阶音效
+  const audio = (function () {
+    let ctx = null, muted = false;
+    function getCtx() {
+      if (ctx) return ctx;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        ctx = new AC();
+      } catch (e) { return null; }
+      return ctx;
+    }
+    function ensure() {
+      const c = getCtx();
+      if (c && c.state === 'suspended' && c.resume) { try { c.resume(); } catch (e) {} }
+      return c;
+    }
+    function beep(freq, dur, type, vol) {
+      if (muted) return;
+      const c = ensure();
+      if (!c) return;
+      try {
+        const t = c.currentTime;
+        const osc = c.createOscillator();
+        const g = c.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(vol == null ? 0.10 : vol, t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(g); g.connect(c.destination);
+        osc.start(t); osc.stop(t + dur + 0.03);
+      } catch (e) {}
+    }
+    return {
+      get muted() { return muted; },
+      setMute(v) { muted = !!v; },
+      slice: function (combo) {
+        const base = 700 + Math.min(Math.max(combo - 1, 0), 10) * 70;
+        beep(base, 0.07, 'sine', 0.11);
+      },
+      combo: function () {
+        beep(1046.5, 0.09, 'sine', 0.10);
+        setTimeout(() => beep(1318.5, 0.10, 'sine', 0.10), 55);
+      },
+      boom: function () {
+        beep(140, 0.36, 'sawtooth', 0.18);
+        beep(90, 0.45, 'sine', 0.12);
+      },
+      start: function () { beep(620, 0.10, 'sine', 0.10); }
+    };
+  })();
+
+  window.__FRUITSLASH = { game: game, render: render, audio: audio };
+
+  let slicing = false;
+  let last = null;
+
+  function doSlice(g) {
+    if (!last) last = g;
+    const res = game.sliceSegment(last.x, last.y, g.x, g.y);
+    if (res.sliced > 0) {
+      audio.slice(res.combo);
+      if (res.combo >= 3) audio.combo();
+    }
+    if (res.bomb) audio.boom();
+    last = g;
+  }
+
+  function handleDown(g) {
+    const ph = game.state.phase;
+    if (ph === 'idle') { game.start(); audio.start(); slicing = true; last = g; game.addBlade(g.x, g.y); return; }
+    if (ph === 'dead') {
+      if (game.state.elapsed - game.state.deadAt > 25) { game.start(); audio.start(); }
+      slicing = false; last = null; return;
+    }
+    // play
+    slicing = true; last = g; game.addBlade(g.x, g.y); doSlice(g);
+  }
+
+  canvas.addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    handleDown(render.clientToGame(e.clientX, e.clientY));
+  });
+  window.addEventListener('mousemove', function (e) {
+    if (!slicing) return;
+    const g = render.clientToGame(e.clientX, e.clientY);
+    game.addBlade(g.x, g.y);
+    doSlice(g);
+  });
+  window.addEventListener('mouseup', function () {
+    if (slicing) { slicing = false; last = null; game.endSwipe(); }
+  });
+
+  canvas.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    handleDown(render.clientToGame(t.clientX, t.clientY));
+  }, { passive: false });
+  canvas.addEventListener('touchmove', function (e) {
+    e.preventDefault();
+    if (!slicing) return;
+    const t = e.changedTouches[0];
+    const g = render.clientToGame(t.clientX, t.clientY);
+    game.addBlade(g.x, g.y);
+    doSlice(g);
+  }, { passive: false });
+  canvas.addEventListener('touchend', function (e) {
+    e.preventDefault();
+    if (slicing) { slicing = false; last = null; game.endSwipe(); }
+  }, { passive: false });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      const ph = game.state.phase;
+      if (ph === 'idle') { game.start(); audio.start(); }
+      else if (ph === 'dead' && game.state.elapsed - game.state.deadAt > 25) { game.start(); audio.start(); }
+    } else if (e.code === 'KeyM') {
+      audio.setMute(!audio.muted);
+    }
+  });
+
+  function onResize() { render.fitCanvas(); }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+
+  function loop() {
+    game.tick();
+    render.render();
+    requestAnimationFrame(loop);
+  }
+  render.fitCanvas();
+  loop();
+})();
+</script>
+</body>
+</html>

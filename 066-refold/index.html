@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>折 · 转念</title>
+<style>
+html,body{margin:0;padding:0;overflow:hidden;background:#131725;height:100%;}
+canvas{display:block;touch-action:none;}
+#sndBtn{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));
+ z-index:9;width:40px;height:40px;border-radius:50%;border:1px solid rgba(232,214,180,.28);
+ background:rgba(24,28,44,.55);color:#d8cdb2;font-size:17px;line-height:38px;text-align:center;
+ cursor:pointer;user-select:none;-webkit-user-select:none;backdrop-filter:blur(3px);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="sndBtn">♪</div>
+<script>
+'use strict';
+/* 折 · 转念 —— 允许自己改变主意；折到一半换方向，之前的折痕会跟着你去下一个形状 */
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+let W=innerWidth,H=innerHeight,DPR=Math.min(2,window.devicePixelRatio||1);
+const C=(r,g,b,a)=>{a=Math.max(0,Math.min(1,a));return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a.toFixed(3)+')';};
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+function resize(){
+  W=innerWidth;H=innerHeight;DPR=Math.min(2,window.devicePixelRatio||1);
+  cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+resize();addEventListener('resize',resize);
+
+/* =========================================================
+   几何折叠引擎（v1）：半平面裁剪 clipPoly + 镜像 pmirror
+   纸 = 一组多边形「层」（本地坐标 [-1,1] 方形起手）
+   每折一步：把当前顶层沿折痕裁成「留」与「翻」两块，翻块镜像后压在最上层
+   ========================================================= */
+const PAPER='#efe7d8', PAPER2='#e2d6c0', PAPER3='#d8cbb2';
+const EDGE='rgba(120,104,80,.55)';
+
+const KIND={
+  crane:{ name:'纸鹤', tags:['diag','half','peak'],
+    col:{body:'#f3ece0', wing:'#e8dcc6', edge:'#b9a888', neck:'#c9b9a0'} },
+  lotus:{ name:'莲花', tags:['diag','half','petal'],
+    col:{petal:'#f4c6d4', petal2:'#efb3c6', center:'#fbe4a0', edge:'#d98aa8'} },
+  boat:{ name:'小舟', tags:['diag','half','sail'],
+    col:{hull:'#c8a06a', hull2:'#b3894f', sail:'#bfe3f2', mast:'#7a5a36', edge:'#8a6a44'} }
+};
+/* 每步折痕（本地坐标：折痕线段 + 折叠哪一侧） */
+const GUIDE={
+  crane:[[-1,-1, 1,1],[0,-1, 0,1],[0,-0.5, 1,-0.5]],
+  lotus:[[-1,-1, 1,1],[0,-1, 0,1],[0,-0.3, 0.7,-1]],
+  boat:[[-1,-1, 1,1],[0,-1, 0,1],[0.5,-0.5, 0.5,-1]]
+};
+const FOLDSIDE={ crane:[-1,-1,-1], lotus:[-1,-1,-1], boat:[-1,-1,-1] };
+
+function sq(){return [[-1,-1],[1,-1],[1,1],[-1,1]];}
+function cross(ax,ay,bx,by,px,py){return (bx-ax)*(py-ay)-(by-ay)*(px-ax);}
+function clipPoly(poly,a,b,keep){ // keep=+1 保留 cross>=0 一侧
+  const out=[];const n=poly.length;
+  for(let i=0;i<n;i++){
+    const p=poly[i],q=poly[(i+1)%n];
+    const dp=cross(a[0],a[1],b[0],b[1],p[0],p[1]);
+    const dq=cross(a[0],a[1],b[0],b[1],q[0],q[1]);
+    const inp=dp*keep>=0, inq=dq*keep>=0;
+    if(inp)out.push(p);
+    if(inp!==inq){const t=dp/(dp-dq);out.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);}
+  }
+  return out;
+}
+function pmirror(p,a,b){
+  const dx=b[0]-a[0],dy=b[1]-a[1],L2=dx*dx+dy*dy||1;
+  const t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L2;
+  return [2*(a[0]+dx*t)-p[0], 2*(a[1]+dy*t)-p[1]];
+}
+function foldLayer(layer,a,b,side){ // 返回 [留块, 翻块(已镜像)]；翻块为空则 [layer,null]
+  const stay=clipPoly(layer,a,b,side);
+  const flap=clipPoly(layer,a,b,-side);
+  if(flap.length<3)return [layer,null];
+  const mflap=flap.map(p=>pmirror(p,a,b));
+  return [stay,mflap];
+}
+function nSteps(kind){return KIND[kind].tags.length;}
+
+/* ---------- 绘制基础 ---------- */
+function poly(pts,fill,stroke,lw,hw){
+  if(!pts||pts.length<3)return;
+  ctx.beginPath();
+  for(let i=0;i<pts.length;i++){const p=pts[i];if(i===0)ctx.moveTo(p[0],p[1]);else ctx.lineTo(p[0],p[1]);}
+  ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=(lw||1)/hw;ctx.stroke();}
+}
+function tri(a,b,c,fill,stroke,lw,hw){
+  ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=(lw||1)/hw;ctx.stroke();}
+}
+function ell(cx,cy,rx,ry,fill,stroke,lw,hw){
+  ctx.save();ctx.translate(cx,cy);
+  ctx.beginPath();ctx.ellipse(0,0,rx,ry,0,0,Math.PI*2);
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=(lw||1)/hw;ctx.stroke();}
+  ctx.restore();
+}
+
+/* ---------- 成品小图标（粗陋但可辨：鹤/莲/舟） ---------- */
+function drawFigureIcon(kind,hw,alpha){
+  const K=KIND[kind].col;
+  ctx.save();ctx.globalAlpha=alpha==null?1:alpha;
+  if(kind==='crane'){
+    tri([0,-.15],[.22,.18],[-.22,.18],K.body,K.edge,1.2,hw);            // 身
+    tri([-.22,.18],[-.72,-.12],[-.18,.34],K.wing,K.edge,1,hw);          // 左翼
+    tri([.22,.18],[.72,-.12],[.18,.34],K.wing,K.edge,1,hw);             // 右翼
+    ctx.strokeStyle=K.neck;ctx.lineWidth=2.4/hw;ctx.beginPath();
+    ctx.moveTo(0,-.15);ctx.lineTo(.5,-.72);ctx.lineTo(.62,-.66);ctx.stroke(); // 颈+喙
+    ctx.beginPath();ctx.moveTo(0,.18);ctx.lineTo(-.42,.82);ctx.stroke();        // 尾
+  }else if(kind==='lotus'){
+    for(let k=0;k<5;k++){
+      const ang=-Math.PI/2 + k*(Math.PI*2/5);
+      const bx=Math.cos(ang)*.55, by=Math.sin(ang)*.55;
+      const tx=Math.cos(ang)*.2, ty=Math.sin(ang)*.2;
+      const px=Math.cos(ang+0.35)*.18, py=Math.sin(ang+0.35)*.18;
+      tri([0,0],[bx,by],[(bx+px)/1.6,(by+py)/1.6], k%2?K.petal2:K.petal, K.edge,1,hw);
+    }
+    ell(0,0,.16,.13,K.center,null,0,hw);
+  }else{
+    poly([[-.6,.22],[.6,.22],[.42,.52],[-.42,.52]],K.hull,K.edge,1.4,hw); // 船身
+    tri([0,.22],[0,-.6],[.52,.22],K.sail,K.edge,1.2,hw);                  // 帆
+    ctx.strokeStyle=K.mast;ctx.lineWidth=2.2/hw;ctx.beginPath();
+    ctx.moveTo(0,.22);ctx.lineTo(0,-.6);ctx.stroke();                      // 桅
+  }
+  ctx.restore();
+}
+
+/* =========================================================
+   状态
+   ========================================================= */
+const state={
+  mode:'play',
+  current:'crane',
+  p:0,
+  layers:[sq()],
+  stepDone:0,
+  dragging:false,
+  dragStart:null, dragProj:0, dragPart:0,
+  historyTags:[],
+  paperCreases:[],
+  pieces:[],
+  switches:0,
+  whisper:null, whisperT:0,
+  poem:null,
+  eggIdx:-1,
+  shelfPulse:0,
+  win:0, flashKind:null
+};
+const PENTA=[523.25,587.33,659.25,783.99,880.0];
+
+/* ---------- 声音 ---------- */
+let AC=null, master=null, soundOn=true;
+function audio(){
+  if(AC)return AC;
+  try{AC=new (window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=.5;master.connect(AC.destination);}catch(e){AC=null;}
+  return AC;
+}
+function tone(freq,dur,type,vol,when){
+  if(!soundOn)return;const ac=audio();if(!ac)return;
+  const t0=ac.currentTime+(when||0);
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.type=type||'sine';o.frequency.value=freq;
+  g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(vol||.18,t0+.01);
+  g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+  o.connect(g);g.connect(master);o.start(t0);o.stop(t0+dur+.02);
+}
+function noiseBurst(dur,vol,freq,q,type){
+  if(!soundOn)return;const ac=audio();if(!ac)return;
+  const t0=ac.currentTime;
+  const n=ac.createBufferSource();const buf=ac.createBuffer(1,ac.sampleRate*dur,ac.sampleRate);
+  const d=buf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length);
+  n.buffer=buf;
+  const f=ac.createBiquadFilter();f.type=type||'lowpass';f.frequency.value=freq||1200;f.Q.value=q||1;
+  const g=ac.createGain();g.gain.value=vol||.12;
+  n.connect(f);f.connect(g);g.connect(master);n.start(t0);n.stop(t0+dur);
+}
+function sndFold(){tone(PENTA[(state.stepDone)%PENTA.length],.5,'triangle',.16);noiseBurst(.08,.05,2000,1,'bandpass');}
+function sndSwitch(){tone(196,.6,'sine',.14);tone(261.6,.6,'sine',.1,.05);}
+function sndPiece(){[0,1,2,3,4].forEach(i=>tone(PENTA[i],.7,'triangle',.14,i*.09));}
+function sndEgg(){[4,3,2,1,0].forEach(i=>tone(PENTA[i],.8,'sine',.12,i*.1));}
+
+/* ---------- 坐标换算 ---------- */
+function paperGeom(){
+  const cx=W/2, cy=H/2 - (state.mode==='play'?H*0.04:0);
+  const S=Math.min(W,H)*0.32;
+  return {cx,cy,hw:S};
+}
+function toScreen(x,y){const g=paperGeom();return [g.cx+x*g.hw, g.cy+y*g.hw];}
+function toLocal(sx,sy){const g=paperGeom();return [(sx-g.cx)/g.hw,(sy-g.cy)/g.hw];}
+
+/* ---------- 折痕记录 ---------- */
+function stepCreaseLocal(kind,step){
+  const G=GUIDE[kind][step-1];if(!G)return null;
+  return {a:[G[0],G[1]],b:[G[2],G[3]]};
+}
+function addCrease(kind,step,gold){
+  const c=stepCreaseLocal(kind,step);if(!c)return;
+  state.paperCreases.push({a:c.a,b:c.b,gold:!!gold});
+}
+
+/* ---------- 折叠一步（核心引擎） ---------- */
+function doFold(gold){
+  const kind=state.current, i=state.stepDone+1;
+  if(i>nSteps(kind))return;
+  const G=GUIDE[kind][i-1];const a=[G[0],G[1]],b=[G[2],G[3]];
+  const side=FOLDSIDE[kind][i-1];
+  const top=state.layers[state.layers.length-1];
+  const [stay,flap]=foldLayer(top,a,b,side);
+  state.layers[state.layers.length-1]=stay;
+  if(flap)state.layers.push(flap);
+  state.stepDone=i;
+  addCrease(kind,i,gold);
+}
+function completeStep(){
+  if(state.stepDone>=nSteps(state.current))return;
+  doFold(false);
+  state.historyTags.push(KIND[state.current].tags[state.stepDone-1]);
+  sndFold();
+  if(state.stepDone>=nSteps(state.current))finishPiece();
+}
+
+/* ---------- 当前折痕在顶层上的弦（用于引导线，保证落在纸上） ---------- */
+function clipChord(layer,a,b){
+  const pts=[];const n=layer.length;
+  for(let i=0;i<n;i++){
+    const p=layer[i],q=layer[(i+1)%n];
+    const dp=cross(a[0],a[1],b[0],b[1],p[0],p[1]);
+    const dq=cross(a[0],a[1],b[0],b[1],q[0],q[1]);
+    if(dp===0)pts.push(p); else if(dq===0)pts.push(q);
+    if((dp<0&&dq>0)||(dp>0&&dq<0)){const t=dp/(dp-dq);pts.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);}
+  }
+  if(pts.length<2)return null;
+  const dx=b[0]-a[0],dy=b[1]-a[1];let mn=1e9,mx=-1e9,p1=null,p2=null;
+  for(const pt of pts){const t=(pt[0]-a[0])*dx+(pt[1]-a[1])*dy;if(t<mn){mn=t;p1=pt;}if(t>mx){mx=t;p2=pt;}}
+  return [p1,p2];
+}
+function currentGuideScreen(){
+  if(state.mode!=='play')return null;
+  const kind=state.current,i=state.stepDone+1;
+  if(i>nSteps(kind))return null;
+  const G=GUIDE[kind][i-1];const a=[G[0],G[1]],b=[G[2],G[3]];
+  const top=state.layers[state.layers.length-1];
+  const ch=clipChord(top,a,b);if(!ch)return null;
+  return {a:toScreen(ch[0][0],ch[0][1]), b:toScreen(ch[1][0],ch[1][1])};
+}
+function guideLineScreen(g,t){
+  if(!g)return;
+  ctx.save();ctx.setLineDash([.10,.08]);
+  ctx.strokeStyle='rgba(255,224,150,'+(.5+.4*(1-t))+')';
+  ctx.lineWidth=2.4/paperGeom().hw;
+  ctx.beginPath();ctx.moveTo(g.a[0],g.a[1]);ctx.lineTo(g.b[0],g.b[1]);ctx.stroke();
+  const ang=Math.atan2(g.b[1]-g.a[1],g.b[0]-g.a[0]);
+  const ax=g.b[0],ay=g.b[1];ctx.setLineDash([]);ctx.fillStyle='rgba(255,224,150,.9)';
+  ctx.beginPath();ctx.moveTo(ax,ay);
+  ctx.lineTo(ax-Math.cos(ang-.4)*.18*paperGeom().hw,ay-Math.sin(ang-.4)*.18*paperGeom().hw);
+  ctx.lineTo(ax-Math.cos(ang+.4)*.18*paperGeom().hw,ay-Math.sin(ang+.4)*.18*paperGeom().hw);
+  ctx.closePath();ctx.fill();ctx.restore();
+}
+
+/* ---------- 折叠交互 ---------- */
+function curPart(){return Math.floor(state.p+1e-6);}
+function pointerDown(sx,sy){
+  if(state.mode==='poem'){state.mode='shelf';return;}
+  if(state.mode==='shelf'){const idx=hitPiece(sx,sy);if(idx>=0){state.mode='egg';state.eggIdx=idx;sndEgg();}else{state.mode='play';}return;}
+  if(state.mode==='egg'){state.mode='shelf';return;}
+  if(state.mode!=='play')return;
+  if(state.stepDone>=nSteps(state.current))return;
+  const g=currentGuideScreen();if(!g)return;
+  const dA=Math.hypot(sx-g.a[0],sy-g.a[1]);
+  if(dA<Math.max(40,W*0.06)|| (sx>Math.min(g.a[0],g.b[0])&&sx<Math.max(g.a[0],g.b[0])&&sy>Math.min(g.a[1],g.b[1])&&sy<Math.max(g.a[1],g.b[1])) ){
+    state.dragging=true;state.dragPart=state.stepDone;state.dragStart=[sx,sy];state.dragProj=0;
+  }
+}
+function pointerMove(sx,sy){
+  if(!state.dragging||state.mode!=='play')return;
+  const g=currentGuideScreen();if(!g)return;
+  const dx=g.b[0]-g.a[0],dy=g.b[1]-g.a[1],L=Math.hypot(dx,dy)||1;
+  const px=(sx-g.a[0])*dx+(sy-g.a[1])*dy;
+  let t=clamp(px/(L*L),0,1);
+  if(state.dragStart){
+    const sx0=state.dragStart[0]-g.a[0],sy0=state.dragStart[1]-g.a[1];
+    const p0=sx0*dx+sy0*dy;
+    t=clamp((px-p0)/(L*L),0,1);
+  }
+  state.dragProj=t;
+  state.p=state.dragPart+t;
+}
+function pointerUp(){
+  if(!state.dragging)return;
+  state.dragging=false;
+  const t=state.dragProj, part=state.dragPart;
+  if(t>0.82){ state.p=Math.min(nSteps(state.current),part+1); completeStep(); }
+  else state.p=part;
+}
+function finishPiece(){
+  const veins=state.paperCreases.filter(c=>c.gold).length;
+  state.pieces.push({kind:state.current,creases:state.paperCreases.map(c=>({a:c.a,b:c.b,gold:c.gold})),veins,switched:state.switches>0});
+  state.shelfPulse=1;sndPiece();
+  if(state.pieces.length>=3){
+    state.mode='poem';
+    const anySwitch=state.pieces.some(p=>p.switched);
+    state.poem = anySwitch
+      ? '走过的每道折痕都没丢——它们叠成你现在的样子。'
+      : '一折一痕，都是你安静走过的路。';
+  }else state.mode='shelf';
+}
+
+/* ---------- 换折法（转念） ---------- */
+function matchPrefix(a,b){let n=0;const m=Math.min(a.length,b.length);for(let i=0;i<m;i++){if(a[i]===b[i])n++;else break;}return n;}
+function switchTo(kind){
+  if(kind===state.current||state.mode==='poem'||state.mode==='egg')return;
+  const auto=matchPrefix(state.historyTags, KIND[kind].tags);
+  state.current=kind; state.switches++; state.win=1; state.flashKind=kind;
+  // 纸展开回共享前缀，并以金线自动补折
+  state.layers=[sq()]; state.stepDone=0; state.historyTags=[]; state.p=0;
+  for(let i=1;i<=auto;i++){ doFold(true); state.historyTags.push(KIND[kind].tags[i-1]); }
+  sndSwitch();
+  if(state.switches<=2){
+    state.whisper = auto>0
+      ? '这几步，纸还记得——换一个方向，不用从零来过。'
+      : '想换就换。折过的痕迹，纸都替你收着。';
+    state.whisperT=4.5;
+  }
+  if(state.mode==='shelf')state.mode='play';
+}
+
+/* ---------- 点作品（shelf 命中） ---------- */
+function pieceSlots(){
+  const n=Math.max(3,state.pieces.length);
+  const arr=[];const baseY=H*0.66;const gap=Math.min(W*0.22,160);
+  const totalW=gap*(n-1);const x0=W/2-totalW/2;
+  for(let i=0;i<n;i++)arr.push([x0+i*gap, baseY]);
+  return arr;
+}
+function hitPiece(sx,sy){
+  const slots=pieceSlots();
+  for(let i=0;i<state.pieces.length;i++){const s=slots[i];if(Math.hypot(sx-s[0],sy-s[1])<Math.min(W,H)*0.09)return i;}
+  return -1;
+}
+
+/* ---------- 渲染 ---------- */
+function drawBg(){
+  const grd=ctx.createLinearGradient(0,0,0,H);
+  grd.addColorStop(0,'#161b2b');grd.addColorStop(1,'#10131f');
+  ctx.fillStyle=grd;ctx.fillRect(0,0,W,H);
+  const g2=ctx.createRadialGradient(W/2,H*0.42,0,W/2,H*0.42,Math.max(W,H)*0.5);
+  g2.addColorStop(0,'rgba(120,140,200,.10)');g2.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=g2;ctx.fillRect(0,0,W,H);
+}
+function drawTitle(){
+  ctx.fillStyle='rgba(232,214,180,.85)';ctx.font=(Math.min(W,H)*0.032|0)+'px "PingFang SC",sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='top';
+  ctx.fillText('折 · 转念', W/2, H*0.05);
+  ctx.fillStyle='rgba(200,190,170,.45)';ctx.font=(Math.min(W,H)*0.018|0)+'px "PingFang SC",sans-serif';
+  ctx.fillText('顺着发光的线，把纸折成想要的样子', W/2, H*0.05+Math.min(W,H)*0.04);
+}
+function displayLayers(){
+  const arr=state.layers.map(p=>p);
+  if(state.dragging && state.stepDone<nSteps(state.current)){
+    const kind=state.current,i=state.stepDone+1;
+    const G=GUIDE[kind][i-1];const a=[G[0],G[1]],b=[G[2],G[3]];const side=FOLDSIDE[kind][i-1];
+    const top=arr[arr.length-1];
+    const [stay,flap]=foldLayer(top,a,b,side);
+    if(flap){
+      const frac=clamp(state.p-state.stepDone,0,1);
+      const k=Math.cos(Math.PI*frac), f=(1-k)/2;
+      const pflap=flap.map(p=>{const m=pmirror(p,a,b);return [p[0]+(m[0]-p[0])*f,p[1]+(m[1]-p[1])*f];});
+      arr[arr.length-1]=stay;arr.push(pflap);
+    }
+  }
+  return arr;
+}
+function drawPaper(){
+  const g=paperGeom();
+  ctx.save();ctx.translate(g.cx,g.cy);ctx.scale(g.hw,g.hw);
+  const layers=displayLayers();
+  for(let i=0;i<layers.length;i++){ poly(layers[i], i%2?PAPER2:PAPER, EDGE, 1.3, g.hw); }
+  // 折痕金线 / 淡痕
+  for(const c of state.paperCreases){
+    ctx.save();ctx.setLineDash([.05,.05]);
+    ctx.strokeStyle = c.gold? 'rgba(255,210,120,.78)' : 'rgba(150,130,95,.30)';
+    ctx.lineWidth=(c.gold?2.2:1.2)/g.hw;
+    ctx.beginPath();ctx.moveTo(c.a[0],c.a[1]);ctx.lineTo(c.b[0],c.b[1]);ctx.stroke();ctx.restore();
+  }
+  // 引导线
+  if(state.stepDone<nSteps(state.current)) guideLineScreen(currentGuideScreen(), clamp(state.p-state.stepDone,0,1));
+  // 完成：淡淡成品图标
+  if(state.stepDone>=nSteps(state.current)) drawFigureIcon(state.current, g.hw*0.7, 0.9);
+  ctx.restore();
+}
+function drawChips(){
+  if(state.mode!=='play')return;
+  const kinds=['crane','lotus','boat'];
+  const labels=['纸鹤','莲花','小舟'];
+  const ns=nSteps(state.current);
+  const bw=Math.min(W*0.26,108), bh=38, gap=10;
+  const totalW=bw*3+gap*2;const x0=W/2-totalW/2;const y=H-Math.max(54,H*0.09);
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(let i=0;i<3;i++){
+    const x=x0+i*(bw+gap);const on=state.current===kinds[i];
+    ctx.fillStyle= on? 'rgba(255,224,150,.18)':'rgba(40,46,66,.5)';
+    roundRect(x,y,bw,bh,10);ctx.fill();
+    ctx.strokeStyle= on? 'rgba(255,224,150,.6)':'rgba(180,170,150,.25)';
+    ctx.lineWidth=on?2:1;roundRect(x,y,bw,bh,10);ctx.stroke();
+    ctx.fillStyle= on? 'rgba(255,232,180,.95)':'rgba(210,200,180,.7)';
+    ctx.font='15px "PingFang SC",sans-serif';ctx.fillText(labels[i], x+bw/2, y+bh/2);
+    if(on){
+      const part=Math.floor(state.p+1e-6);
+      for(let k=0;k<ns;k++){
+        ctx.beginPath();ctx.arc(x+bw/2+(k-(ns-1)/2)*7, y-7, 2.2,0,Math.PI*2);
+        ctx.fillStyle= k<part? 'rgba(255,224,150,.9)':'rgba(160,150,130,.3)';ctx.fill();
+      }
+    }
+  }
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawWhisper(){
+  if(!state.whisper||state.whisperT<=0)return;
+  const a=clamp(state.whisperT,0,1);
+  ctx.fillStyle='rgba(225,210,180,'+(.8*a)+')';ctx.font=(Math.min(W,H)*0.022|0)+'px "PingFang SC",sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText(state.whisper, W/2, H*0.30);
+}
+function drawShelf(){
+  drawTitle();
+  ctx.fillStyle='rgba(200,190,170,.6)';ctx.textAlign='center';ctx.font=(Math.min(W,H)*0.022|0)+'px "PingFang SC",sans-serif';
+  ctx.fillText('窗台上的作品 · 点一件，看它走过的路', W/2, H*0.16);
+  const slots=pieceSlots();
+  for(let i=0;i<state.pieces.length;i++){
+    const s=slots[i];const pc=state.pieces[i];
+    const g={cx:s[0],cy:s[1],hw:Math.min(W,H)*0.14};
+    ctx.save();ctx.translate(g.cx,g.cy);ctx.scale(g.hw,g.hw);
+    drawFigureIcon(pc.kind,g.hw,0.95);
+    for(const c of pc.creases){
+      ctx.save();ctx.setLineDash([.05,.05]);
+      ctx.strokeStyle=c.gold?'rgba(255,210,120,.6)':'rgba(150,130,95,.2)';
+      ctx.lineWidth=1.2/g.hw;ctx.beginPath();ctx.moveTo(c.a[0],c.a[1]);ctx.lineTo(c.b[0],c.b[1]);ctx.stroke();ctx.restore();
+    }
+    ctx.restore();
+    if(pc.veins>0){ctx.fillStyle='rgba(255,210,120,.8)';ctx.font='12px sans-serif';ctx.textAlign='center';ctx.fillText('· 转念 '+pc.veins+' 道 ·',s[0],s[1]+Math.min(W,H)*0.17);}
+  }
+  ctx.fillStyle='rgba(180,170,150,.5)';ctx.font='13px sans-serif';ctx.textAlign='center';ctx.fillText('（点空白处返回）', W/2, H*0.9);
+}
+function drawPoem(){
+  drawTitle();
+  const slots=pieceSlots();
+  for(let i=0;i<state.pieces.length;i++){
+    const s=slots[i];const pc=state.pieces[i];
+    const g={cx:s[0],cy:H*0.42,hw:Math.min(W,H)*0.1};
+    ctx.save();ctx.translate(g.cx,g.cy);ctx.scale(g.hw,g.hw);drawFigureIcon(pc.kind,g.hw,0.95);ctx.restore();
+  }
+  ctx.fillStyle='rgba(235,220,190,.92)';ctx.font=(Math.min(W,H)*0.03|0)+'px "PingFang SC",sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  wrapText(state.poem, W/2, H*0.66, Math.min(W*0.8,520), Math.min(W,H)*0.045);
+  ctx.fillStyle='rgba(180,170,150,.5)';ctx.font='13px sans-serif';ctx.fillText('（点任意处，回到窗台）', W/2, H*0.86);
+}
+function drawEgg(){
+  drawTitle();
+  ctx.fillStyle='rgba(200,190,170,.6)';ctx.textAlign='center';ctx.font=(Math.min(W,H)*0.02|0)+'px "PingFang SC",sans-serif';
+  ctx.fillText('走过的路的地图', W/2, H*0.14);
+  const pc=state.pieces[state.eggIdx];if(!pc)return;
+  const g=paperGeom();g.cy=H*0.55;
+  ctx.save();ctx.translate(g.cx,g.cy);ctx.scale(g.hw*1.5,g.hw*1.5);
+  poly([[-1,-1],[1,-1],[1,1],[-1,1]],'rgba(239,231,216,.10)',EDGE,1.2,g.hw);
+  for(const c of pc.creases){
+    ctx.save();ctx.setLineDash([.04,.04]);
+    ctx.strokeStyle=c.gold?'rgba(255,210,120,.95)':'rgba(255,224,150,.55)';
+    ctx.lineWidth=2/g.hw;ctx.beginPath();ctx.moveTo(c.a[0],c.a[1]);ctx.lineTo(c.b[0],c.b[1]);ctx.stroke();ctx.restore();
+  }
+  ctx.restore();
+  ctx.fillStyle='rgba(235,220,190,.85)';ctx.font=(Math.min(W,H)*0.024|0)+'px "PingFang SC",sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('每一道金线，都是一次你认真做过的决定。', W/2, H*0.92);
+}
+function wrapText(text,x,y,maxW,lh){
+  const chars=text.split('');let line='';let yy=y;
+  for(const ch of chars){
+    if(ctx.measureText(line+ch).width>maxW){ctx.fillText(line,x,yy);line=ch;yy+=lh;}
+    else line+=ch;
+  }
+  ctx.fillText(line,x,yy);
+}
+
+/* ---------- 主循环 ---------- */
+let lastT=performance.now();
+function frame(now){
+  const dt=Math.min(.05,(now-lastT)/1000);lastT=now;
+  if(state.whisperT>0)state.whisperT-=dt;
+  if(state.win>0)state.win-=dt*1.4;
+  if(state.shelfPulse>0)state.shelfPulse-=dt*1.5;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  drawBg();
+  if(state.mode==='play'){ drawTitle(); drawPaper(); drawChips(); drawWhisper(); }
+  else if(state.mode==='shelf'){ drawShelf(); }
+  else if(state.mode==='poem'){ drawPoem(); }
+  else if(state.mode==='egg'){ drawEgg(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- 输入绑定 ---------- */
+function evtPos(e){const r=cv.getBoundingClientRect();const t=e.touches&&e.touches[0];const x=(t?t.clientX:e.clientX)-r.left;const y=(t?t.clientY:e.clientY)-r.top;return [x,y];}
+let lastDown=0;
+cv.addEventListener('pointerdown',e=>{
+  const p=evtPos(e);const now=performance.now();
+  if(state.mode==='poem'){state.mode='shelf';return;}
+  if(now-lastDown<70)return;lastDown=now;
+  pointerDown(p[0],p[1]);
+});
+cv.addEventListener('pointermove',e=>{const p=evtPos(e);pointerMove(p[0],p[1]);});
+addEventListener('pointerup',()=>pointerUp());
+document.getElementById('sndBtn').addEventListener('click',()=>{
+  soundOn=!soundOn;document.getElementById('sndBtn').textContent=soundOn?'♪':'✕';
+  if(soundOn)audio();
+});
+document.addEventListener('visibilitychange',()=>{lastT=performance.now();});
+
+/* ---------- 调试钩子（生产可用） ---------- */
+window.__G={
+  state,
+  guideScreen:currentGuideScreen,
+  down:(x,y)=>pointerDown(x,y),
+  move:(x,y)=>pointerMove(x,y),
+  up:()=>pointerUp(),
+  switchTo,
+  layout:paperGeom,
+  slots:pieceSlots,
+  pieces:()=>state.pieces,
+  layers:()=>state.layers,
+  stepDone:()=>state.stepDone,
+  nSteps,
+  resizeTo:(w,h)=>{W=w;H=h;cv.width=w*DPR;cv.height=h*DPR;cv.style.width=w+'px';cv.style.height=h+'px';ctx.setTransform(DPR,0,0,DPR,0,0);},
+  toggleSound:()=>{soundOn=!soundOn;document.getElementById('sndBtn').textContent=soundOn?'♪':'✕';},
+  reset:()=>{state.mode='play';state.current='crane';state.p=0;state.layers=[sq()];state.stepDone=0;state.historyTags=[];state.paperCreases=[];state.pieces=[];state.switches=0;state.poem=null;state.eggIdx=-1;},
+  KIND, GUIDE, FOLDSIDE
+};
+</script>
+</body>
+</html>

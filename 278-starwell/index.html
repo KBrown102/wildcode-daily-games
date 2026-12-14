@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>星井 · 喂亮一夜星河</title>
+<style>
+  :root {
+    --ink: #e8eefc;
+    --ink-dim: #9fb0d0;
+    --gold: #E8C36B;
+    --panel: rgba(20, 28, 50, 0.55);
+    --panel-line: rgba(160, 185, 255, 0.18);
+    --font: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #0c1020; }
+  body { font-family: var(--font); color: var(--ink); -webkit-tap-highlight-color: transparent; user-select: none; }
+
+  #game { position: fixed; inset: 0; display: block; touch-action: none; }
+
+  /* —— 顶部 HUD —— */
+  .hud-top {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: max(14px, env(safe-area-inset-top)) 18px 0;
+    pointer-events: none; z-index: 5;
+  }
+  .hud-title { font-size: 15px; letter-spacing: 2px; color: var(--ink-dim); font-weight: 600; }
+  .hud-title b { color: var(--gold); font-weight: 700; }
+  .hud-best { font-size: 12px; color: var(--ink-dim); text-align: right; line-height: 1.5; }
+
+  /* —— 中部连击 / 判定 —— */
+  .hud-center {
+    position: fixed; left: 0; right: 0; top: 30%;
+    text-align: center; pointer-events: none; z-index: 4;
+  }
+  .combo { font-size: 56px; font-weight: 800; color: var(--ink);
+    text-shadow: 0 0 24px rgba(180,205,255,0.5); transition: transform .08s ease; }
+  .combo small { font-size: 16px; font-weight: 500; color: var(--ink-dim); margin-left: 6px; letter-spacing: 2px; }
+  .judge { margin-top: 4px; font-size: 22px; font-weight: 700; letter-spacing: 3px;
+    opacity: 0; transition: opacity .25s; }
+  .judge.show { opacity: 1; }
+  .judge.PERFECT { color: var(--gold); }
+  .judge.GOOD { color: #9fd0ff; }
+
+  /* —— 底部 HUD —— */
+  .hud-bottom {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    padding: 0 18px max(16px, env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+  }
+  .bars { display: flex; gap: 14px; align-items: center; }
+  .bar-wrap { flex: 1; }
+  .bar-label { font-size: 11px; color: var(--ink-dim); margin-bottom: 4px; letter-spacing: 1px; }
+  .bar { height: 6px; border-radius: 4px; background: rgba(160,185,255,0.12); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 4px; transition: width .2s ease; }
+  .bar.res > i { background: linear-gradient(90deg, #6f8adc, #E8C36B); }
+  .bar.map > i { background: linear-gradient(90deg, #7FC8A9, #cfe3ff); }
+  .hud-foot { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--ink-dim); }
+  .hint { font-size: 12px; color: var(--ink-dim); text-align: center; opacity: .85; }
+
+  /* —— 覆盖层（菜单 / 结算）—— */
+  .overlay {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    background: rgba(8, 11, 22, 0.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  .overlay.hidden { display: none; }
+  .card {
+    width: min(86vw, 420px); padding: 30px 26px; border-radius: 22px;
+    background: var(--panel); border: 1px solid var(--panel-line);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.45); text-align: center;
+  }
+  .card h1 { font-size: 26px; font-weight: 800; letter-spacing: 3px; margin-bottom: 6px; }
+  .card .sub { font-size: 13px; color: var(--ink-dim); line-height: 1.7; margin-bottom: 20px; }
+  .card .play-line { font-size: 13px; color: var(--gold); margin-bottom: 22px; line-height: 1.7; }
+  .btn {
+    pointer-events: auto; cursor: pointer; border: none; font-family: var(--font);
+    font-size: 16px; font-weight: 700; letter-spacing: 3px; color: #0c1020;
+    padding: 13px 40px; border-radius: 999px;
+    background: linear-gradient(135deg, #E8C36B, #cfe3ff);
+    box-shadow: 0 8px 24px rgba(200,215,255,0.25); transition: transform .12s ease;
+  }
+  .btn:active { transform: scale(0.95); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; margin: 18px 0 22px; }
+  .stat { background: rgba(160,185,255,0.08); border-radius: 12px; padding: 12px 8px; }
+  .stat .v { font-size: 24px; font-weight: 800; color: var(--ink); }
+  .stat .k { font-size: 11px; color: var(--ink-dim); margin-top: 2px; letter-spacing: 1px; }
+  .endline { font-size: 13px; color: var(--ink-dim); line-height: 1.7; margin-bottom: 18px; }
+  .newrec { color: var(--gold); font-weight: 700; }
+</style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div class="hud-top">
+    <div class="hud-title">星井 · <b>喂亮一夜星河</b></div>
+    <div class="hud-best" id="bestbox">最佳 —<br>收集 0 · 连击 0</div>
+  </div>
+
+  <div class="hud-center">
+    <div class="combo" id="combo" style="opacity:0">0<small>连</small></div>
+    <div class="judge" id="judge"></div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="bars">
+      <div class="bar-wrap">
+        <div class="bar-label">共鸣</div>
+        <div class="bar res"><i id="resbar"></i></div>
+      </div>
+      <div class="bar-wrap">
+        <div class="bar-label">星图</div>
+        <div class="bar map"><i id="mapbar"></i></div>
+      </div>
+    </div>
+    <div class="hud-foot">
+      <span id="noteinfo">收集 0 / 0</span>
+      <span id="mapinfo">星图 0 / 28</span>
+    </div>
+    <div class="hint">星点落到光环的瞬间 · 点屏幕 / 空格收星</div>
+  </div>
+
+  <!-- 菜单 -->
+  <div class="overlay" id="menu">
+    <div class="card">
+      <h1>星井 · 喂亮一夜星河</h1>
+      <div class="sub">夜空中央有一口温柔的星井。<br>五音化作星点，循着节拍飘向你。</div>
+      <div class="play-line">星点落到光环的刹那，<br>轻点屏幕或按空格，把它收进星井。<br>漏了也无妨——它只是悄悄飘走。</div>
+      <button class="btn" id="startBtn">听 一 夜</button>
+    </div>
+  </div>
+
+  <!-- 结算 -->
+  <div class="overlay hidden" id="end">
+    <div class="card">
+      <h1 id="endTitle">这一夜</h1>
+      <div class="stats">
+        <div class="stat"><div class="v" id="sColl">0</div><div class="k">收集星点</div></div>
+        <div class="stat"><div class="v" id="sCombo">0</div><div class="k">最高连击</div></div>
+        <div class="stat"><div class="v" id="sAcc">0%</div><div class="k">命中准确度</div></div>
+        <div class="stat"><div class="v" id="sMap">0%</div><div class="k">星图点亮</div></div>
+      </div>
+      <div class="endline" id="endline">夜还长，星河却因为你亮了一截。</div>
+      <button class="btn" id="againBtn">再 听 一 夜</button>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+  <script src="render.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    var canvas = document.getElementById('game');
+    var game = window.createStarwell({ best: loadBest() });
+    var render = window.StarwellRender;
+    render.init(canvas);
+
+    var TONES = window.STARWELL_TONES || [];
+    var ctxAudio = null;
+
+    function loadBest() {
+      try {
+        var r = JSON.parse(localStorage.getItem('starwell_best') || '{}');
+        return { collected: r.collected || 0, combo: r.combo || 0 };
+      } catch (e) { return { collected: 0, combo: 0 }; }
+    }
+    function saveBest(b) {
+      try { localStorage.setItem('starwell_best', JSON.stringify(b)); } catch (e) {}
+    }
+
+    // —— 音频：五声音阶奏音 ——
+    function ensureAudio() {
+      if (!ctxAudio) {
+        try { ctxAudio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ctxAudio = null; }
+      }
+      if (ctxAudio && ctxAudio.state === 'suspended') ctxAudio.resume();
+    }
+    function playTone(freq, quality) {
+      if (!ctxAudio) return;
+      var t = ctxAudio.currentTime;
+      var o = ctxAudio.createOscillator();
+      var o2 = ctxAudio.createOscillator();
+      var g = ctxAudio.createGain();
+      o.type = 'sine'; o2.type = 'triangle';
+      o.frequency.value = freq;
+      o2.frequency.value = freq * (quality === 'PERFECT' ? 2.0 : 1.5);
+      var peak = quality === 'PERFECT' ? 0.32 : 0.22;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (quality === 'PERFECT' ? 0.9 : 0.6));
+      o.connect(g); o2.connect(g); g.connect(ctxAudio.destination);
+      o.start(t); o2.start(t);
+      o.stop(t + 1.0); o2.stop(t + 1.0);
+    }
+
+    // —— 尺寸 ——
+    function fit() {
+      var w = window.innerWidth, h = window.innerHeight;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      render.resize(w, h, dpr);
+    }
+    window.addEventListener('resize', fit);
+    fit();
+
+    // —— 输入 ——
+    function doTap() {
+      if (game.state.status === 'playing') game.tap();
+    }
+    canvas.addEventListener('pointerdown', function (e) { e.preventDefault(); doTap(); });
+    window.addEventListener('keydown', function (e) {
+      if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); doTap(); }
+    });
+
+    // —— 事件分发（音频 + 渲染粒子）—— //
+    function drain() {
+      var evs = game.state.events;
+      for (var i = 0; i < evs.length; i++) {
+        var ev = evs[i];
+        render.onEvent(ev);
+        if (ev.type === 'hit') {
+          playTone(TONES[ev.tone] ? TONES[ev.tone].freq : 330, ev.quality);
+          showJudge(ev.quality);
+          bumpCombo(game.state.combo);
+        } else if (ev.type === 'end') {
+          onEnd(ev.summary);
+        }
+      }
+      evs.length = 0;
+    }
+
+    var judgeEl = document.getElementById('judge');
+    var judgeTimer = null;
+    function showJudge(q) {
+      judgeEl.textContent = q === 'PERFECT' ? '完 美' : '收';
+      judgeEl.className = 'judge show ' + q;
+      clearTimeout(judgeTimer);
+      judgeTimer = setTimeout(function () { judgeEl.className = 'judge ' + q; }, 260);
+    }
+
+    var comboEl = document.getElementById('combo');
+    function bumpCombo(c) {
+      if (c < 2) { comboEl.style.opacity = 0; return; }
+      comboEl.innerHTML = c + '<small>连</small>';
+      comboEl.style.opacity = 1;
+      comboEl.style.transform = 'scale(1.18)';
+      setTimeout(function () { comboEl.style.transform = 'scale(1)'; }, 90);
+    }
+
+    // —— HUD 刷新 ——
+    var resbar = document.getElementById('resbar');
+    var mapbar = document.getElementById('mapbar');
+    var noteinfo = document.getElementById('noteinfo');
+    var mapinfo = document.getElementById('mapinfo');
+    var bestbox = document.getElementById('bestbox');
+    function refreshHUD() {
+      var st = game.state;
+      resbar.style.width = (st.resonance * 100) + '%';
+      mapbar.style.width = (st.starMapCount / st.starMapTotal * 100) + '%';
+      noteinfo.textContent = '收集 ' + st.collected + ' / ' + st.totalNotes;
+      mapinfo.textContent = '星图 ' + st.starMapCount + ' / ' + st.starMapTotal;
+      bestbox.innerHTML = '最佳 —<br>收集 ' + st.best.collected + ' · 连击 ' + st.best.combo;
+    }
+
+    // —— 开始 / 结算 ——
+    var menu = document.getElementById('menu');
+    var end = document.getElementById('end');
+    document.getElementById('startBtn').addEventListener('click', function () {
+      ensureAudio(); menu.classList.add('hidden'); end.classList.add('hidden');
+      comboEl.style.opacity = 0; game.start();
+    });
+    document.getElementById('againBtn').addEventListener('click', function () {
+      ensureAudio(); end.classList.add('hidden'); comboEl.style.opacity = 0; game.start();
+    });
+
+    function onEnd(sum) {
+      var isRec = (sum.collected > game.state.best.collected) || (sum.maxCombo > game.state.best.combo);
+      if (isRec) {
+        game.state.best = { collected: Math.max(game.state.best.collected, sum.collected),
+          combo: Math.max(game.state.best.combo, sum.maxCombo) };
+        saveBest(game.state.best);
+      }
+      document.getElementById('sColl').textContent = sum.collected;
+      document.getElementById('sCombo').textContent = sum.maxCombo;
+      document.getElementById('sAcc').textContent = sum.accuracy + '%';
+      document.getElementById('sMap').textContent = sum.starMap + '%';
+      var line = document.getElementById('endline');
+      if (isRec) { line.innerHTML = '<span class="newrec">新的最佳。</span> 夜还长，星河却因为你亮了一截。'; }
+      else { line.textContent = '夜还长，星河却因为你亮了一截。'; }
+      end.classList.remove('hidden');
+    }
+
+    refreshHUD();
+    var last = performance.now();
+    var _frames = 0, _fpsT = performance.now(), _fps = 0, _worst = 0;
+    function loop(now) {
+      var dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (dt * 1000 > _worst) _worst = dt * 1000;
+      _frames++;
+      if (now - _fpsT >= 1000) { _fps = _frames * 1000 / (now - _fpsT); _frames = 0; _fpsT = now; }
+      if (game.state.status === 'playing') game.update(dt);
+      drain();
+      render.draw(game.state, dt);
+      if (game.state.status === 'playing') refreshHUD();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    // 暴露测试钩子（探针用）
+    window.__game = game;
+    window.__render = render;
+    window.__perf = function () {
+      var r = { fps: Math.round(_fps), worst: +_worst.toFixed(2), frames: _frames };
+      _worst = 0; return r;
+    };
+  })();
+  </script>
+</body>
+</html>

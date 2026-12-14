@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>字韵接龙 · Ziyun Relay</title>
+<style>
+  :root{
+    --paper:#f3ead6; --paper2:#ece0c4; --ink:#2b2620; --ink2:#5b5246;
+    --seal:#c4553b; --glass:rgba(40,33,24,.30); --glass2:rgba(255,250,238,.55);
+    --line:rgba(43,38,32,.18);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--paper);overflow:hidden;
+    font-family:"KaiTi","STKaiti","Kaiti SC","Songti SC","SimSun",serif;color:var(--ink);}
+  #cv{position:fixed;inset:0;display:block;}
+  .hud{position:fixed;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 14px 10px;
+    display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;pointer-events:none;z-index:5;}
+  .pill{background:var(--glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    border:1px solid var(--line);border-radius:14px;padding:6px 11px;font-size:13px;color:var(--ink);
+    display:flex;gap:6px;align-items:baseline;white-space:nowrap;}
+  .pill b{font-size:17px;font-weight:700;}
+  .pill .k{opacity:.7;font-size:11px;}
+  .hearts{letter-spacing:2px;font-size:16px;color:var(--seal);}
+  .pill.seal{border-color:rgba(196,85,59,.5);}
+  .timerwrap{position:fixed;left:14px;right:14px;top:58px;height:7px;background:var(--glass);
+    border-radius:6px;overflow:hidden;z-index:5;border:1px solid var(--line);}
+  .timer{height:100%;width:100%;background:linear-gradient(90deg,var(--seal),#e0a23f);
+    transform-origin:left;transition:transform .12s linear;}
+  .dock{position:fixed;left:0;right:0;bottom:0;padding:10px 12px max(12px,env(safe-area-inset-bottom));
+    display:flex;gap:8px;align-items:center;z-index:6;flex-wrap:wrap;justify-content:center;}
+  .row{display:flex;gap:8px;width:100%;max-width:560px;margin:0 auto;}
+  #ans{flex:1;min-width:0;font-family:inherit;font-size:22px;text-align:center;letter-spacing:6px;
+    padding:12px 10px;border-radius:14px;border:1px solid var(--line);background:var(--glass2);color:var(--ink);
+    outline:none;}
+  #ans::placeholder{color:rgba(43,38,32,.4);letter-spacing:2px;}
+  button{font-family:inherit;font-size:15px;color:var(--ink);border:1px solid var(--line);
+    background:var(--glass2);border-radius:14px;padding:12px 14px;cursor:pointer;transition:.15s;}
+  button:active{transform:translateY(1px);}
+  button.primary{background:var(--seal);color:#fff;border-color:transparent;}
+  button:disabled{opacity:.4;cursor:default;}
+  .tools{display:flex;gap:8px;width:100%;max-width:560px;margin:0 auto;justify-content:center;}
+  .tools button{flex:1;font-size:13px;padding:9px 6px;}
+  .hintbox{position:fixed;left:50%;transform:translateX(-50%);bottom:118px;z-index:6;
+    background:var(--glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    border:1px solid var(--line);border-radius:12px;padding:8px 14px;font-size:15px;letter-spacing:2px;
+    color:var(--ink);max-width:92%;text-align:center;opacity:0;transition:.2s;pointer-events:none;}
+  .hintbox.show{opacity:1;}
+  .toast{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);z-index:7;
+    font-size:26px;letter-spacing:4px;color:var(--seal);opacity:0;transition:.25s;text-shadow:0 1px 8px rgba(243,234,214,.8);}
+  .toast.show{opacity:1;}
+  .overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 120% at 50% 30%,rgba(243,234,214,.92),rgba(225,212,182,.96));
+    padding:18px;}
+  .card{max-width:440px;width:100%;background:var(--glass2);backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:22px;padding:24px 22px;
+    box-shadow:0 18px 50px rgba(60,45,25,.18);text-align:center;}
+  .card h1{margin:0 0 4px;font-size:34px;letter-spacing:3px;}
+  .card .en{opacity:.65;font-size:14px;letter-spacing:2px;margin-bottom:14px;}
+  .card p{font-size:15px;line-height:1.7;color:var(--ink2);margin:10px 0;text-align:left;}
+  .card .big{font-size:30px;color:var(--seal);letter-spacing:2px;margin:6px 0;}
+  .card button{margin-top:14px;width:100%;font-size:18px;padding:14px;}
+  .stat{display:flex;justify-content:space-around;margin:14px 0;gap:8px;}
+  .stat div{background:rgba(43,38,32,.06);border-radius:14px;padding:10px 6px;flex:1;}
+  .stat b{display:block;font-size:24px;color:var(--ink);}
+  .stat span{font-size:12px;opacity:.7;}
+  html.autoshot .overlay{display:none!important;}
+  .hide{display:none!important;}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud">
+  <div class="pill"><span class="k">分数</span><b id="score">0</b></div>
+  <div class="pill seal"><span class="k">连击</span><b id="combo">×1</b></div>
+  <div class="pill"><span class="k">连击数</span><b id="streak">0</b></div>
+  <div class="pill"><span class="k">心</span><span class="hearts" id="hearts">♥♥♥</span></div>
+  <div class="pill"><span class="k">最佳</span><b id="best">0</b></div>
+  <div class="pill"><span class="k">图鉴</span><b id="disc">0</b></div>
+</div>
+<div class="timerwrap"><div class="timer" id="timer"></div></div>
+
+<div class="hintbox" id="hintbox"></div>
+<div class="toast" id="toast"></div>
+
+<div class="dock">
+  <div class="row">
+    <input id="ans" type="text" inputmode="text" autocomplete="off" autocorrect="off"
+      maxlength="4" placeholder="接一个成语…" />
+    <button id="go" class="primary">接龙</button>
+  </div>
+  <div class="tools">
+    <button id="hint">提示</button>
+    <button id="skip">换字</button>
+    <button id="mute">静音</button>
+    <button id="restart">重开</button>
+    <button id="help">玩法</button>
+  </div>
+</div>
+
+<div class="overlay" id="start">
+  <div class="card">
+    <h1>字韵接龙</h1>
+    <div class="en">Ziyun Relay · 成语接龙</div>
+    <p>看屏上当前的成语，在输入框里接一个<strong>以它最后一字开头</strong>的四字成语。</p>
+    <p>接得越连贯，连击倍率越高（最高 ×5），分数蹭蹭涨；每手限时，超时或答错会少一颗心，三颗心用尽温柔收局。不会接？用「提示」慢慢揭示，或用「换字」另起一笔新链——零死局，随时重开。</p>
+    <p>顺手把接过的成语收进<strong>图鉴</strong>，攒满、刷高分，再来一局。</p>
+    <button id="startBtn" class="primary">开始接龙</button>
+  </div>
+</div>
+
+<div class="overlay hide" id="over">
+  <div class="card">
+    <h1>这一笔，落了</h1>
+    <div class="en">一局终了</div>
+    <div class="stat">
+      <div><b id="oScore">0</b><span>本局分数</span></div>
+      <div><b id="oStreak">0</b><span>最长连击</span></div>
+      <div><b id="oDisc">0</b><span>本局新收</span></div>
+    </div>
+    <p style="text-align:center" id="oBest"></p>
+    <button id="againBtn" class="primary">再玩一次</button>
+  </div>
+</div>
+
+<div class="overlay hide" id="helpOv">
+  <div class="card">
+    <h1>玩法</h1>
+    <p><strong>目标</strong>：给定当前成语，输入以末字开头的四字成语接力。接得越顺，连击倍率越高。</p>
+    <p><strong>限时</strong>：每手约 22 秒。超时或答错 −1 心（共 3 心）。</p>
+    <p><strong>提示</strong>：逐字揭示一个正确接法，是卡壳时的安全垫。</p>
+    <p><strong>换字</strong>：另起一笔新链（小扣分），避免被一个字难住。</p>
+    <p><strong>图鉴</strong>：接过的成语自动收藏，刷新最佳分与最长连击。</p>
+    <button id="helpClose" class="primary">明白了</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ===== 成语词库（常用四字成语）=====
+  var DICT = [
+    "一心一意","一帆风顺","一举两得","一鸣惊人","一往无前","一言为定","一视同仁","一败涂地",
+    "一团和气","一目了然","一诺千金","一筹莫展","一气呵成","一丝不苟","一尘不染","一蹶不振",
+    "一触即发","一意孤行","一举成名","一见如故","一往情深","一望无际","一叶知秋","一字千金",
+    "一表人才","一落千丈","一本正经","一念之差","一毛不拔","一哄而散",
+    "画蛇添足","画龙点睛","画饼充饥","画地为牢",
+    "守株待兔","守口如瓶","守望相助","守正不阿",
+    "水落石出","水滴石穿","水深火热","水到渠成","水泄不通","水天一色","水乳交融",
+    "山清水秀","山穷水尽","山高水长","山崩地裂","山盟海誓","山重水复",
+    "风调雨顺","风花雪月","风和日丽","风起云涌","风平浪静","风驰电掣","风餐露宿","风言风语",
+    "风华正茂","风卷残云","风吹草动","风烛残年","风声鹤唳","风禾尽起",
+    "心旷神怡","心安理得","心心相印","心猿意马","心照不宣","心花怒放","心如止水","心口如一",
+    "心服口服","心灰意冷","心领神会","心驰神往","心心相印",
+    "人才辈出","人山人海","人杰地灵","人定胜天","人云亦云","人情世故","人声鼎沸","人心所向",
+    "人尽其才","人欢马叫",
+    "大公无私","大显身手","大器晚成","大同小异","大相径庭","大快人心","大材小用","大义凛然",
+    "大智若愚","大开眼界",
+    "天经地义","天罗地网","天翻地覆","天高地厚","天衣无缝","天作之合","天真烂漫","天南地北",
+    "天马行空","天伦之乐","天长地久",
+    "生龙活虎","生花妙笔","生不逢时","生机勃勃","生离死别","生死攸关","生生不息","声名鹊起",
+    "声东击西","声势浩大",
+    "自食其力","自相矛盾","自言自语","自由自在","自欺欺人","自知之明","自强不息","自圆其说",
+    "无微不至","无能为力","无价之宝","无的放矢","无影无踪","无忧无虑","无独有偶","无精打采",
+    "无可奈何","无与伦比",
+    "有口皆碑","有备无患","有的放矢","有条不紊","有声有色","有恃无恐","有眼无珠","有勇无谋",
+    "三心二意","三言两语","三头六臂","三思而行","三令五申","三五成群","三长两短",
+    "千变万化","千军万马","千钧一发","千篇一律","千辛万苦","千言万语","千丝万缕","千呼万唤",
+    "千疮百孔",
+    "万紫千红","万无一失","万众一心","万事如意","万水千山","万古长青","万籁俱寂",
+    "日积月累","日理万机","日新月异","日上三竿","日暮途穷",
+    "月明星稀","月白风清","月下老人","月落乌啼",
+    "花好月圆","花言巧语","花团锦簇","花枝招展","花红柳绿","花容月貌",
+    "海阔天空","海底捞针","海誓山盟","海枯石烂","海纳百川",
+    "云开雾散","云淡风轻","云蒸霞蔚","云泥之别","云中白鹤",
+    "光明磊落","光风霁月","光彩夺目","光阴似箭","光怪陆离","光明正大",
+    "行云流水","行尸走肉","行之有效","行将就木",
+    "言简意赅","言归正传","言听计从","言传身教","言外之意",
+    "见多识广","见义勇为","见异思迁","见风使舵","见贤思齐","见微知著","见利忘义","见兔顾犬",
+    "明知故犯","明察秋毫","明哲保身","明火执仗","明目张胆","明镜高悬",
+    "安居乐业","安分守己","安家落户","安然无恙","安步当车","安身立命",
+    "高瞻远瞩","高枕无忧","高屋建瓴","高谈阔论","高风亮节","高高在上","高朋满座",
+    "长驱直入","长袖善舞","长生不老","长治久安","长歌当哭",
+    "气壮山河","气象万千","气宇轩昂","气定神闲","气喘吁吁",
+    "手忙脚乱","手到擒来","手舞足蹈","手足无措","手不释卷",
+    "头头是道","头重脚轻","头痛医头","头破血流",
+    "上善若水","上行下效","上窜下跳",
+    "下不为例","下笔成章","下里巴人",
+    "中流砥柱","中规中矩","中道而废",
+    "出生入死","出类拔萃","出尔反尔","出神入化","出奇制胜","出人头地",
+    "入木三分","入乡随俗","入不敷出",
+    "开门见山","开天辟地","开诚布公","开花结果","开卷有益","开源节流",
+    "门庭若市","门可罗雀","门当户对",
+    "马到成功","马不停蹄","马革裹尸","马首是瞻","马马虎虎",
+    "龙飞凤舞","龙腾虎跃","龙争虎斗","龙马精神","龙潭虎穴",
+    "虎头蛇尾","虎视眈眈","虎背熊腰","虎口余生",
+    "鸟语花香","鸟尽弓藏",
+    "鱼目混珠","鱼米之乡","鱼贯而入","鱼游釜中",
+    "目不暇接","目瞪口呆","目空一切","目中无人","目不转睛",
+    "口若悬河","口是心非","口蜜腹剑","口碑载道",
+    "力不从心","力争上游","力挽狂澜",
+    "文质彬彬","文武双全","文房四宝","文以载道",
+    "白头偕老","白手起家","白日做梦","白驹过隙","白云苍狗",
+    "红红火火","红颜薄命",
+    "金玉满堂","金科玉律","金戈铁马","金蝉脱壳","金枝玉叶",
+    "玉洁冰清","玉石俱焚","玉树临风",
+    "木已成舟","木本水源",
+    "火树银花","火冒三丈","火上浇油","火烧眉毛",
+    "土崩瓦解",
+    "石破天惊","实事求是",
+    "田连阡陌",
+    "井井有条","井底之蛙",
+    "春暖花开","春华秋实","春寒料峭","春风化雨","春色满园","春意盎然",
+    "秋高气爽","秋毫无犯","秋水伊人",
+    "东风化雨","东山再起","东施效颦","东张西望",
+    "西窗剪烛",
+    "南辕北辙","南柯一梦",
+    "前赴后继","前功尽弃","前因后果","前仰后合","前无古人",
+    "后顾之忧","后来居上","后生可畏","后发制人","后会有期",
+    "左右逢源","左顾右盼",
+    "老当益壮","老马识途","老气横秋","老生常谈",
+    "小心翼翼","小题大做","小试牛刀","小巧玲珑",
+    "少年老成","少见多怪",
+    "多多益善","多才多艺","多愁善感","多此一举","多如牛毛",
+    "沧海一粟","沧海桑田","江郎才尽","江河日下",
+    "湖光山色","浩如烟海",
+    "才高八斗","才华横溢","才疏学浅",
+    "德高望重","德才兼备",
+    "功成名就","功亏一篑",
+    "名副其实","名落孙山","名正言顺","名列前茅","名垂青史",
+    "是是非非",
+    "非同小可","非亲非故",
+    "理所当然","理直气壮","理屈词穷",
+    "直截了当","直抒胸臆",
+    "当机立断","当仁不让","当头棒喝",
+    "断章取义",
+    "义不容辞","义无反顾","义正词严",
+    "辞旧迎新",
+    "新陈代谢","新仇旧恨","新婚燕尔",
+    "陈词滥调",
+    "调虎离山",
+    "秀色可餐","秀外慧中",
+    "餐风饮露",
+    "意气风发","意味深长","意料之中","意境深远",
+    "气宇轩昂",
+    "山清水秀",
+    "水秀山明",
+    "明眸皓齿","明珠暗投",
+    "齿亡舌存",
+    "存心不良",
+    "良辰美景","良师益友","良禽择木",
+    "景星麟凤",
+    "凤毛麟角",
+    "角立杰出",
+    "出口成章","出言不逊","出将入相",
+    "章句之徒",
+    "徒劳无功","徒有虚名",
+    "名正言顺",
+    "顺理成章","顺水推舟","顺手牵羊",
+    "舟车劳顿",
+    "顿开茅塞",
+    "塞翁失马",
+    "马革裹尸",
+    "相得益彰","相辅相成",
+    "彰明较著",
+    "著书立说",
+    "说一不二","说三道四",
+    "二话不说","二三其德",
+    "德高望重",
+    "望尘莫及","望梅止渴","望洋兴叹","望穿秋水",
+    "及锋而试",
+    "试金石",
+    "石破天惊",
+    "触目惊心","刻骨铭心","万众一心","一见倾心","赏心悦目",
+    "词不达意","全心全意","出其不意","春风得意","称心如意",
+    "盛气凌人","先发制人","舍己为人","咄咄逼人","旁若无人",
+    "高山流水","一潭死水","蜻蜓点水","镜花水月",
+    "调虎离山","放虎归山","寿比南山","锦绣河山","指点江山","名落孙山","安如泰山","排山倒海",
+    "满面春风","谈笑风生","空穴来风","弱不禁风","玉树临风","两袖清风","甘拜下风",
+    "死里逃生","油然而生","普度众生","起死回生","自力更生","妙趣横生","栩栩如生","应运而生",
+    "如日中天","热火朝天","一统天下","别有洞天","杞人忧天","坐井观天",
+    "神通广大","夜郎自大","因小失大",
+    "攻无不克","战无不胜","座无虚席","目无全牛","默默无闻","六神无主",
+    "应有尽有","据为己有","前所未有","炯炯有神","彬彬有礼",
+    "接二连三",
+    "偷天换日","重见天日","拨云见日","暗无天日","蒸蒸日上","日复一日","遮天蔽日","光天化日","青天白日",
+    "烘云托月","众星捧月","清风明月","猴年马月","晓风残月","海底捞月","披星戴月",
+    "锦上添花","走马观花","妙笔生花","落花流水","雾里看花","移花接木",
+    "鼠目寸光","凿壁偷光","满面红光",
+    "一言一行","祸不单行","雷厉风行","身体力行","衣食住行",
+    "畅所欲言","沉默寡言","金玉良言","妙不可言","知无不言",
+    "真知灼见","各抒己见","固执己见","瑕瑜互见","喜闻乐见",
+    "弃暗投明","黑白分明","春和景明","爱憎分明","泾渭分明","柳暗花明",
+    "水涨船高","居高临下","步步登高","自命清高","劳苦功高",
+    "垂头丧气","扬眉吐气","唉声叹气","一鼓作气","乌烟瘴气",
+    "爱不释手","大打出手","棋逢对手","妙手回春","得心应手","高抬贵手","鹿死谁手",
+    "浪子回头",
+    "脱口而出","挺身而出","倾巢而出","深入浅出","喷薄欲出","脱颖而出",
+    "单刀直入","乘虚而入","无孔不入",
+    "茅塞顿开","笑逐颜开","喜笑颜开","异想天开",
+    "程门立雪","双喜临门",
+    "一马当先","万马奔腾","车水马龙","汗马功劳","快马加鞭",
+    "望子成龙","叶公好龙","藏龙卧虎","攀龙附凤",
+    "历历在目","一叶障目","琳琅满目","引人注目",
+    "异口同声","众口铄金","琅琅上口","赞不绝口","脍炙人口",
+    "一穷二白","真相大白","阳春白雪",
+    "点石成金","惜墨如金","披沙拣金","沙里淘金","金石为开",
+    "抛砖引玉","如花似玉","怜香惜玉",
+    "草木皆兵","十年树木","缘木求鱼",
+    "洞若观火","隔岸观火","飞蛾扑火","抱薪救火",
+    "落井下石","他山之石","一石二鸟","以卵击石",
+    "枯木逢春","春回大地",
+    "一日三秋","多事之秋",
+    "东张西望",
+    "一往无前","畏缩不前","勇往直前","停滞不前",
+    "先礼后兵",
+    "宝刀未老","月下老人",
+    "夜长梦多",
+    "举世闻名","名满天下","欺世盗名",
+    "通情达理","入情入理","蛮不讲理","以理服人","伤天害理","慢条斯理",
+    "忘恩负义","舍生取义","微言大义","深明大义","顾名思义",
+    "焕然一新","温故知新","除旧布新","弃旧图新","推陈出新","耳目一新",
+    "得寸进尺","得过且过","事半功倍","事在人为","事与愿违",
+    "为所欲为","为富不仁","意气用事","意在言外",
+    "心潮澎湃","心平气和","水清无鱼","自不量力","有始有终",
+    "三生有幸","三顾茅庐","日久天长","月下花前","花前月下",
+    "行家里手","言出必行","见机行事","见钱眼开","开宗明义","望眼欲穿","望风披靡"
+  ];
+  // 去重 + 仅保留四字
+  var seen = {}, WORDS = [];
+  for (var i=0;i<DICT.length;i++){ var w=DICT[i]; if(w.length===4 && !seen[w]){ seen[w]=1; WORDS.push(w); } }
+  var byFirst = {};
+  for (i=0;i<WORDS.length;i++){ var f=WORDS[i].charAt(0); (byFirst[f]||(byFirst[f]=[])).push(WORDS[i]); }
+
+  // 连得上：某字开头的成语里，存在“末字也能再接”的（排除自身）
+  function continuable(w){ var last=w.charAt(3); var arr=byFirst[last]; if(!arr) return false; for(var k=0;k<arr.length;k++){ if(arr[k]!==w) return true; } return false; }
+  // 有活路：存在一个“自身也连得上”的接续——保证接完后下一手仍有解，永不死局
+  function hasMove(w){ var last=w.charAt(3); var arr=byFirst[last]; if(!arr) return false;
+    for(var k=0;k<arr.length;k++){ if(arr[k]!==w && continuable(arr[k])) return true; } return false; }
+  var SEEDABLE = WORDS.filter(hasMove);
+
+  function candidates(req, exclude){
+    var arr = byFirst[req]; if(!arr) return [];
+    var out=[]; for(var k=0;k<arr.length;k++){ if(arr[k]!==exclude) out.push(arr[k]); } return out;
+  }
+
+  // ===== 状态 =====
+  var S = null;
+  function freshState(){
+    return {
+      current:null, required:null, prev:null,
+      score:0, combo:0, streak:0, maxStreak:0,
+      hearts:3, time:0, timeMax:22,
+      recent:[], discovered:{}, newThisRun:0,
+      hintLevel:0, hintWord:null, hintsLeft:6, skipsLeft:3,
+      over:false, started:false,
+      stamp:0, // 盖章动画计时
+      wrong:0
+    };
+  }
+
+  // ===== 持久化 =====
+  function lsGet(k,def){ try{ var v=localStorage.getItem(k); return v==null?def:JSON.parse(v); }catch(e){ return def; } }
+  function lsSet(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+  var BEST = lsGet("zyr:best",0);
+  var MAXSTREAK = lsGet("zyr:maxstreak",0);
+  var DISC = lsGet("zyr:disc",[]); if(!Array.isArray(DISC)) DISC=[];
+  var MUTE = lsGet("zyr:mute",false);
+
+  // ===== 音频（五声音阶）=====
+  var actx=null;
+  function audio(){ if(!actx){ try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; } } return actx; }
+  var PENTA=[261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.25];
+  function note(freq,dur,type,vol){
+    if(MUTE) return; var a=audio(); if(!a) return;
+    try{
+      var o=a.createOscillator(), g=a.createGain();
+      o.type=type||"sine"; o.frequency.value=freq;
+      var t=a.currentTime; g.gain.setValueAtTime(0,t);
+      g.gain.linearRampToValueAtTime((vol||0.18),t+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+(dur||0.5)+0.02);
+    }catch(e){}
+  }
+  function sCorrect(combo){ var idx=Math.min(PENTA.length-1, combo); note(PENTA[idx],0.5,"triangle",0.2); }
+  function sWrong(){ note(146.83,0.4,"sine",0.16); }
+  function sStamp(){ if(MUTE) return; var a=audio(); if(!a) return; try{
+    var o=a.createOscillator(), g=a.createGain(); o.type="square"; o.frequency.value=180;
+    var t=a.currentTime; g.gain.setValueAtTime(0.0,t); g.gain.linearRampToValueAtTime(0.18,t+0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.12); o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+0.14);
+  }catch(e){} }
+  function sOver(){ note(196,0.6,"sine",0.18); setTimeout(function(){note(146.83,0.8,"sine",0.18);},140); }
+
+  // ===== Canvas =====
+  var cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+  var W=0,H=0,DPR=1, T=0;
+  var particles=[];
+  function resize(){
+    var w=window.innerWidth, h=window.innerHeight;
+    DPR=Math.min(window.devicePixelRatio||1,2.6);
+    cv.width=Math.floor(w*DPR); cv.height=Math.floor(h*DPR);
+    cv.style.width=w+"px"; cv.style.height=h+"px";
+    ctx.setTransform(DPR,0,0,DPR,0,0); W=w; H=h;
+    if(particles.length===0){ for(var k=0;k<26;k++) particles.push(newParticle()); }
+  }
+  function newParticle(){
+    return { x:Math.random()*W, y:Math.random()*H, r:1+Math.random()*3,
+      vx:(Math.random()-0.5)*0.2, vy:0.2+Math.random()*0.5, a:0.05+Math.random()*0.12,
+      petal:Math.random()<0.35 };
+  }
+  window.addEventListener("resize",resize);
+  window.addEventListener("orientationchange",function(){ setTimeout(resize,180); });
+
+  function drawBg(){
+    // 宣纸暖底
+    var g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#f6efdc"); g.addColorStop(1,"#e9dcbe");
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 远山淡墨
+    ctx.save(); ctx.globalAlpha=0.10; ctx.fillStyle="#3a342b";
+    var base=H*0.72;
+    ctx.beginPath(); ctx.moveTo(0,base);
+    ctx.bezierCurveTo(W*0.18,base-60, W*0.32,base-20, W*0.5,base-44);
+    ctx.bezierCurveTo(W*0.68,base-66, W*0.85,base-18, W,base-40);
+    ctx.lineTo(W,base+70); ctx.lineTo(0,base+70); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha=0.07; ctx.beginPath(); ctx.moveTo(0,base+30);
+    ctx.bezierCurveTo(W*0.25,base-10, W*0.4,base+40, W*0.6,base+10);
+    ctx.bezierCurveTo(W*0.8,base-18, W*0.92,base+30, W,base+8);
+    ctx.lineTo(W,base+90); ctx.lineTo(0,base+90); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    // 纸纹细点
+    ctx.save(); ctx.globalAlpha=0.05; ctx.fillStyle="#5b5246";
+    for(var k=0;k<40;k++){ var px=(k*97.3)%W, py=(k*53.7)%H; ctx.fillRect(px,py,1,1); }
+    ctx.restore();
+  }
+  function drawParticles(){
+    for(var k=0;k<particles.length;k++){
+      var p=particles[k]; p.x+=p.vx; p.y+=p.vy;
+      if(p.y>H+6){ p.y=-6; p.x=Math.random()*W; }
+      if(p.x<-6) p.x=W+6; if(p.x>W+6) p.x=-6;
+      ctx.save(); ctx.globalAlpha=p.a;
+      if(p.petal){ ctx.fillStyle="#c4553b"; ctx.translate(p.x,p.y); ctx.rotate(p.y*0.05);
+        ctx.beginPath(); ctx.ellipse(0,0,p.r*1.6,p.r*0.8,0,0,Math.PI*2); ctx.fill();
+      } else { ctx.fillStyle="#2b2620"; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); }
+      ctx.restore();
+    }
+  }
+  function drawIdiom(){
+    if(!S||!S.current) return;
+    var cx=W/2, cy=H*0.40;
+    var fs=Math.min(W*0.18, H*0.18, 150);
+    ctx.save(); ctx.textAlign="center"; ctx.textBaseline="middle";
+    // 四字
+    ctx.font="700 "+fs+"px KaiTi,STKaiti,Songti SC,SimSun,serif";
+    var gap=fs*1.12, total=gap*4, x0=cx-total/2+gap/2;
+    for(var k=0;k<4;k++){
+      var x=x0+k*gap;
+      // 淡格
+      ctx.save(); ctx.globalAlpha=0.10; ctx.fillStyle="#5b5246";
+      ctx.fillRect(x-fs*0.52,cy-fs*0.52,fs*1.04,fs*1.04); ctx.restore();
+      ctx.fillStyle="#2b2620"; ctx.fillText(S.current.charAt(k),x,cy);
+    }
+    ctx.restore();
+
+    // 接：X 提示
+    var py=cy+fs*0.92;
+    ctx.save(); ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.font="600 "+(fs*0.34)+"px KaiTi,STKaiti,serif"; ctx.fillStyle="#5b5246";
+    var reqTxt="接　"+S.required;
+    ctx.fillText(reqTxt,cx,py);
+    // 高亮 required 字
+    var tw=ctx.measureText("接　").width;
+    ctx.fillStyle="#c4553b"; ctx.fillText(S.required,cx+tw/2,py);
+    ctx.restore();
+
+    // 盖章动画
+    if(S.stamp>0){
+      var t=1-S.stamp; var sc=0.6+t*0.5; var al=Math.min(1,S.stamp*3);
+      ctx.save(); ctx.globalAlpha=al; ctx.translate(cx,cy); ctx.scale(sc,sc); ctx.rotate(-0.08);
+      ctx.strokeStyle="#c4553b"; ctx.lineWidth=4; ctx.strokeRect(-fs*0.62,-fs*0.62,fs*1.24,fs*1.24);
+      ctx.fillStyle="#c4553b"; ctx.font="700 "+(fs*0.5)+"px KaiTi,STKaiti,serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.fillText("印",0,0); ctx.restore();
+    }
+    // 连环（最近几条）
+    if(S.recent && S.recent.length){
+      var keys=S.recent;
+      var start=Math.max(0,keys.length-5);
+      ctx.save(); ctx.textAlign="center"; ctx.font="600 16px KaiTi,STKaiti,serif"; ctx.globalAlpha=0.5;
+      var yy=H*0.62;
+      for(var m=start;m<keys.length;m++){
+        ctx.fillStyle = (m===keys.length-1)?"#c4553b":"#5b5246";
+        ctx.fillText(keys[m], cx, yy+(m-start)*22);
+      }
+      ctx.restore();
+    }
+  }
+
+  var last=0;
+  function frame(ts){
+    var dt=(last? (ts-last):16)/1000; last=ts; if(dt<0)dt=0; if(dt>0.1)dt=0.1; T+=dt;
+    if(S && S.started && !S.over){
+      S.time-=dt;
+      if(S.time<=0){ onTimeout(); }
+    }
+    if(S && S.stamp>0){ S.stamp-=dt*1.6; if(S.stamp<0) S.stamp=0; }
+    drawBg(); drawParticles(); drawIdiom();
+    // 计时条
+    var tr=document.getElementById("timer");
+    if(S && S.started && !S.over){ var r=Math.max(0,S.time/S.timeMax); tr.style.transform="scaleX("+r+")";
+      tr.style.background = r<0.25 ? "linear-gradient(90deg,#c4553b,#e0733f)" : "linear-gradient(90deg,#c4553b,#e0a23f)";
+    } else { tr.style.transform="scaleX(1)"; }
+    requestAnimationFrame(frame);
+  }
+
+  // ===== 逻辑 =====
+  function pickSeed(){
+    var w=SEEDABLE[Math.floor(Math.random()*SEEDABLE.length)];
+    S.current=w; S.prev=null; S.required=w.charAt(3); S.recent=[w];
+    S.time=S.timeMax; S.hintLevel=0; S.hintWord=null;
+  }
+  function reseed(){
+    // 换字：新的一笔链
+    var w=SEEDABLE[Math.floor(Math.random()*SEEDABLE.length)];
+    S.current=w; S.prev=null; S.required=w.charAt(3);
+    S.time=S.timeMax; S.hintLevel=0; S.hintWord=null;
+    S.combo=0; if(S.score>0) S.score=Math.max(0,S.score-5);
+    S.recent=[w];
+    updateHUD();
+  }
+  function showToast(txt,color){
+    var el=document.getElementById("toast"); el.textContent=txt;
+    if(color) el.style.color=color; el.classList.add("show");
+    clearTimeout(showToast._t); showToast._t=setTimeout(function(){ el.classList.remove("show"); },700);
+  }
+  function showHint(txt){
+    var el=document.getElementById("hintbox"); el.textContent=txt; el.classList.add("show");
+    clearTimeout(showHint._t); showHint._t=setTimeout(function(){ el.classList.remove("show"); },2200);
+  }
+  function onCorrect(w){
+    S.streak++; if(S.streak>S.maxStreak) S.maxStreak=S.streak;
+    S.combo=Math.min(S.combo+1,5); S.score+=10*S.combo;
+    if(!S.discovered[w]){ S.discovered[w]=1; S.newThisRun++; DISC.push(w); lsSet("zyr:disc",DISC); }
+    S.prev=S.current; S.current=w; S.required=w.charAt(3);
+    S.recent.push(w); if(S.recent.length>6) S.recent.shift();
+    S.time=S.timeMax; S.hintLevel=0; S.hintWord=null; S.stamp=1;
+    sCorrect(S.combo); sStamp(); showToast("接上了　+"+(10*S.combo),"#c4553b");
+    updateHUD();
+  }
+  function onWrong(msg){
+    S.hearts--; S.combo=0; sWrong(); showToast(msg||"没接上","#c4553b");
+    updateHUD();
+    if(S.hearts<=0){ gameOver(); }
+  }
+  function onTimeout(){
+    S.hearts--; S.combo=0; sWrong(); showToast("时间到","#c4553b"); updateHUD();
+    if(S.hearts<=0){ gameOver(); } else { reseed(); }
+  }
+  function submit(){
+    if(!S||!S.started||S.over) return;
+    var el=document.getElementById("ans"); var v=(el.value||"").replace(/\s/g,"");
+    if(v.length!==4){ showToast("要四字成语哦","#5b5246"); return; }
+    if(v===S.current){ showToast("不能接回自己～","#5b5246"); return; }
+    if(v===S.prev){ showToast("这条刚接过啦","#5b5246"); return; }
+    if(v.charAt(0)!==S.required){ showToast("要以「"+S.required+"」开头","#5b5246"); return; }
+    if(!seen[v]){ onWrong("词库里没有这一条"); return; }
+    if(!hasMove(v)){ showToast("这个成语后面接不上，换一个能接龙的","#5b5246"); return; }
+    onCorrect(v);
+    el.value="";   // 只有真正接对才清空，答错保留已输入内容便于修改
+  }
+  function doHint(){
+    if(!S||!S.started||S.over) return;
+    if(S.hintsLeft<=0){ showHint("提示用完啦，用「换字」另起一笔"); return; }
+    var cands=candidates(S.required,S.prev);
+    if(!cands.length){ reseed(); return; }
+    if(!S.hintWord){ S.hintWord=cands[Math.floor(Math.random()*cands.length)]; }
+    S.hintsLeft--; S.hintLevel++;
+    var w=S.hintWord; var disp="以「"+S.required+"」开头：";
+    for(var k=0;k<4;k++){
+      if(k===0) disp+=w.charAt(0);
+      else if(k<=S.hintLevel) disp+=" "+w.charAt(k);
+      else disp+=" □";
+    }
+    showHint(disp); updateHUD();
+  }
+  function doSkip(){
+    if(!S||!S.started||S.over) return;
+    if(S.skipsLeft<=0){ showHint("换字用完啦"); return; }
+    S.skipsLeft--; reseed(); showHint("另起一笔新链");
+  }
+
+  // ===== HUD =====
+  function updateHUD(){
+    document.getElementById("score").textContent=S.score;
+    document.getElementById("combo").textContent="×"+(Math.min(S.combo+ (S.combo>0?0:1),5));
+    document.getElementById("streak").textContent=S.streak;
+    document.getElementById("hearts").textContent= (S.hearts>0? "♥".repeat(S.hearts):"") + "♡".repeat(Math.max(0,3-S.hearts));
+    document.getElementById("best").textContent=Math.max(BEST,S.score);
+    document.getElementById("disc").textContent=DISC.length;
+    document.getElementById("hint").textContent="提示("+S.hintsLeft+")";
+    document.getElementById("skip").textContent="换字("+S.skipsLeft+")";
+    document.getElementById("mute").textContent=MUTE?"取消静音":"静音";
+  }
+
+  // ===== 流程 =====
+  function startGame(){
+    S=freshState(); S.started=true;
+    pickSeed();
+    document.getElementById("start").classList.add("hide");
+    document.getElementById("over").classList.add("hide");
+    updateHUD();
+    var a=document.getElementById("ans"); if(a) a.focus();
+  }
+  function gameOver(){
+    S.over=true; sOver();
+    if(S.score>BEST){ BEST=S.score; lsSet("zyr:best",BEST); }
+    if(S.maxStreak>MAXSTREAK){ MAXSTREAK=S.maxStreak; lsSet("zyr:maxstreak",MAXSTREAK); }
+    document.getElementById("oScore").textContent=S.score;
+    document.getElementById("oStreak").textContent=S.maxStreak;
+    document.getElementById("oDisc").textContent=S.newThisRun;
+    document.getElementById("oBest").textContent = (S.score>=BEST?"新纪录！":"最佳 "+BEST+" · 图鉴共 "+DISC.length+" 条");
+    document.getElementById("over").classList.remove("hide");
+  }
+
+  // ===== 事件 =====
+  document.getElementById("go").addEventListener("click",submit);
+  // 回车提交；跳过中文输入法（IME）「确认候选」的回车（isComposing / keyCode 229），否则会把刚输入的汉字误当提交并清空
+  document.getElementById("ans").addEventListener("keydown",function(e){
+    if(e.key!=="Enter" && e.keyCode!==13) return;
+    if(e.isComposing || e.keyCode===229) return;
+    e.preventDefault();
+    submit();
+  });
+  document.getElementById("hint").addEventListener("click",doHint);
+  document.getElementById("skip").addEventListener("click",doSkip);
+  document.getElementById("mute").addEventListener("click",function(){ MUTE=!MUTE; lsSet("zyr:mute",MUTE); updateHUD(); });
+  document.getElementById("restart").addEventListener("click",function(){ startGame(); });
+  document.getElementById("startBtn").addEventListener("click",function(){ audio(); startGame(); });
+  document.getElementById("againBtn").addEventListener("click",function(){ audio(); startGame(); });
+  document.getElementById("help").addEventListener("click",function(){ document.getElementById("helpOv").classList.remove("hide"); });
+  document.getElementById("helpClose").addEventListener("click",function(){ document.getElementById("helpOv").classList.add("hide"); });
+
+  // ===== 启动 =====
+  resize();
+  // 初始展示一个成语作为背景（未开局）
+  S=freshState(); S.current=SEEDABLE.length?SEEDABLE[0]:"一心一意"; S.prev=null; S.required=S.current.charAt(3); S.recent=[S.current];
+  updateHUD();
+  requestAnimationFrame(frame);
+
+  // 自动截图模式
+  if(/[?&]auto=1/.test(location.search)){
+    document.documentElement.classList.add("autoshot");
+    if(!S.started){ audio(); startGame(); }
+  }
+
+  // 测试钩子
+  window.__ZY = {
+    state:function(){ return S; },
+    start:startGame,
+    seed:pickSeed,
+    submit:function(w){ var a=document.getElementById("ans"); a.value=w; submit(); },
+    hint:doHint, skip:doSkip,
+    dict:WORDS, byFirst:byFirst, candidates:candidates, continuable:continuable, hasMove:hasMove,
+    stat:function(){ return {words:WORDS.length, seedable:SEEDABLE.length, best:BEST, disc:DISC.length}; }
+  };
+})();
+</script>
+</body>
+</html>

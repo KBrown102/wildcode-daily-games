@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>花 · 守开</title>
+<style>
+  html,body{margin:0;height:100%;background:#f1e9dc;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#6b6155;}
+  #c{display:block;touch-action:none;}
+  .hint{position:fixed;left:0;right:0;top:24px;text-align:center;font-size:13px;
+    letter-spacing:2.5px;opacity:.5;pointer-events:none;transition:opacity 2s;z-index:4;
+    color:#7a6f60;}
+  .hud{position:fixed;left:18px;top:18px;font-size:12.5px;letter-spacing:1.5px;
+    color:#8a7d6c;opacity:.72;z-index:4;pointer-events:none;
+    font-variant-numeric:tabular-nums;}
+  .sound{position:fixed;right:16px;top:16px;width:42px;height:42px;border-radius:50%;
+    background:rgba(255,255,255,.45);border:1px solid rgba(150,135,115,.28);
+    color:#8a7d6c;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    font-size:18px;backdrop-filter:blur(6px);z-index:5;transition:.25s;}
+  .sound:hover{border-color:rgba(150,135,115,.5);}
+  .sound.on{border-color:rgba(214,160,120,.7);
+    box-shadow:0 0 0 1px rgba(214,160,120,.4),0 0 14px rgba(214,160,120,.25);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hint" id="hint">停在原地，陪一朵花慢慢开 —— 不赶时间，也很好。</div>
+<div class="hud" id="hud">今日陪你开的花 · 0</div>
+<button class="sound" id="sound" title="极轻环境声">🔈</button>
+
+<script>
+(function(){
+  "use strict";
+  var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  var hintEl=document.getElementById('hint');
+  var hudEl=document.getElementById('hud');
+  var soundBtn=document.getElementById('sound');
+
+  // ---- 颜色 helper：全部走拼接，规避历史 addColorStop 逗号错位黑屏 ----
+  function rgba(r,g,b,a){ return 'rgba('+r+','+g+','+b+','+a+')'; }
+  function gstop(g,pos,r,g2,b,a){ g.addColorStop(pos, 'rgba('+r+','+g2+','+b+','+a+')'); }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+
+  var W=0,H=0,DPR=1;
+  function resize(){
+    DPR=Math.min(2, window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layoutBase();
+  }
+
+  // ---- 花 ----
+  var flower=null, bloomedCount=0, calm=0;
+  var pointer={x:-9999,y:-9999,active:false};
+  var guarding=false;
+
+  function layoutBase(){
+    if(flower){
+      flower.baseY=H*0.94;
+      // 重新分布一株的位置（resize 时不乱跳太多，只微调基座）
+      flower.baseX=W*0.5 + (flower.baseXFrac-0.5)*W*0.2;
+      flower.headX=W*flower.headXFrac;
+      flower.headY=H*flower.headYFrac;
+    }
+  }
+
+  function newFlower(){
+    var headXFrac=0.30+Math.random()*0.40;
+    var headYFrac=0.26+Math.random()*0.18;
+    var baseXFrac=0.5+(Math.random()*0.2-0.1);
+    flower={
+      baseXFrac:baseXFrac, headXFrac:headXFrac, headYFrac:headYFrac,
+      baseX:W*baseXFrac, baseY:H*0.94, headX:W*headXFrac, headY:H*headYFrac,
+      open:0, pulse:0, petals:6+(Math.random()<0.5?0:2),
+      rot:Math.random()*Math.PI*2,
+      guardChimed:false, released:false, releaseStart:0,
+      leafAng:0.5+Math.random()*0.5
+    };
+  }
+
+  // ---- 光絮（花开后飘升的温柔粒子）----
+  var motes=[];
+  function spawnMotes(f,n){
+    for(var i=0;i<n;i++){
+      motes.push({
+        x:f.headX+(Math.random()*2-1)*W*0.02,
+        y:f.headY,
+        vx:(Math.random()*2-1)*8,
+        vy:-(18+Math.random()*22),
+        life:0, max:2.6+Math.random()*1.6,
+        r:2+Math.random()*2.5,
+        ph:Math.random()*Math.PI*2
+      });
+    }
+  }
+  // 背景里永远有的几缕极淡浮尘，让画面有呼吸
+  var dust=[];
+  function initDust(){
+    dust=[];
+    for(var i=0;i<14;i++){
+      dust.push({x:Math.random(),y:Math.random(),s:0.4+Math.random()*0.8,
+        sp:0.004+Math.random()*0.01, ph:Math.random()*Math.PI*2});
+    }
+  }
+
+  // ---- 音频：懒加载，默认静音 ----
+  var actx=null, master=null, windGain=null, soundOn=false;
+  var PENTA=[523.25,587.33,659.25,783.99,880.00];
+  function initAudio(){
+    if(actx) return;
+    try{
+      var AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      master=actx.createGain(); master.gain.value=0; master.connect(actx.destination);
+      var len=Math.floor(actx.sampleRate*2);
+      var buf=actx.createBuffer(1,len,actx.sampleRate);
+      var d=buf.getChannelData(0);
+      for(var i=0;i<len;i++) d[i]=(Math.random()*2-1)*0.6;
+      var src=actx.createBufferSource(); src.buffer=buf; src.loop=true;
+      var bp=actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=470; bp.Q.value=0.7;
+      windGain=actx.createGain(); windGain.gain.value=0;
+      src.connect(bp); bp.connect(windGain); windGain.connect(master);
+      src.start();
+    }catch(e){ actx=null; }
+  }
+  function setSound(on){
+    soundOn=on;
+    if(actx){
+      if(actx.state==='suspended') actx.resume();
+      var t=actx.currentTime;
+      master.gain.cancelScheduledValues(t);
+      master.gain.linearRampToValueAtTime(on?0.5:0.0,t+0.4);
+      windGain.gain.linearRampToValueAtTime(on?0.045:0.0,t+0.6);
+    }
+    soundBtn.textContent=on?'🔊':'🔈';
+    soundBtn.classList.toggle('on',on);
+  }
+  function chime(idx){
+    if(!soundOn||!actx) return;
+    var t=actx.currentTime;
+    var f=PENTA[idx%PENTA.length];
+    var o=actx.createOscillator(); o.type='sine'; o.frequency.value=f;
+    var g=actx.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.22,t+0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+1.5);
+    var o2=actx.createOscillator(); o2.type='sine'; o2.frequency.value=f*2;
+    var g2=actx.createGain();
+    g2.gain.setValueAtTime(0.0001,t);
+    g2.gain.exponentialRampToValueAtTime(0.07,t+0.05);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+1.0);
+    o2.connect(g2); g2.connect(master); o2.start(t); o2.stop(t+1.1);
+  }
+
+  // ---- 更新 ----
+  function update(dt,now){
+    var f=flower;
+    var d=Math.hypot(pointer.x-f.headX, pointer.y-f.headY);
+    var R=Math.min(W,H)*0.30;
+    guarding = (d<R) && pointer.active;
+
+    if(guarding){
+      f.open=Math.min(1, f.open+dt*0.05);
+      calm=Math.min(1, calm+dt*0.02);
+      if(!f.guardChimed){ f.guardChimed=true; chime(0); }
+    }
+    // 轻呼（点击）给的一口气，让花开得快一点
+    f.pulse*=Math.exp(-dt*2.4);
+    if(f.pulse>0.001){
+      f.open=Math.min(1, f.open+f.pulse*dt*0.55);
+    }
+    // 开满后释放
+    if(f.open>=1){
+      if(!f.released){ f.released=true; f.releaseStart=now; spawnMotes(f,5); chime(2); }
+      else if(now-f.releaseStart>2600){
+        bloomedCount++;
+        hudEl.textContent='今日陪你开的花 · '+bloomedCount;
+        newFlower();
+      }
+    }
+    // 光絮
+    for(var i=motes.length-1;i>=0;i--){
+      var m=motes[i];
+      m.life+=dt; m.x+=m.vx*dt + Math.sin(m.life*1.5+m.ph)*6*dt;
+      m.y+=m.vy*dt; m.vy*=0.992;
+      if(m.life>=m.max) motes.splice(i,1);
+    }
+  }
+
+  // ---- 绘制 ----
+  function petalColor(open){
+    return {
+      r1:lerp(150,247,open), g1:lerp(166,228,open), b1:lerp(134,196,open),
+      r2:lerp(132,236,open), g2:lerp(150,178,open), b2:lerp(120,196,open)
+    };
+  }
+
+  function drawBackground(now){
+    // 暖白纸感底，随 calm 渐暖
+    var warm=calm;
+    var g=ctx.createRadialGradient(W*0.5,H*0.42,0, W*0.5,H*0.42, Math.max(W,H)*0.75);
+    var cr=Math.floor(lerp(238,246,warm)), cg=Math.floor(lerp(231,236,warm)), cb=Math.floor(lerp(220,222,warm));
+    gstop(g,0, cr,cg,cb, 1);
+    gstop(g,0.55, lerp(233,241,warm),lerp(225,230,warm),lerp(212,214,warm), 1);
+    gstop(g,1, lerp(214,226,warm),lerp(205,214,warm),lerp(190,196,warm), 1);
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // 底部柔光池，随 calm 扩大
+    if(warm>0.01){
+      var pg=ctx.createRadialGradient(W*0.5,H*0.96,0, W*0.5,H*0.96, Math.min(W,H)*(0.18+warm*0.30));
+      gstop(pg,0, 255,236,205, 0.10+warm*0.18);
+      gstop(pg,1, 255,236,205, 0);
+      ctx.fillStyle=pg; ctx.fillRect(0,0,W,H);
+    }
+
+    // 永远的极淡浮尘
+    for(var i=0;i<dust.length;i++){
+      var p=dust[i];
+      p.y-=p.sp*0.016;
+      if(p.y<0) p.y=1;
+      var x=p.x*W + Math.sin(now*0.0003+p.ph)*W*0.02;
+      var y=p.y*H;
+      ctx.fillStyle=rgba(180,165,140, 0.05+0.04*Math.sin(now*0.001+p.ph));
+      ctx.beginPath(); ctx.arc(x,y,p.s*2.2,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  function drawLeaf(bx,by,hx,hy,t,now){
+    // 在茎约 45% 处画一片小叶
+    var mx=(bx+hx)/2, my=(by+hy)/2 - H*0.03;
+    var sway=Math.sin(now*0.0006+t)*0.06;
+    ctx.save();
+    ctx.translate(mx,my);
+    ctx.rotate(-0.7+sway);
+    ctx.fillStyle=rgba(150,166,128,0.85);
+    ctx.beginPath();
+    ctx.ellipse(H*0.028,0, H*0.028, H*0.012, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle=rgba(120,138,104,0.6); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(-H*0.026,0); ctx.lineTo(H*0.026,0); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawFlower(f,now){
+    var sway=Math.sin(now*0.0006+f.rot)*0.05 + f.pulse*0.05;
+    var hx=f.headX, hy=f.headY, bx=f.baseX, by=f.baseY;
+
+    // 茎
+    ctx.save();
+    ctx.lineCap='round';
+    ctx.strokeStyle=rgba(140,154,122,0.92);
+    ctx.lineWidth=Math.max(3,H*0.006);
+    var cx=(bx+hx)/2 + Math.sin(now*0.0005+f.rot)*8;
+    ctx.beginPath();
+    ctx.moveTo(bx,by);
+    ctx.quadraticCurveTo(cx,(by+hy)/2, hx,hy);
+    ctx.stroke();
+    ctx.restore();
+    drawLeaf(bx,by,hx,hy,f.rot,now);
+
+    // 守候 / 绽放时的柔光
+    if(f.open>0.02 || guarding){
+      var gl=Math.min(W,H)*(0.20+f.open*0.12);
+      var gg=ctx.createRadialGradient(hx,hy,0, hx,hy, gl);
+      gstop(gg,0, 255,242,214, 0.18+f.open*0.22);
+      gstop(gg,1, 255,242,214, 0);
+      ctx.fillStyle=gg;
+      ctx.beginPath(); ctx.arc(hx,hy,gl,0,Math.PI*2); ctx.fill();
+    }
+
+    var n=f.petals, p=petalColor(f.open);
+    var closeA=-Math.PI/2;
+    for(var i=0;i<n;i++){
+      var full=closeA + (i/n)*Math.PI*2;
+      var closedA=closeA + (i-(n-1)/2)*0.13;
+      var ang=closedA*(1-f.open)+full*f.open + sway;
+      var len=(H*0.052)*(0.28+f.open*0.95);
+      var wid=(H*0.030)*(0.30+f.open*0.85);
+      // 花苞期的绿萼
+      if(f.open<0.32){
+        ctx.save();
+        ctx.translate(hx,hy); ctx.rotate(ang);
+        ctx.fillStyle=rgba(150,166,128, (0.32-f.open)*1.1);
+        ctx.beginPath(); ctx.ellipse(0,-len*0.42, wid*0.5, len*0.5, 0,0,Math.PI*2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.translate(hx,hy); ctx.rotate(ang);
+      var pg=ctx.createLinearGradient(0,0,0,-len);
+      gstop(pg,0, p.r1,p.g1,p.b1, 1);
+      gstop(pg,1, p.r2,p.g2,p.b2, 1);
+      ctx.fillStyle=pg;
+      ctx.beginPath(); ctx.ellipse(0,-len*0.5, wid*0.62, len*0.56, 0,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+
+    // 花心
+    var cr=(H*0.017)*(0.35+f.open*0.95);
+    var cg=ctx.createRadialGradient(hx,hy,0, hx,hy, cr*2.3);
+    gstop(cg,0, 252,228,152, 1);
+    gstop(cg,0.55, 240,200,110, 0.95);
+    gstop(cg,1, 230,180,90, 0);
+    ctx.fillStyle=cg;
+    ctx.beginPath(); ctx.arc(hx,hy,cr*2.3,0,Math.PI*2); ctx.fill();
+
+    // 轻呼时的微颤高光
+    if(f.pulse>0.02){
+      var hg=ctx.createRadialGradient(hx,hy,0, hx,hy, cr*4);
+      gstop(hg,0, 255,248,225, f.pulse*0.5);
+      gstop(hg,1, 255,248,225, 0);
+      ctx.fillStyle=hg;
+      ctx.beginPath(); ctx.arc(hx,hy,cr*4,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  function drawMotes(){
+    for(var i=0;i<motes.length;i++){
+      var m=motes[i];
+      var a=1-(m.life/m.max);
+      var g=ctx.createRadialGradient(m.x,m.y,0, m.x,m.y, m.r*3);
+      gstop(g,0, 255,246,222, a*0.9);
+      gstop(g,1, 255,246,222, 0);
+      ctx.fillStyle=g;
+      ctx.beginPath(); ctx.arc(m.x,m.y,m.r*3,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  // ---- 主循环 ----
+  var last=0;
+  function frame(ts){
+    var now=ts;
+    var dt=(now-last)/1000; last=now;
+    if(dt>0.05) dt=0.05; if(dt<0) dt=0;
+    update(dt,now);
+
+    drawBackground(now);
+    drawFlower(flower,now);
+    drawMotes();
+
+    requestAnimationFrame(frame);
+  }
+
+  // ---- 事件 ----
+  function px(e){ var r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; }
+  cv.addEventListener('pointermove', function(e){
+    var p=px(e); pointer.x=p.x; pointer.y=p.y; pointer.active=true;
+  });
+  cv.addEventListener('pointerdown', function(e){
+    var p=px(e); pointer.x=p.x; pointer.y=p.y; pointer.active=true;
+    initAudio();
+    var d=Math.hypot(p.x-flower.headX, p.y-flower.headY);
+    var R=Math.min(W,H)*0.34;
+    if(d<R){ flower.pulse=1; chime(1+Math.floor(Math.random()*2)); }
+  });
+  window.addEventListener('pointerup', function(){ pointer.active=false; });
+  window.addEventListener('pointercancel', function(){ pointer.active=false; });
+  cv.addEventListener('pointerleave', function(){ pointer.active=false; });
+  window.addEventListener('resize', resize);
+
+  soundBtn.addEventListener('click', function(){ initAudio(); setSound(!soundOn); });
+
+  // 提示语几秒后淡出
+  setTimeout(function(){ if(hintEl) hintEl.style.opacity='0'; }, 6500);
+
+  // ---- 启动 ----
+  resize();
+  initDust();
+  newFlower();
+  last=performance.now();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

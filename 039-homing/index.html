@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>归 · 雁阵</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#171a2e;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;}
+  #c{display:block;width:100vw;height:100vh;touch-action:none;cursor:default;}
+  .hint{position:fixed;left:0;right:0;top:22px;text-align:center;color:#e4d3c0;
+    font-size:13px;letter-spacing:1px;opacity:.62;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.45);transition:opacity 1.6s;}
+  .poem{position:fixed;left:0;right:0;bottom:72px;text-align:center;color:#ffe9cf;
+    font-size:16px;letter-spacing:2px;opacity:0;transition:opacity 2.8s;pointer-events:none;
+    text-shadow:0 1px 12px rgba(0,0,0,.5);}
+  .hud{position:fixed;left:0;right:0;bottom:22px;text-align:center;color:#ecdcc9;
+    font-size:14px;letter-spacing:1px;opacity:.72;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.45);}
+  .snd{position:fixed;right:14px;top:14px;width:38px;height:38px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);
+    color:#ecdcc9;font-size:16px;display:flex;align-items:center;justify-content:center;
+    cursor:pointer;opacity:.55;user-select:none;}
+  .snd:active{transform:scale(.94);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hint" id="hint">队伍里，有一个位置一直空着。慢慢引着你自己，飞回去。</div>
+<div class="poem" id="poem">你不是掉队的那一个；那个位置，一直为你留着。</div>
+<div class="hud" id="hud">你飞回队里 · 0 次</div>
+<div class="snd" id="snd">♪</div>
+<script>
+(function(){
+  const cv=document.getElementById('c');
+  const ctx=cv.getContext('2d');
+  const hud=document.getElementById('hud');
+  const poem=document.getElementById('poem');
+  const hint=document.getElementById('hint');
+  const sndBtn=document.getElementById('snd');
+
+  // ---- rgba helper（规避历史 addColorStop 逗号错位黑屏教训）----
+  function rgba(r,g,b,a){return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a).toFixed(3)+')';}
+  function lerp(a,b,t){return a+(b-a)*t;}
+  function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+
+  let W=0,H=0,DPR=1;
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layout();
+  }
+
+  // ---- 队形（人字雁阵，向左飞向暮色）----
+  const flock={cx:0,cy:0,bx:0,by:0,armLen:2,slots:[],bob:0,sway:0};
+  function slotWorld(s){
+    return {
+      x: flock.cx + s.k*flock.bx + Math.sin(flock.bob*0.7+s.k*0.6)*2,
+      y: flock.cy + s.side*s.k*flock.by + Math.sin(flock.bob+s.k*0.5)*4
+    };
+  }
+  function buildFlock(){
+    flock.slots=[];
+    for(let k=1;k<=flock.armLen;k++){
+      flock.slots.push({side:-1,k:k,filled:true,isGap:false});
+      flock.slots.push({side:1, k:k,filled:true,isGap:false});
+    }
+    // 恰好留一个空位——你的位置
+    const g=flock.slots[(Math.random()*flock.slots.length)|0];
+    g.filled=false; g.isGap=true;
+  }
+  function gapSlot(){return flock.slots.find(s=>s.isGap);}
+  function newGap(){
+    if(flock.armLen<6){
+      flock.armLen++;
+      const a={side:-1,k:flock.armLen,filled:true,isGap:false};
+      const b={side:1, k:flock.armLen,filled:true,isGap:false};
+      flock.slots.push(a,b);
+      const g=Math.random()<0.5?a:b; g.filled=false; g.isGap=true;
+    } else {
+      const cand=flock.slots.filter(s=>s.filled);
+      const g=cand[(Math.random()*cand.length)|0]||flock.slots[0];
+      g.filled=false; g.isGap=true; // 一只同伴让出位置，等你
+    }
+  }
+
+  const you={x:0,y:0,flap:0};
+  function layout(){
+    flock.cx=W*0.44; flock.cy=H*0.44;
+    const u=Math.min(W,H);
+    flock.bx=u*0.086; flock.by=u*0.062;
+    if(!flock.slots.length) buildFlock();
+    if(you.x===0&&you.y===0){ you.x=W+40; you.y=flock.cy+u*0.12; }
+  }
+
+  // ---- 交互 ----
+  let ptr={x:0,y:0,active:false};
+  function setPtr(e){
+    const t=e.touches?e.touches[0]:e;
+    ptr.x=t.clientX; ptr.y=t.clientY; ptr.active=true;
+    if(hint.style.opacity!=='0'){hint.style.opacity='0';}
+  }
+  cv.addEventListener('pointerdown',e=>{setPtr(e); ensureAudio();});
+  cv.addEventListener('pointermove',e=>{ if(e.buttons||e.pointerType!=='mouse'){setPtr(e);} else {ptr.x=e.clientX;ptr.y=e.clientY;ptr.active=true;} });
+  cv.addEventListener('pointerup',()=>{ptr.active=false;});
+  cv.addEventListener('pointerleave',()=>{ptr.active=false;});
+
+  // ---- 音频（懒加载，默认静音）----
+  let AC=null,master=null,soundOn=false;
+  function ensureAudio(){
+    if(!soundOn||AC) return;
+    try{
+      AC=new (window.AudioContext||window.webkitAudioContext)();
+      master=AC.createGain(); master.gain.value=0.5; master.connect(AC.destination);
+    }catch(e){AC=null;}
+  }
+  sndBtn.addEventListener('click',()=>{
+    soundOn=!soundOn; sndBtn.textContent=soundOn?'♫':'♪';
+    sndBtn.style.opacity=soundOn?'0.85':'0.55';
+    if(soundOn){ensureAudio(); if(AC&&AC.state==='suspended')AC.resume();}
+  });
+  const PENT=[523.25,587.33,659.25,783.99,880.0];
+  function ding(i){
+    if(!soundOn||!AC) return;
+    const t=AC.currentTime, o=AC.createOscillator(), g=AC.createGain();
+    o.type='sine'; o.frequency.value=PENT[i%PENT.length];
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.16,t+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0008,t+1.1);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+1.15);
+    const o2=AC.createOscillator(),g2=AC.createGain();
+    o2.type='sine'; o2.frequency.value=PENT[i%PENT.length]*2;
+    g2.gain.setValueAtTime(0,t); g2.gain.linearRampToValueAtTime(0.05,t+0.03);
+    g2.gain.exponentialRampToValueAtTime(0.0006,t+0.8);
+    o2.connect(g2); g2.connect(master); o2.start(t); o2.stop(t+0.85);
+  }
+
+  // ---- 状态弧线 ----
+  let found=0, progress=0, warm=0, flockGlow=0.32, flapPhase=0;
+  let ripples=[], dust=[], scroll=0, dingIdx=0;
+  const mountains=[], clouds=[], stars=[];
+  (function seedBG(){
+    for(let i=0;i<46;i++) stars.push({x:Math.random(),y:Math.random()*0.5,tw:Math.random()*6.28,r:0.5+Math.random()*1.1});
+    for(let i=0;i<6;i++) clouds.push({x:Math.random(),y:0.16+Math.random()*0.4,s:0.5+Math.random()*0.9,sp:0.004+Math.random()*0.006});
+  })();
+
+  function doJoin(){
+    const g=gapSlot(); if(!g) return;
+    const w=slotWorld(g);
+    g.filled=true; g.isGap=false;
+    found++; hud.textContent='你飞回队里 · '+found+' 次';
+    hud.style.opacity='1'; setTimeout(()=>hud.style.opacity='0.72',260);
+    ripples.push({x:w.x,y:w.y,r:6,life:1});
+    ding(dingIdx++%5);
+    for(let i=0;i<10;i++) dust.push({x:w.x,y:w.y,vx:(Math.random()-0.5)*30,vy:-10-Math.random()*24,life:1,r:1+Math.random()*2});
+    if(found>=6) poem.style.opacity='1';
+    progress=0;
+    // 你再化作一只新的、稍稍掉队的雁，从队尾飞来，去找下一个空位
+    you.x=W+40; you.y=flock.cy+(Math.random()-0.3)*Math.min(W,H)*0.22;
+    newGap();
+  }
+
+  // ---- 绘制一只雁 ----
+  function drawBird(x,y,s,flap,r,g,b,a){
+    const dip=s*0.34, w=s*(0.42+flap*0.5);
+    ctx.save();
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.strokeStyle=rgba(r,g,b,a);
+    ctx.lineWidth=s*0.30;
+    ctx.beginPath();
+    ctx.moveTo(x-s, y+dip);
+    ctx.quadraticCurveTo(x-s*0.4, y-w, x, y);
+    ctx.quadraticCurveTo(x+s*0.4, y-w, x+s, y+dip);
+    ctx.stroke();
+    // 柔光核
+    const gl=ctx.createRadialGradient(x,y,0,x,y,s*1.2);
+    gl.addColorStop(0, rgba(r,g,b,a*0.5));
+    gl.addColorStop(1, rgba(r,g,b,0));
+    ctx.fillStyle=gl;
+    ctx.beginPath(); ctx.arc(x,y,s*1.2,0,6.2832); ctx.fill();
+    ctx.restore();
+  }
+
+  function draw(){
+    // 天空渐变（暮色→暖金，随 warm 升温）
+    const gd=ctx.createLinearGradient(0,0,0,H);
+    gd.addColorStop(0, rgba(lerp(24,58,warm),lerp(28,40,warm),lerp(60,74,warm),1));
+    gd.addColorStop(0.55, rgba(lerp(52,150,warm),lerp(64,96,warm),lerp(108,104,warm),1));
+    gd.addColorStop(1, rgba(lerp(96,244,warm),lerp(116,170,warm),lerp(150,110,warm),1));
+    ctx.fillStyle=gd; ctx.fillRect(0,0,W,H);
+
+    // 地平线暖晕（归途方向，左下）
+    const hx=W*0.30, hy=H*0.95;
+    const hg=ctx.createRadialGradient(hx,hy,0,hx,hy,H*0.7);
+    hg.addColorStop(0, rgba(255,196,120,0.16+0.42*warm));
+    hg.addColorStop(1, rgba(255,196,120,0));
+    ctx.fillStyle=hg; ctx.fillRect(0,0,W,H);
+
+    // 星（暮色时淡，warm 升起渐隐）
+    const sa=(1-warm*0.85)*0.7;
+    if(sa>0.02){
+      for(const st of stars){
+        const tw=0.5+0.5*Math.sin(scroll*1.5+st.tw);
+        ctx.fillStyle=rgba(235,240,255,sa*tw*0.8);
+        ctx.beginPath(); ctx.arc(st.x*W,st.y*H,st.r,0,6.2832); ctx.fill();
+      }
+    }
+
+    // 远山剪影（两层，随 scroll 视差飘）
+    drawMountains(H*0.80, 0.10, rgba(lerp(30,70,warm),lerp(36,52,warm),lerp(62,72,warm),0.55), 0.6);
+    drawMountains(H*0.885,0.16, rgba(lerp(20,54,warm),lerp(24,38,warm),lerp(44,56,warm),0.7), 0.42);
+
+    // 软云
+    for(const c of clouds){
+      const cx=((c.x - scroll*c.sp)%1.3+1.3)%1.3*W - W*0.15;
+      const cy=c.y*H, cs=c.s*Math.min(W,H)*0.16;
+      const cg=ctx.createRadialGradient(cx,cy,0,cx,cy,cs);
+      cg.addColorStop(0, rgba(255,230,200,0.10+0.12*warm));
+      cg.addColorStop(1, rgba(255,230,200,0));
+      ctx.fillStyle=cg; ctx.beginPath(); ctx.ellipse(cx,cy,cs,cs*0.5,0,0,6.2832); ctx.fill();
+    }
+
+    const gs=gapSlot(); const gw=gs?slotWorld(gs):null;
+
+    // 空位光环 + 牵引光丝
+    if(gw){
+      const near=clamp(1 - dist(you.x,you.y,gw.x,gw.y)/(Math.min(W,H)*0.28),0,1);
+      const pulse=1+0.16*Math.sin(scroll*3);
+      const rr=Math.min(W,H)*0.05*pulse*(1+progress*0.4);
+      const ra=0.22+0.5*progress+0.25*near;
+      ctx.save();
+      ctx.strokeStyle=rgba(255,214,150,ra);
+      ctx.lineWidth=2+progress*2;
+      ctx.setLineDash([6,7]); ctx.lineDashOffset=-scroll*20;
+      ctx.beginPath(); ctx.arc(gw.x,gw.y,rr,0,6.2832); ctx.stroke();
+      ctx.setLineDash([]);
+      const ig=ctx.createRadialGradient(gw.x,gw.y,0,gw.x,gw.y,rr*1.4);
+      ig.addColorStop(0, rgba(255,220,160,(0.10+0.35*progress+0.2*near)));
+      ig.addColorStop(1, rgba(255,220,160,0));
+      ctx.fillStyle=ig; ctx.beginPath(); ctx.arc(gw.x,gw.y,rr*1.4,0,6.2832); ctx.fill();
+      if(near>0.15){
+        ctx.strokeStyle=rgba(255,224,168,near*0.5);
+        ctx.lineWidth=1.2;
+        ctx.beginPath(); ctx.moveTo(you.x,you.y); ctx.lineTo(gw.x,gw.y); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 队伍成员（含头雁）+ 你
+    for(const s of flock.slots){
+      if(!s.filled) continue;
+      const w=slotWorld(s);
+      const fl=0.5+0.5*Math.sin(flapPhase+s.k*0.7+ (s.side>0?0.3:0));
+      const isLead=(s.k===1);
+      const g=flockGlow;
+      drawBird(w.x,w.y, Math.min(W,H)*(isLead?0.036:0.03), fl,
+        255, isLead?206:196, isLead?140:150, 0.55+0.4*g);
+    }
+    // 头雁本体（apex）
+    {
+      const w={x:flock.cx+Math.sin(flock.bob*0.7)*2, y:flock.cy+Math.sin(flock.bob)*4};
+      const fl=0.5+0.5*Math.sin(flapPhase);
+      drawBird(w.x,w.y,Math.min(W,H)*0.04,fl,255,214,150,0.7+0.3*flockGlow);
+    }
+
+    // 你（由清冷渐暖，靠近空位时更暖）
+    const cr=lerp(150,255,progress), cg=lerp(190,214,progress), cb=lerp(230,150,progress);
+    drawBird(you.x,you.y,Math.min(W,H)*0.032,0.5+0.5*Math.sin(you.flap),cr,cg,cb,0.9);
+
+    // 涟漪
+    for(const r of ripples){
+      ctx.strokeStyle=rgba(255,224,168,r.life*0.5);
+      ctx.lineWidth=2*r.life+0.5;
+      ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,6.2832); ctx.stroke();
+    }
+    // 暖尘
+    for(const d of dust){
+      ctx.fillStyle=rgba(255,222,170,d.life*0.6);
+      ctx.beginPath(); ctx.arc(d.x,d.y,d.r,0,6.2832); ctx.fill();
+    }
+  }
+
+  function drawMountains(baseY,amp,color,phase){
+    ctx.fillStyle=color;
+    ctx.beginPath(); ctx.moveTo(0,H);
+    const seg=8, off=scroll*phase*40;
+    for(let i=0;i<=seg;i++){
+      const x=i/seg*W;
+      const y=baseY - Math.abs(Math.sin(i*0.9+phase*3+off*0.01))*H*amp
+                    - Math.sin(i*2.3+phase)*H*amp*0.35;
+      ctx.lineTo(x,y);
+    }
+    ctx.lineTo(W,H); ctx.closePath(); ctx.fill();
+  }
+
+  function dist(ax,ay,bx,by){const dx=ax-bx,dy=ay-by;return Math.sqrt(dx*dx+dy*dy);}
+
+  let last=0;
+  function frame(now){
+    const dt=Math.min(0.05,(now-last)/1000||0); last=now;
+    scroll+=dt*0.9;
+    flock.bob+=dt*0.9; flapPhase+=dt*(4.2+ (progress>0?1.6:0));
+    you.flap+=dt*(4.6+progress*2.2);
+
+    // 你缓动跟随指针；无指针时轻轻自漂（掉队感）
+    const u=Math.min(W,H);
+    if(ptr.active){
+      you.x+=(ptr.x-you.x)*Math.min(1,dt*3.4);
+      you.y+=(ptr.y-you.y)*Math.min(1,dt*3.4);
+    } else {
+      you.x+=Math.sin(now*0.0004)*dt*10;
+      you.y+=Math.cos(now*0.0005)*dt*8 + dt*4; // 微微下沉/游离
+      you.x=clamp(you.x,u*0.06,W-u*0.06);
+      you.y=clamp(you.y,u*0.06,H-u*0.06);
+    }
+
+    const gs=gapSlot();
+    let inside=false, near=0;
+    if(gs){
+      const gw=slotWorld(gs);
+      const d=dist(you.x,you.y,gw.x,gw.y);
+      const joinR=u*0.072;
+      inside=d<joinR;
+      near=clamp(1-d/(u*0.3),0,1);
+      // 靠近时被轻轻牵引（温柔，不强拉）
+      if(near>0.2 && ptr.active){
+        you.x+=(gw.x-you.x)*near*dt*0.8;
+        you.y+=(gw.y-you.y)*near*dt*0.8;
+      }
+    }
+    progress=clamp(progress + (inside?dt*0.8:-dt*0.4),0,1);
+    flockGlow += ((0.32+near*0.6)-flockGlow)*Math.min(1,dt*3);
+    if(progress>=1) doJoin();
+
+    // 暖意随归队次数缓升（在队边也微增）
+    const wt=Math.min(1, found/8*0.85 + (inside?0.06:0));
+    warm += (wt-warm)*Math.min(1,dt*0.6);
+
+    for(let i=ripples.length-1;i>=0;i--){const r=ripples[i]; r.r+=dt*90; r.life-=dt*0.7; if(r.life<=0)ripples.splice(i,1);}
+    for(let i=dust.length-1;i>=0;i--){const d=dust[i]; d.x+=d.vx*dt; d.y+=d.vy*dt; d.vy+=dt*6; d.life-=dt*0.5; if(d.life<=0)dust.splice(i,1);}
+
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('resize',resize);
+  resize();
+  // 暴露内部状态供烟雾测试
+  window.__G={flock,you,slotWorld,gapSlot,doJoin,get found(){return found;},get progress(){return progress;},get warm(){return warm;}};
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

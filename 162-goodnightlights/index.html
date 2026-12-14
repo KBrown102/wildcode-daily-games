@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>晚安 · 熄灯</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0e1430;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;}
+  /* 顶部操作按钮统一右上角 */
+  .topbtn{position:fixed;top:14px;right:14px;z-index:6;
+    width:42px;height:42px;border-radius:50%;border:none;cursor:pointer;
+    background:rgba(255,255,255,.10);color:#e9e6ff;font-size:18px;line-height:42px;
+    backdrop-filter:blur(4px);transition:background .3s;user-select:none;}
+  .topbtn:hover{background:rgba(255,255,255,.18);}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;
+    background:linear-gradient(180deg,#1a2150 0%,#0e1430 100%);
+    color:#e9e6ff;transition:opacity 1.1s ease;padding:24px;}
+  #mask h1{font-weight:500;font-size:26px;letter-spacing:4px;margin:0 0 18px;}
+  #mask p{max-width:420px;line-height:2;font-size:15px;opacity:.82;margin:6px 0;}
+  #bStart{margin-top:26px;padding:12px 34px;border-radius:30px;border:1px solid rgba(233,230,255,.35);
+    background:rgba(233,230,255,.08);color:#e9e6ff;font-size:16px;letter-spacing:3px;cursor:pointer;
+    transition:background .3s,transform .2s;}
+  #bStart:hover{background:rgba(233,230,255,.18);transform:translateY(-1px);}
+  /* 结束语 */
+  #fin{position:fixed;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.6s ease;padding:24px;}
+  #fin div{max-width:460px;text-align:center;color:#f0eeff;font-size:19px;line-height:2.1;letter-spacing:2px;
+    text-shadow:0 2px 18px rgba(0,0,0,.6);}
+  #hint{position:fixed;left:0;right:0;bottom:26px;z-index:5;text-align:center;
+    color:#cfcaf0;font-size:13px;letter-spacing:2px;opacity:.0;transition:opacity .8s;pointer-events:none;}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="bSound" class="topbtn" title="声音">♪</button>
+<div id="hint">轻点还亮着的窗，一盏盏熄掉</div>
+<div id="fin"><div></div></div>
+<div id="mask">
+  <h1>晚安 · 熄灯</h1>
+  <p>有些窗还亮着——是今天没做完的事，还悬在那儿。</p>
+  <p>不必非得做完。轻点那些窗，一盏盏熄掉，</p>
+  <p>让小镇沉进夜色里。没做完的，明早也还在。</p>
+  <button id="bStart">熄灯，睡吧</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---------- 顶层变量（必须给默认值，跨 handler 共享） ----------
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var W = window.innerWidth, H = window.innerHeight;
+  var DPR = Math.min(2, window.devicePixelRatio || 1);
+  var mx = -1, my = -1;            // 当前指针位置（屏幕坐标）
+  var downX = 0, downY = 0, lastDownT = 0;
+  var soundOn = true;
+  var started = false;
+  var startedT = 0;
+  var NOW = 0;                      // 逻辑时钟（秒），由 update(dt) 推进
+  var houses = [];                  // 房屋+窗
+  var stars = [];                   // 星
+  var fireflies = [];               // 萤火
+  var embers = [];                  // 飘升的微光（熄灯时）
+  var moon = {x:0,y:0,r:0};
+  // 颜色解析：同时认 #rgb 与 rgb()
+  function mixc(a,b,t){
+    function p(s){ if(s[0]==='#'){ if(s.length===4){return [parseInt(s[1]+s[1],16),parseInt(s[2]+s[2],16),parseInt(s[3]+s[3],16)];} return [parseInt(s.slice(1,3),16),parseInt(s.slice(3,5),16),parseInt(s.slice(5,7),16)];} var m=s.match(/\d+/g); return m?[+m[0],+m[1],+m[2]]:[0,0,0]; }
+    var A=p(a),B=p(b); return 'rgb('+Math.round(A[0]+(B[0]-A[0])*t)+','+Math.round(A[1]+(B[1]-A[1])*t)+','+Math.round(A[2]+(B[2]-A[2])*t)+')';
+  }
+  // ---------- 音频（WebAudio 合成，零依赖） ----------
+  var AC = null, masterGain = null, windNode = null;
+  function initAudio(){
+    if(AC) return;
+    try{
+      var C = window.AudioContext || window.webkitAudioContext;
+      if(!C) return;
+      AC = new C();
+      masterGain = AC.createGain(); masterGain.gain.value = soundOn?0.5:0; masterGain.connect(AC.destination);
+      // 极轻环境风声（滤波白噪）
+      var buf = AC.createBuffer(1, AC.sampleRate*2, AC.sampleRate);
+      var d = buf.getChannelData(0); for(var i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*0.5;
+      windNode = AC.createBufferSource(); windNode.buffer = buf; windNode.loop = true;
+      var lp = AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=420;
+      var wg = AC.createGain(); wg.gain.value = 0.05;
+      windNode.connect(lp); lp.connect(wg); wg.connect(masterGain); windNode.start();
+    }catch(e){ AC=null; }
+  }
+  function chime(idx){
+    if(!AC || !soundOn) return;
+    var scale = [523.25,587.33,659.25,698.46,783.99,880.0,987.77]; // C5 大调五声+延伸，柔和
+    var f = scale[idx % scale.length];
+    var o = AC.createOscillator(); o.type='sine'; o.frequency.value=f;
+    var g = AC.createGain();
+    var t = AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.22,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.6);
+    o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+1.7);
+    // 加一个低八度衬底，更暖
+    var o2 = AC.createOscillator(); o2.type='triangle'; o2.frequency.value=f/2;
+    var g2 = AC.createGain(); g2.gain.setValueAtTime(0.0001,t);
+    g2.gain.exponentialRampToValueAtTime(0.08,t+0.05);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+1.9);
+    o2.connect(g2); g2.connect(masterGain); o2.start(t); o2.stop(t+2.0);
+  }
+  function chord(){
+    if(!AC || !soundOn) return;
+    var t = AC.currentTime;
+    [392.0,493.88,587.33,783.99].forEach(function(f,i){
+      var o=AC.createOscillator(); o.type='sine'; o.frequency.value=f;
+      var g=AC.createGain(); g.gain.setValueAtTime(0.0001,t);
+      g.gain.exponentialRampToValueAtTime(0.16,t+0.1+i*0.12);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+3.2);
+      o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+3.3);
+    });
+  }
+
+  // ---------- 布局（每帧现算 / 依赖 W,H） ----------
+  function rnd(seed){ // 确定性随机
+    var x = Math.sin(seed*127.1+311.7)*43758.5453; return x - Math.floor(x);
+  }
+  function buildScene(){
+    houses = [];
+    stars = [];
+    fireflies = [];
+    embers = [];
+    // 房屋分布在地平线附近
+    var horizon = H*0.72;
+    var n = 11;
+    var i;
+    for(i=0;i<n;i++){
+      var seed = i*3.7+1.3;
+      var hx = W*(0.06 + (i+0.5)/n*0.88) + (rnd(seed)-0.5)*W*0.03;
+      var hw = W*0.045*(0.8+rnd(seed+1)*0.7);
+      var hh = H*0.10*(0.7+rnd(seed+2)*0.9);
+      var topY = horizon - hh;
+      // 每个屋 1~3 扇窗
+      var wn = 1 + Math.floor(rnd(seed+5)*3);
+      var wins = [];
+      for(var j=0;j<wn;j++){
+        var wseed = seed*10 + j*2.3;
+        var wx = hx - hw*0.5 + hw*(0.25 + 0.5*(wn===1?0.5:(j/(wn-1))));
+        var wy = topY + hh*(0.30 + 0.45*rnd(wseed));
+        var ws = Math.min(hw,hh)*0.34*(0.8+rnd(wseed+1)*0.5);
+        wins.push({
+          x:wx, y:wy, s:ws,
+          lit:1,            // 1=亮 0=熄，中间为熄灭过渡
+          dim:0,            // 熄灭动画进度 0..1
+          flick: rnd(wseed+2)*6.28, // 闪烁相位
+          idx: i*10+j
+        });
+      }
+      houses.push({x:hx, top:topY, w:hw, h:hh, wins:wins});
+    }
+    // 星：初始隐藏，随熄灯浮现
+    var sn = 90;
+    for(i=0;i<sn;i++){
+      var sseed=i*1.91+0.7;
+      stars.push({x:rnd(sseed)*W, y:rnd(sseed+1)*horizon*0.92, r:0.6+rnd(sseed+2)*1.6,
+        tw:rnd(sseed+3)*6.28, sp:0.4+rnd(sseed+4)*0.8});
+    }
+    // 萤火
+    for(i=0;i<14;i++){
+      var fseed=i*2.13+5.5;
+      fireflies.push({x:rnd(fseed)*W, y:horizon*0.4+rnd(fseed+1)*horizon*0.6,
+        vx:(rnd(fseed+2)-0.5)*8, vy:(rnd(fseed+3)-0.5)*6, ph:rnd(fseed+4)*6.28,
+        r:1.4+rnd(fseed+5)*1.4});
+    }
+    // 月
+    moon = {x:W*0.80, y:H*0.20, r:Math.min(W,H)*0.05};
+  }
+
+  function layout(){
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    buildScene();
+  }
+
+  // ---------- 交互 ----------
+  function litCount(){
+    var c=0; for(var i=0;i<houses.length;i++){ var w=houses[i].wins; for(var j=0;j<w.length;j++){ if(w[j].lit>0.02) c++; } } return c;
+  }
+  function tryTap(px,py){
+    if(!started) return false;
+    // 命中判定只用窗核心椭圆，不吞透明边
+    var best=null, bestD=1e9;
+    for(var i=0;i<houses.length;i++){
+      var w=houses[i].wins;
+      for(var j=0;j<w.length;j++){
+        var win=w[j];
+        if(win.lit<=0.02) continue;
+        var dx=(px-win.x)/(win.s*1.1), dy=(py-win.y)/(win.s*1.15);
+        var d=dx*dx+dy*dy;
+        if(d<1 && d<bestD){ bestD=d; best=win; }
+      }
+    }
+    if(best){
+      best.lit = 0; best.dim = 0.0001; // 触发熄灭过渡
+      chime(best.idx);
+      // 飘升微光
+      for(var k=0;k<5;k++){
+        embers.push({x:best.x+(Math.random()-0.5)*best.s, y:best.y,
+          vx:(Math.random()-0.5)*10, vy:-12-Math.random()*16,
+          life:1, r:1+Math.random()*1.5});
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // pointer 处理（只绑 pointerdown + 70ms 防抖）
+  function onDown(e){
+    var t = NOW*1000;
+    if(t - lastDownT < 70) return; // 防抖
+    lastDownT = t;
+    var pt = getXY(e);
+    downX=pt.x; downY=pt.y;
+    if(!started){
+      // 任意点击不在此处开启（开场由 bStart 统一开启音频），忽略
+      return;
+    }
+    tryTap(pt.x, pt.y);
+  }
+  function getXY(e){
+    if(e.touches && e.touches[0]) return {x:e.touches[0].clientX, y:e.touches[0].clientY};
+    if(e.changedTouches && e.changedTouches[0]) return {x:e.changedTouches[0].clientX, y:e.changedTouches[0].clientY};
+    return {x:e.clientX, y:e.clientY};
+  }
+  cv.addEventListener('pointerdown', onDown, {passive:true});
+
+  // 悬停高亮（仅桌面）
+  cv.addEventListener('pointermove', function(e){
+    var pt=getXY(e); mx=pt.x; my=pt.y;
+  }, {passive:true});
+
+  // 开场按钮
+  var maskEl = document.getElementById('mask');
+  var bStart = document.getElementById('bStart');
+  function startGame(){
+    if(started) return;
+    initAudio();
+    if(AC && AC.state==='suspended') AC.resume();
+    started = true; startedT = NOW;
+    maskEl.style.opacity = '0';
+    maskEl.style.pointerEvents = 'none';  // 关键：淡出同步解控
+    var hint=document.getElementById('hint');
+    hint.style.opacity='0.85';
+    setTimeout(function(){ hint.style.opacity='0'; }, 4200);
+  }
+  bStart.addEventListener('click', startGame);
+
+  // 声音开关（右上角）
+  var bSound = document.getElementById('bSound');
+  bSound.addEventListener('click', function(){
+    soundOn = !soundOn;
+    bSound.textContent = soundOn ? '♪' : '·';
+    bSound.style.opacity = soundOn ? '1' : '0.5';
+    if(masterGain) masterGain.gain.value = soundOn?0.5:0;
+  });
+
+  // ---------- 渲染 ----------
+  function draw(){
+    // 硬清屏
+    var litFrac = litCount()/totalWin;
+    // 夜色随熄灯加深：亮着多=暖黄昏，全熄=深夜蓝
+    var nightT = 1 - litFrac; // 0..1
+    var top = mixc('#2a2f5e', '#070a1c', nightT);
+    var bot = mixc('#4a3b55', '#0e1630', nightT);
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, top); g.addColorStop(1, bot);
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    var horizon = H*0.72;
+
+    // 月（始终在，越夜越亮）
+    var mg = ctx.createRadialGradient(moon.x,moon.y,moon.r*0.2, moon.x,moon.y,moon.r*3.2);
+    mg.addColorStop(0, 'rgba(245,243,220,'+(0.9)+')');
+    mg.addColorStop(0.25, 'rgba(235,232,200,'+(0.5+0.3*nightT)+')');
+    mg.addColorStop(1, 'rgba(235,232,200,0)');
+    ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(moon.x,moon.y,moon.r*3.2,0,6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(248,246,228,0.95)'; ctx.beginPath(); ctx.arc(moon.x,moon.y,moon.r,0,6.2832); ctx.fill();
+
+    // 远山（静默剪影）
+    ctx.fillStyle = mixc('rgba(60,55,90,0.55)','rgba(18,22,48,0.7)',nightT);
+    ctx.beginPath(); ctx.moveTo(0,horizon);
+    var hp = 6;
+    for(var h=0;h<=hp;h++){ var xx=W*h/hp; var yy=horizon - (Math.sin(h*1.3+0.5)*H*0.04 + H*0.05); ctx.lineTo(xx,yy); }
+    ctx.lineTo(W,horizon); ctx.closePath(); ctx.fill();
+
+    // 星（随夜色浮现）
+    for(var i=0;i<stars.length;i++){
+      var s=stars[i];
+      var a = Math.max(0, (nightT-0.25))*s.sp;
+      var tw = 0.6+0.4*Math.sin(NOW*s.sp*2+s.tw);
+      ctx.fillStyle = 'rgba(255,253,235,'+(a*tw).toFixed(3)+')';
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,6.2832); ctx.fill();
+    }
+
+    // 房屋 + 窗
+    for(var k=0;k<houses.length;k++){
+      var ho=houses[k];
+      // 屋身
+      ctx.fillStyle = mixc('#1c1d33','#0a0c1c', 0.6+0.4*nightT);
+      ctx.fillRect(ho.x-ho.w/2, ho.top, ho.w, ho.h);
+      // 屋顶点缀（简单三角）
+      ctx.beginPath();
+      ctx.moveTo(ho.x-ho.w/2-2, ho.top);
+      ctx.lineTo(ho.x, ho.top-ho.h*0.22);
+      ctx.lineTo(ho.x+ho.w/2+2, ho.top);
+      ctx.closePath(); ctx.fill();
+      // 窗
+      var w=ho.wins;
+      for(var j=0;j<w.length;j++){
+        var win=w[j];
+        if(win.lit>0.02){
+          var flick = 0.92+0.08*Math.sin(NOW*1.6+win.flick);
+          var a = win.lit*flick;
+          // 光晕
+          var glow = ctx.createRadialGradient(win.x,win.y,win.s*0.2, win.x,win.y,win.s*2.6);
+          glow.addColorStop(0,'rgba(255,224,150,'+(0.55*a).toFixed(3)+')');
+          glow.addColorStop(1,'rgba(255,224,150,0)');
+          ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(win.x,win.y,win.s*2.6,0,6.2832); ctx.fill();
+          // 窗芯
+          ctx.fillStyle='rgba(255,236,180,'+(a).toFixed(3)+')';
+          ctx.fillRect(win.x-win.s/2, win.y-win.s/2, win.s, win.s);
+        } else if(win.dim<1){
+          // 熄灭过渡：暖光收缩
+          win.dim = Math.min(1, win.dim + 0.02);
+          var a2 = (1-win.dim)*0.5;
+          ctx.fillStyle='rgba(255,210,140,'+a2.toFixed(3)+')';
+          var sh = win.s*(1-win.dim);
+          ctx.fillRect(win.x-sh/2, win.y-sh/2, sh, sh);
+        }
+      }
+      // 悬停高亮（仅桌面且未熄）
+      if(mx>=0){
+        for(var j2=0;j2<w.length;j2++){
+          var wi=w[j2];
+          if(wi.lit<=0.02) continue;
+          var dx=(mx-wi.x)/(wi.s*1.1), dy=(my-wi.y)/(wi.s*1.15);
+          if(dx*dx+dy*dy<1){
+            ctx.strokeStyle='rgba(255,255,255,0.35)'; ctx.lineWidth=1.5;
+            ctx.strokeRect(wi.x-wi.s/2-3, wi.y-wi.s/2-3, wi.s+6, wi.s+6);
+          }
+        }
+      }
+    }
+
+    // 萤火
+    for(var f=0;f<fireflies.length;f++){
+      var fl=fireflies[f];
+      var pulse=0.4+0.6*Math.abs(Math.sin(NOW*1.4+fl.ph));
+      var a3 = 0.15+0.55*nightT;
+      var g2=ctx.createRadialGradient(fl.x,fl.y,0,fl.x,fl.y,fl.r*4);
+      g2.addColorStop(0,'rgba(200,255,170,'+(a3*pulse).toFixed(3)+')');
+      g2.addColorStop(1,'rgba(200,255,170,0)');
+      ctx.fillStyle=g2; ctx.beginPath(); ctx.arc(fl.x,fl.y,fl.r*4,0,6.2832); ctx.fill();
+      ctx.fillStyle='rgba(225,255,200,'+(a3*pulse).toFixed(3)+')';
+      ctx.beginPath(); ctx.arc(fl.x,fl.y,fl.r,0,6.2832); ctx.fill();
+    }
+
+    // 飘升微光
+    for(var e=embers.length-1;e>=0;e--){
+      var em=embers[e];
+      if(em.life<=0){ embers.splice(e,1); continue; }
+      ctx.fillStyle='rgba(255,225,160,'+(em.life*0.7).toFixed(3)+')';
+      ctx.beginPath(); ctx.arc(em.x,em.y,em.r,0,6.2832); ctx.fill();
+    }
+  }
+
+  // ---------- 更新（dt 秒） ----------
+  var totalWin = 0;
+  var finShown = false;
+  function update(dt){
+    NOW += dt;
+    if(!started) return;
+    // 萤火飘动
+    for(var f=0;f<fireflies.length;f++){
+      var fl=fireflies[f];
+      fl.x += fl.vx*dt; fl.y += fl.vy*dt;
+      if(fl.x<0) fl.x+=W; if(fl.x>W) fl.x-=W;
+      if(fl.y<H*0.3) fl.vy*=-1; if(fl.y>H*0.95) fl.vy*=-1;
+    }
+    // 微光上升
+    for(var e=embers.length-1;e>=0;e--){
+      var em=embers[e];
+      em.x+=em.vx*dt; em.y+=em.vy*dt; em.vy*=0.99; em.life-=dt*0.5;
+    }
+    // 全部熄灯 → 结束
+    if(!finShown && litCount()===0){
+      finShown = true;
+      chord();
+      var fin=document.getElementById('fin');
+      fin.querySelector('div').textContent = '夜深了。没做完的事，也先歇着吧。明早，它们还在。';
+      fin.style.opacity = '1';
+    }
+  }
+
+  // ---------- 主循环 ----------
+  var last = 0;
+  function frame(ts){
+    if(!last) last = ts;
+    var dt = (ts-last)/1000; last = ts;
+    if(dt>0.05) dt=0.05; // 防卡顿大跳
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- 启动 ----------
+  window.addEventListener('resize', layout);
+  layout();
+  // 计算总窗数（供夜色比例）
+  (function(){ var c=0; for(var i=0;i<houses.length;i++) c+=houses[i].wins.length; totalWin=c||1; })();
+  requestAnimationFrame(frame);
+
+  // ---------- 探针（供无头测试，getter 必须返回实时 S） ----------
+  window.__G = {
+    get S(){ return { started:started, NOW:NOW, houses:houses, litCount:litCount(), totalWin:totalWin,
+      tryTap:tryTap, update:update, start:startGame, get finShown(){return finShown;} }; },
+    get started(){ return started; },
+    get NOW(){ return NOW; }
+  };
+})();
+</script>
+</body>
+</html>

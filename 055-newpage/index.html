@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>翻篇 · 新的一页</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0d1120;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;user-select:none;touch-action:none;}
+  #c{display:block;width:100vw;height:100vh;}
+  #snd{position:fixed;top:14px;right:14px;width:34px;height:34px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:10;
+    color:rgba(240,232,214,.5);font-size:15px;border:1px solid rgba(240,232,214,.18);
+    background:rgba(20,26,44,.35);transition:color .3s,border-color .3s;}
+  #snd:hover{color:rgba(240,232,214,.85);border-color:rgba(240,232,214,.4);}
+  #hint{position:fixed;left:0;right:0;bottom:8%;text-align:center;z-index:9;pointer-events:none;
+    color:rgba(240,232,214,.42);font-size:14px;letter-spacing:2px;transition:opacity 1.4s;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="snd">♪</div>
+<div id="hint">轻点 · 翻开新的一页</div>
+<script>
+(function(){
+"use strict";
+var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+var W=0,H=0,DPR=1;
+function rgba(r,g,b,a){return "rgba("+(r|0)+","+(g|0)+","+(b|0)+","+(+a).toFixed(3)+")";}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function ease(t){return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
+
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize); resize();
+
+// ---- content pools ----
+var OLD=[
+  ["昨天，又拖到了很晚。","有件事，还是没能做好。"],
+  ["说错了一句话，","想了一整天。"],
+  ["今天，好像什么都没完成。","对自己，有点失望。"],
+  ["计划里的事，还差一点。","又一次没能早点睡。"],
+  ["总觉得自己，","还不够好。"],
+  ["那句没说出口的话，","还压在心里。"],
+  ["忙了很久，","却好像没往前走。"]
+];
+var NEW=[
+  "新的一页。还什么都没写。",
+  "昨天，轻轻翻过去了。",
+  "今天，你想怎么开始都行。",
+  "空白，不是遗憾，是余地。",
+  "过去的，就让它过去吧。",
+  "这一页，干干净净的。",
+  "别急，慢慢写就好。"
+];
+var POEM=["昨天，翻过去了。","今天这一页还空着——","你想怎么写，都来得及。"];
+
+var state={
+  t:0, turned:0, warmth:0,
+  flipping:false, flip:0,          // 0..1
+  curOld: 0,                       // index into OLD for current visible page
+  newMsg: "",                      // message on the freshly turned page
+  showNewT:0,                      // fade timer for new msg
+  poemA:0, hintA:1, lastDown:-1,
+  dust:[]
+};
+state.curOld = 0;
+
+// audio ---------------------------------------------------
+var AC=null, muted=true;
+function actx(){ if(!AC){ try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;} } return AC; }
+var PENT=[523.25,587.33,659.25,783.99,880.0];
+function ding(i){
+  if(muted) return; var a=actx(); if(!a) return;
+  var t=a.currentTime, o=a.createOscillator(), g=a.createGain();
+  o.type='sine'; o.frequency.value=PENT[i%PENT.length];
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.10,t+0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+  o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+1.5);
+}
+function rustle(){
+  if(muted) return; var a=actx(); if(!a) return;
+  var t=a.currentTime, dur=0.5, n=Math.floor(a.sampleRate*dur);
+  var buf=a.createBuffer(1,n,a.sampleRate), d=buf.getChannelData(0);
+  for(var i=0;i<n;i++){ var env=Math.pow(1-i/n,2.2); d[i]=(Math.random()*2-1)*env*0.5; }
+  var src=a.createBufferSource(); src.buffer=buf;
+  var bp=a.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=2600; bp.Q.value=0.7;
+  var g=a.createGain(); g.gain.value=0.5;
+  src.connect(bp); bp.connect(g); g.connect(a.destination); src.start(t);
+}
+var sndBtn=document.getElementById('snd');
+sndBtn.addEventListener('click',function(){
+  muted=!muted; sndBtn.textContent=muted?'♪':'♫';
+  sndBtn.style.color=muted?'rgba(240,232,214,.5)':'rgba(255,224,168,.95)';
+  if(!muted){ var a=actx(); if(a&&a.state==='suspended') a.resume(); }
+});
+
+// layout --------------------------------------------------
+function pageRect(){
+  var pw=Math.min(W*0.56, 560), ph=Math.min(H*0.60, 560);
+  ph=Math.min(ph, pw*1.28);
+  var left=(W-pw)/2 + Math.min(W*0.05,40); // shift right a touch, room for stack
+  var top=(H-ph)/2 - 6;
+  return {x:left,y:top,w:pw,h:ph, spine:left};
+}
+
+// action --------------------------------------------------
+function doTurn(){
+  if(state.flipping) return;
+  var now=state.t;
+  if(now-state.lastDown<0.09) return;
+  state.lastDown=now;
+  state.flipping=true; state.flip=0;
+  rustle();
+  var hint=document.getElementById('hint');
+  if(state.hintA>0){ state.hintA=0; hint.style.opacity='0'; }
+}
+function finishTurn(){
+  state.flipping=false; state.flip=0;
+  state.turned++;
+  state.curOld=(state.curOld+1)%OLD.length;
+  state.newMsg=NEW[(state.turned-1)%NEW.length];
+  state.showNewT=0;
+  state.warmth=clamp(state.turned/12,0,1);
+  var r=pageRect();
+  for(var i=0;i<10;i++){
+    state.dust.push({x:r.x+Math.random()*r.w, y:r.y+r.h*0.5+Math.random()*r.h*0.4,
+      vx:(Math.random()-0.5)*8, vy:-6-Math.random()*10, life:0, max:2.2+Math.random()*1.6,
+      r:1+Math.random()*1.6});
+  }
+  ding(state.turned%5);
+}
+
+// pointer -------------------------------------------------
+function onDown(e){
+  var a=actx(); if(a&&a.state==='suspended'&&!muted) a.resume();
+  doTurn();
+}
+cv.addEventListener('pointerdown',onDown);
+
+// update --------------------------------------------------
+function update(dt){
+  state.t+=dt;
+  if(state.flipping){
+    state.flip+=dt/0.95;
+    if(state.flip>=1){ finishTurn(); }
+  }
+  if(state.newMsg) state.showNewT+=dt;
+  // dust
+  for(var i=state.dust.length-1;i>=0;i--){
+    var d=state.dust[i]; d.life+=dt; d.x+=d.vx*dt; d.y+=d.vy*dt; d.vy+=6*dt*0.4;
+    if(d.life>=d.max) state.dust.splice(i,1);
+  }
+  // poem
+  if(state.turned>=12){ state.poemA=Math.min(1,state.poemA+dt*0.4); }
+}
+
+// draw helpers --------------------------------------------
+function drawBg(){
+  var w=state.warmth;
+  // sky from deep night -> soft dawn
+  var g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, rgba(lerp(13,42,w), lerp(17,34,w), lerp(32,50,w),1));
+  g.addColorStop(0.55, rgba(lerp(18,74,w), lerp(22,52,w), lerp(38,58,w),1));
+  g.addColorStop(1, rgba(lerp(10,60,w), lerp(13,40,w), lerp(24,44,w),1));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // soft dawn glow lower-left as warmth grows
+  if(w>0.02){
+    var gx=W*0.32, gy=H*0.9, rad=Math.max(W,H)*0.7;
+    var rg=ctx.createRadialGradient(gx,gy,0,gx,gy,rad);
+    rg.addColorStop(0, rgba(255,206,150,0.16*w));
+    rg.addColorStop(1, rgba(255,206,150,0));
+    ctx.fillStyle=rg; ctx.fillRect(0,0,W,H);
+  }
+  // warm lamp pool behind book
+  var r=pageRect(); var cx=r.x+r.w/2, cy=r.y+r.h/2;
+  var lg=ctx.createRadialGradient(cx,cy,0,cx,cy,r.w*0.95);
+  lg.addColorStop(0, rgba(255,224,176, lerp(0.10,0.20,w)));
+  lg.addColorStop(1, rgba(255,224,176,0));
+  ctx.fillStyle=lg; ctx.fillRect(0,0,W,H);
+}
+
+function drawStack(){
+  var r=pageRect();
+  var n=Math.min(state.turned,26);
+  var baseX=r.spine-4;
+  for(var i=0;i<n;i++){
+    var off=i*1.7;
+    ctx.fillStyle=rgba(232,224,206, 0.05+0.02*(i/Math.max(n,1)));
+    ctx.fillRect(baseX-off-3, r.y+2+off*0.15, 4, r.h-4-off*0.3);
+  }
+}
+
+// draw a page's paper + optional content, at rect, with alpha & side ('front'/'back'/'blank')
+function drawPaperRect(x,y,w,h,alpha){
+  ctx.save(); ctx.globalAlpha=alpha;
+  var g=ctx.createLinearGradient(x,y,x+w,y+h);
+  var wm=state.warmth;
+  g.addColorStop(0, rgba(lerp(236,250,wm), lerp(230,238,wm), lerp(212,214,wm),1));
+  g.addColorStop(1, rgba(lerp(220,240,wm), lerp(212,226,wm), lerp(190,200,wm),1));
+  ctx.fillStyle=g;
+  roundRect(x,y,w,h,10); ctx.fill();
+  // spine shadow
+  var sg=ctx.createLinearGradient(x,y,x+22,y);
+  sg.addColorStop(0, rgba(120,104,80,0.22)); sg.addColorStop(1, rgba(120,104,80,0));
+  ctx.fillStyle=sg; roundRect(x,y,w,h,10); ctx.fill();
+  ctx.restore();
+}
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+function drawRuled(x,y,w,h,alpha){
+  ctx.save(); ctx.globalAlpha=alpha; ctx.strokeStyle=rgba(150,132,104,0.16); ctx.lineWidth=1;
+  var gap=Math.max(26,h/13);
+  for(var yy=y+gap; yy<y+h-gap*0.5; yy+=gap){
+    ctx.beginPath(); ctx.moveTo(x+18,yy); ctx.lineTo(x+w-18,yy); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawOldText(x,y,w,h,lines,alpha){
+  ctx.save(); ctx.globalAlpha=alpha;
+  ctx.fillStyle=rgba(96,84,66,0.5);
+  ctx.font=Math.round(Math.min(w*0.052,22))+'px "PingFang SC","Microsoft YaHei",serif';
+  ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  var gap=Math.max(26,h/13);
+  var yy=y+gap*2.2;
+  for(var i=0;i<lines.length;i++){ ctx.fillText(lines[i], x+30, yy); yy+=gap*1.6; }
+  ctx.restore();
+}
+function drawNewPage(x,y,w,h,alpha){
+  drawPaperRect(x,y,w,h,alpha);
+  drawRuled(x,y,w,h,alpha*0.7);
+  // gentle glow of a fresh page
+  ctx.save(); ctx.globalAlpha=alpha;
+  var cx=x+w/2, cy=y+h/2;
+  var rg=ctx.createRadialGradient(cx,cy,0,cx,cy,w*0.6);
+  rg.addColorStop(0, rgba(255,244,214,0.22)); rg.addColorStop(1, rgba(255,244,214,0));
+  ctx.fillStyle=rg; roundRect(x,y,w,h,10); ctx.fill();
+  ctx.restore();
+  // new message fading in
+  if(state.newMsg && !state.flipping){
+    var a=clamp(state.showNewT/1.2,0,1)*alpha;
+    ctx.save(); ctx.globalAlpha=a;
+    ctx.fillStyle=rgba(150,120,80,0.85);
+    ctx.font=Math.round(Math.min(w*0.05,21))+'px "PingFang SC","Microsoft YaHei",serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(state.newMsg, x+w/2, y+h*0.42);
+    ctx.restore();
+  }
+}
+
+function drawPage(){
+  var r=pageRect();
+  // incoming (next / current fresh) page always underneath
+  drawNewPage(r.x,r.y,r.w,r.h,1);
+
+  if(state.flipping){
+    var p=ease(state.flip);
+    var ang=p*Math.PI;                 // 0..PI
+    var sx=Math.cos(ang);              // 1 -> 0 -> -1
+    ctx.save();
+    ctx.translate(r.spine,0); ctx.scale(sx,1); ctx.translate(-r.spine,0);
+    if(sx>=0){
+      // front: the old page with yesterday's writing
+      drawPaperRect(r.x,r.y,r.w,r.h,1);
+      drawRuled(r.x,r.y,r.w,r.h,0.8);
+      drawOldText(r.x,r.y,r.w,r.h,OLD[state.curOld],1);
+    } else {
+      // back of the leaving page (blank, slightly darker)
+      drawPaperRect(r.x,r.y,r.w,r.h,1);
+      ctx.fillStyle=rgba(60,50,38,0.10); roundRect(r.x,r.y,r.w,r.h,10); ctx.fill();
+    }
+    ctx.restore();
+    // fold shading overlay on the moving page area
+    var shade=Math.abs(Math.sin(ang))*0.30;
+    ctx.save();
+    ctx.translate(r.spine,0); ctx.scale(sx,1); ctx.translate(-r.spine,0);
+    ctx.fillStyle=rgba(30,22,12,shade); roundRect(r.x,r.y,r.w,r.h,10); ctx.fill();
+    ctx.restore();
+    // soft cast shadow near spine on revealed page
+    if(sx<0){
+      var cs=ctx.createLinearGradient(r.x,0,r.x+40,0);
+      cs.addColorStop(0, rgba(20,14,8,0.18*(-sx))); cs.addColorStop(1, rgba(20,14,8,0));
+      ctx.fillStyle=cs; ctx.fillRect(r.x,r.y,40,r.h);
+    }
+  } else {
+    // resting: current page shows yesterday's writing, with a breathing lifted corner hint
+    drawPaperRect(r.x,r.y,r.w,r.h,1);
+    drawRuled(r.x,r.y,r.w,r.h,0.8);
+    drawOldText(r.x,r.y,r.w,r.h,OLD[state.curOld],1);
+    // page-corner lift hint (bottom-right)
+    var lift=(Math.sin(state.t*1.4)*0.5+0.5)*10+6;
+    var cx=r.x+r.w, cy=r.y+r.h;
+    ctx.save();
+    ctx.fillStyle=rgba(214,204,184,0.9);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy-lift-14);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx-lift-14, cy);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle=rgba(150,134,108,0.25);
+    ctx.beginPath();
+    ctx.moveTo(cx-lift-14, cy); ctx.lineTo(cx, cy-lift-14); ctx.lineTo(cx-4,cy-4);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // dust motes
+  for(var i=0;i<state.dust.length;i++){
+    var d=state.dust[i]; var a=(1-d.life/d.max)*0.5;
+    ctx.fillStyle=rgba(255,232,180,a);
+    ctx.beginPath(); ctx.arc(d.x,d.y,d.r,0,Math.PI*2); ctx.fill();
+  }
+}
+
+function drawHud(){
+  var r=pageRect();
+  ctx.save();
+  ctx.textAlign='center'; ctx.textBaseline='alphabetic';
+  ctx.fillStyle=rgba(240,232,214,0.55);
+  ctx.font='15px "PingFang SC","Microsoft YaHei",sans-serif';
+  ctx.fillText('翻过的一页 · '+state.turned, W/2, r.y+r.h+40);
+  ctx.restore();
+  if(state.poemA>0.01){
+    ctx.save();
+    ctx.globalAlpha=state.poemA;
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle=rgba(255,236,200,0.9);
+    var fs=Math.min(W*0.04,19);
+    ctx.font=fs+'px "PingFang SC","Microsoft YaHei",serif';
+    var by=H*0.9-fs*2.4;
+    for(var i=0;i<POEM.length;i++){ ctx.fillText(POEM[i], W/2, by+i*fs*1.7); }
+    ctx.restore();
+  }
+}
+
+function draw(){
+  // hard clear (铁律#1)
+  ctx.fillStyle='#0d1120'; ctx.fillRect(0,0,W,H);
+  drawBg();
+  drawStack();
+  drawPage();
+  drawHud();
+}
+
+var last=performance.now();
+function loop(now){
+  var dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// expose for smoke test
+window.__G={state:state, doTurn:doTurn, update:update, draw:draw, pageRect:pageRect, finishTurn:finishTurn};
+})();
+</script>
+</body>
+</html>

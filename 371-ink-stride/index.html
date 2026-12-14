@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>墨径 · Ink Stride</title>
+<style>
+  :root{
+    --paper:#F4ECD8; --paper2:#EFE6CE; --ink:#1A1A1A; --ink2:#3a342c;
+    --seal:#B73229; --seal2:#9e2a22; --line:rgba(26,26,26,.16);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;background:#e7ddc4;overflow:hidden;
+    font-family:"Songti SC","STSong","Noto Serif SC",serif;color:var(--ink);}
+  #game{position:fixed;inset:0;touch-action:none;user-select:none;}
+  #cv{position:absolute;inset:0;display:block;}
+
+  /* ---------- HUD ---------- */
+  #hud{position:absolute;inset:0;pointer-events:none;}
+  .topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;
+    align-items:flex-start;padding:max(12px,env(safe-area-inset-top)) 16px 0;}
+  .stat{display:flex;flex-direction:column;line-height:1.05;}
+  .stat .k{font-size:11px;letter-spacing:.22em;color:var(--ink2);opacity:.7;}
+  .stat .v{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;}
+  .stat.r{align-items:flex-end;text-align:right;}
+  .stat .v.small{font-size:16px;font-weight:600;opacity:.8;}
+  #mute{pointer-events:auto;cursor:pointer;margin-top:4px;width:34px;height:34px;border-radius:50%;
+    border:1px solid var(--line);background:rgba(244,236,216,.55);display:flex;align-items:center;justify-content:center;
+    font-size:15px;color:var(--ink2);backdrop-filter:blur(3px);}
+  #mute:active{transform:scale(.92);}
+
+  /* poem reveal */
+  #poem{position:absolute;top:64px;left:0;right:0;text-align:center;
+    font-size:clamp(18px,4.4vw,30px);letter-spacing:.5em;color:var(--ink);opacity:.9;
+    text-shadow:0 1px 0 rgba(255,255,255,.35);}
+  #poem .lit{color:var(--seal);text-shadow:0 0 10px rgba(183,50,41,.35);}
+
+  /* qi bar */
+  #qiwrap{position:absolute;left:50%;transform:translateX(-50%);bottom:max(86px,calc(env(safe-area-inset-bottom) + 86px));
+    width:min(58%,320px);}
+  #qilabel{font-size:11px;letter-spacing:.3em;color:var(--ink2);opacity:.7;text-align:center;margin-bottom:4px;}
+  #qibar{height:10px;border-radius:6px;background:rgba(26,26,26,.12);overflow:hidden;
+    border:1px solid var(--line);}
+  #qifill{height:100%;width:0%;background:linear-gradient(90deg,#c64a40,var(--seal));
+    border-radius:6px;transition:width .12s linear;}
+  #qiwrap.full #qibar{box-shadow:0 0 14px rgba(183,50,41,.55);}
+
+  /* combo */
+  #combo{position:absolute;left:50%;transform:translateX(-50%);top:46%;
+    font-size:30px;font-weight:800;color:var(--seal);opacity:0;transition:opacity .2s;
+    text-shadow:0 0 16px rgba(183,50,41,.4);pointer-events:none;}
+
+  /* bottom buttons */
+  .pad{position:absolute;bottom:max(18px,calc(env(safe-area-inset-bottom) + 18px));display:flex;gap:14px;
+    pointer-events:none;width:100%;justify-content:center;}
+  .btn{pointer-events:auto;cursor:pointer;width:84px;height:84px;border-radius:50%;
+    border:1.5px solid var(--ink);background:rgba(244,236,216,.5);display:flex;align-items:center;justify-content:center;
+    font-size:30px;font-weight:700;color:var(--ink);backdrop-filter:blur(3px);
+    box-shadow:0 4px 14px rgba(26,26,26,.12);}
+  .btn:active{transform:scale(.9);background:rgba(26,26,26,.12);}
+
+  /* overlays */
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    text-align:center;padding:24px;background:rgba(244,236,216,.78);backdrop-filter:blur(4px);z-index:5;}
+  .overlay.hidden{display:none;}
+  .title{font-size:clamp(40px,11vw,76px);font-weight:800;letter-spacing:.12em;color:var(--ink);}
+  .title .dot{color:var(--seal);}
+  .sub{margin-top:6px;font-size:14px;letter-spacing:.3em;color:var(--ink2);opacity:.8;}
+  .how{margin-top:22px;max-width:420px;font-size:14px;line-height:1.9;color:var(--ink2);opacity:.9;}
+  .how b{color:var(--ink);}
+  .start{margin-top:26px;pointer-events:auto;cursor:pointer;padding:13px 40px;border-radius:40px;
+    border:1.5px solid var(--ink);background:var(--ink);color:var(--paper);font-size:18px;letter-spacing:.2em;
+    font-family:inherit;box-shadow:0 6px 18px rgba(26,26,26,.22);}
+  .start:active{transform:scale(.96);}
+  /* gameover */
+  .go-title{font-size:clamp(30px,8vw,52px);font-weight:800;letter-spacing:.1em;color:var(--ink);}
+  .go-grid{margin-top:20px;display:grid;grid-template-columns:repeat(2,minmax(96px,1fr));gap:14px 30px;}
+  .go-cell .k{font-size:12px;letter-spacing:.2em;color:var(--ink2);opacity:.7;}
+  .go-cell .v{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;}
+  .go-cell .v.seal{color:var(--seal);}
+  .go-line{margin-top:18px;font-size:14px;color:var(--ink2);opacity:.85;letter-spacing:.06em;}
+  .newbest{color:var(--seal);font-weight:700;letter-spacing:.2em;margin-top:8px;font-size:13px;
+    opacity:0;transition:opacity .4s;}
+  .newbest.show{opacity:1;}
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="cv"></canvas>
+
+  <div id="hud">
+    <div class="topbar">
+      <div class="stat">
+        <span class="k">里程</span>
+        <span class="v" id="dist">0<span style="font-size:14px">米</span></span>
+        <span class="v small" id="score" style="margin-top:2px">0 分</span>
+      </div>
+      <div class="stat r">
+        <div id="mute" title="静音">♪</div>
+        <span class="k" style="margin-top:6px">最佳里程</span>
+        <span class="v small" id="best">0 米</span>
+      </div>
+    </div>
+    <div id="poem"></div>
+    <div id="combo"></div>
+    <div id="qiwrap">
+      <div id="qilabel">墨气</div>
+      <div id="qibar"><div id="qifill"></div></div>
+    </div>
+    <div class="pad">
+      <div class="btn" id="btnJump">跃</div>
+      <div class="btn" id="btnSlide">伏</div>
+    </div>
+  </div>
+
+  <div class="overlay" id="menu">
+    <div class="title">墨<span class="dot">·</span>径</div>
+    <div class="sub">INK&nbsp;STRIDE</div>
+    <div class="how">
+      水墨长卷上，一笔灵墨向前奔行。<br>
+      <b>跃</b> 跨越墨石，<b>伏</b> 低身穿过悬墨；<br>
+      沿途拾起<b>朱印</b>攒墨气，墨气满则泼墨疾行。<br>
+      撞上墨石只是墨花一溅——路没有尽头，再来便是。
+    </div>
+    <div class="start" id="startBtn">开 始</div>
+  </div>
+
+  <div class="overlay hidden" id="over">
+    <div class="go-title">墨痕已远</div>
+    <div class="go-grid">
+      <div class="go-cell"><div class="k">本程里程</div><div class="v" id="oDist">0</div></div>
+      <div class="go-cell"><div class="k">本程得分</div><div class="v" id="oScore">0</div></div>
+      <div class="go-cell"><div class="k">拾印</div><div class="v seal" id="oSeal">0</div></div>
+      <div class="go-cell"><div class="k">最佳里程</div><div class="v" id="oBest">0</div></div>
+    </div>
+    <div class="newbest" id="newbest">— 新纪录 —</div>
+    <div class="go-line" id="oLine">路没有尽头，墨痕替你记着走过的距离。</div>
+    <div class="start" id="againBtn">再 来 一 局</div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+// ===================== 基础 / 画布 =====================
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W=0,H=0,DPR=1, s=1, groundY=0;
+const PAPER='#F4ECD8', INK='#1A1A1A', INK2='#3a342c', SEAL='#B73229';
+
+function resize(){
+  const oldW = W||window.innerWidth;
+  const oldH = H||window.innerHeight;
+  W = window.innerWidth; H = window.innerHeight;
+  DPR = Math.min(window.devicePixelRatio||1, 2.6);
+  cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  s = H/540;                       // 统一缩放，保证不同屏幕手感一致
+  groundY = H*0.80;
+  if(oldW && W!==oldW){
+    const r = W/oldW;
+    for(const o of obstacles) o.x*=r;
+    for(const e of seals) e.x*=r;
+    for(const p of particles) p.x*=r;
+    if(player) player.x*=r;
+  } else if(player){
+    player.x = W*0.24;
+  }
+  buildPaper();
+}
+window.addEventListener('resize', resize);
+
+// 宣纸纹理（离屏生成一次）
+let paper=null;
+function buildPaper(){
+  const c=document.createElement('canvas'); c.width=W; c.height=H;
+  const g=c.getContext('2d');
+  const grd=g.createLinearGradient(0,0,0,H);
+  grd.addColorStop(0,'#F8F1DF'); grd.addColorStop(0.55,'#F4ECD8'); grd.addColorStop(1,'#ECE2C8');
+  g.fillStyle=grd; g.fillRect(0,0,W,H);
+  // 几缕淡墨晕（远山氛围）
+  g.globalAlpha=0.05;
+  for(let i=0;i<5;i++){
+    const mx=Math.random()*W, my=H*(0.18+Math.random()*0.25), mr=W*(0.2+Math.random()*0.3);
+    const rg=g.createRadialGradient(mx,my,0,mx,my,mr);
+    rg.addColorStop(0,'#5b5448'); rg.addColorStop(1,'rgba(91,84,72,0)');
+    g.fillStyle=rg; g.beginPath(); g.arc(mx,my,mr,0,7); g.fill();
+  }
+  g.globalAlpha=1;
+  // 细颗粒
+  for(let i=0;i<W*H/1600;i++){
+    g.fillStyle='rgba(90,82,70,'+(Math.random()*0.05)+')';
+    g.fillRect(Math.random()*W, Math.random()*H, 1, 1);
+  }
+  paper=c;
+}
+
+// 远山（视差）
+const mountains=[
+  {h:0.16, a:0.06, sp:0.12, yoff:0.30},
+  {h:0.22, a:0.05, sp:0.22, yoff:0.40},
+  {h:0.13, a:0.045, sp:0.38, yoff:0.52},
+];
+
+// ===================== 状态 =====================
+let state='menu';   // menu | play | crash | over
+let player=null, obstacles=[], seals=[], particles=[], trail=[];
+let distance=0, sealBonus=0, score=0, qi=0, combo=0, sealsCollected=0;
+let speed=0, baseSpeed=0, runPhase=0, timeScale=1, crashTimer=0;
+let spawnGap=0, sinceSpawn=0, startGrace=0, dashTime=0;
+let best={dist:0,score:0,seal:0};
+let muted=false, lastT=0, poemIdx=0;
+const POEM=['墨','痕','记','我','行','路','长'];
+
+// 复用配置
+let PX_PER_M=16, STAND_H=92, SLIDE_H=46, P_W=46, JUMP_V=760, GRAV=2300, SLIDE_DUR=0.42;
+
+// ===================== 持久化 =====================
+function loadBest(){
+  try{ const r=localStorage.getItem('inkstride_best');
+    if(r){ const o=JSON.parse(r); best.dist=o.dist||0; best.score=o.score||0; best.seal=o.seal||0; } }catch(e){}
+  try{ muted = localStorage.getItem('inkstride_mute')==='1'; }catch(e){}
+}
+function saveBest(){
+  try{ localStorage.setItem('inkstride_best', JSON.stringify(best)); }catch(e){}
+  try{ localStorage.setItem('inkstride_mute', muted?'1':'0'); }catch(e){}
+}
+function applyMuteIcon(){ document.getElementById('mute').textContent = muted?'✕':'♪'; }
+
+// ===================== 音频（五声音阶） =====================
+let actx=null;
+const SCALE=[261.63,293.66,329.63,392.00,440.00,523.25];
+function ensureAudio(){
+  if(actx) { if(actx.state==='suspended') actx.resume(); return; }
+  try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; }
+}
+function tone(freq,dur,type,vol,slideTo){
+  if(!actx||muted) return;
+  const t=actx.currentTime;
+  const o=actx.createOscillator(), g=actx.createGain();
+  o.type=type||'sine'; o.frequency.setValueAtTime(freq,t);
+  if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vol||0.18, t+0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+  o.connect(g); g.connect(actx.destination);
+  o.start(t); o.stop(t+dur+0.02);
+}
+function sJump(){ tone(330,0.16,'sine',0.16,520); }
+function sSeal(c){ const i=Math.min(c, SCALE.length-1); tone(SCALE[i],0.22,'triangle',0.2); tone(SCALE[i]*2,0.18,'sine',0.08); }
+function sCrash(){ tone(180,0.4,'sawtooth',0.16,70); noise(0.3); }
+function sDash(){ tone(220,0.5,'sine',0.2,880); }
+function noise(dur){
+  if(!actx||muted) return;
+  const t=actx.currentTime, n=Math.floor(actx.sampleRate*dur);
+  const buf=actx.createBuffer(1,n,actx.sampleRate), d=buf.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*(1-i/n);
+  const src=actx.createBufferSource(); src.buffer=buf;
+  const g=actx.createGain(); g.gain.setValueAtTime(0.12,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(g); g.connect(actx.destination); src.start(t);
+}
+
+// ===================== 输入 =====================
+let jumpHeld=false, slideHeld=false, coyote=0, slideTimer=0;
+function doJump(){
+  if(state!=='play') return;
+  if((player.onGround||coyote>0)){
+    player.vy=-JUMP_V*s; player.onGround=false; coyote=0; jumpHeld=true; sJump();
+  }
+}
+function doSlide(){
+  if(state!=='play') return;
+  slideHeld=true; slideTimer=SLIDE_DUR;
+}
+function releaseJump(){ jumpHeld=false; if(player && player.vy<0) player.vy*=0.45; }
+function releaseSlide(){ slideHeld=false; }
+
+window.addEventListener('keydown',e=>{
+  if(e.repeat) return;
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW'){ e.preventDefault(); ensureAudio(); doJump(); }
+  else if(e.code==='ArrowDown'||e.code==='KeyS'){ e.preventDefault(); ensureAudio(); doSlide(); }
+});
+window.addEventListener('keyup',e=>{
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW') releaseJump();
+  else if(e.code==='ArrowDown'||e.code==='KeyS') releaseSlide();
+});
+
+// 画布点按/滑动
+let pStart=null;
+cv.addEventListener('pointerdown',e=>{ ensureAudio(); pStart={x:e.clientX,y:e.clientY}; });
+cv.addEventListener('pointerup',e=>{
+  if(!pStart) return;
+  const dx=e.clientX-pStart.x, dy=e.clientY-pStart.y;
+  if(dy>44 && Math.abs(dy)>Math.abs(dx)) doSlide(); else doJump();
+  pStart=null;
+});
+cv.addEventListener('pointercancel',()=>{pStart=null;});
+
+document.getElementById('btnJump').addEventListener('pointerdown',e=>{e.preventDefault();ensureAudio();doJump();});
+document.getElementById('btnJump').addEventListener('pointerup',e=>{e.preventDefault();releaseJump();});
+document.getElementById('btnSlide').addEventListener('pointerdown',e=>{e.preventDefault();ensureAudio();doSlide();});
+document.getElementById('btnSlide').addEventListener('pointerup',e=>{e.preventDefault();releaseSlide();});
+document.getElementById('mute').addEventListener('click',()=>{ muted=!muted; applyMuteIcon(); saveBest(); });
+document.getElementById('startBtn').addEventListener('click',()=>{ ensureAudio(); startGame(); });
+document.getElementById('againBtn').addEventListener('click',()=>{ ensureAudio(); startGame(); });
+
+// ===================== 关卡生成 =====================
+function resetRun(){
+  player={ x:W*0.24, y:0, vy:0, onGround:true, sliding:false };
+  obstacles=[]; seals=[]; particles=[]; trail=[];
+  distance=0; sealBonus=0; qi=0; combo=0; sealsCollected=0;
+  baseSpeed=360*s; speed=baseSpeed;
+  runPhase=0; timeScale=1; crashTimer=0; dashTime=0;
+  spawnGap=0; sinceSpawn=0; startGrace=1.2; poemIdx=0;
+  jumpHeld=false; slideHeld=false; coyote=0; slideTimer=0;
+  PX_PER_M=16*s; STAND_H=92*s; SLIDE_H=46*s; P_W=46*s; JUMP_V=760*s; GRAV=2300*s;
+  updatePoem();
+  updateHUD();
+}
+function startGame(){
+  document.getElementById('menu').classList.add('hidden');
+  document.getElementById('over').classList.add('hidden');
+  resetRun(); state='play';
+}
+
+// 生成一个障碍 + 可能在其前后的朱印
+function spawnObstacle(){
+  const r=Math.random();
+  let type = r<0.56 ? 'rock' : 'bar';
+  // 避免连着两个都需要相反姿态的极端：保持间距即可
+  const x=W+40*s;
+  if(type==='rock'){
+    const h=(44+Math.random()*54)*s;
+    obstacles.push({type,x,w:(46+Math.random()*30)*s,h,passed:false});
+  } else {
+    // 悬墨：底部离地 clearance，介于 SLIDE_H 与 STAND_H 之间
+    const clearance=(SLIDE_H + (STAND_H-SLIDE_H)*0.62);
+    const barH=(30+Math.random()*26)*s;
+    obstacles.push({type:'bar',x,w:(46+Math.random()*26)*s,barH,clearance,passed:false});
+  }
+  // 在障碍前/后空隙放 0-2 个朱印（跳跃弧线高度内）
+  if(Math.random()<0.85){
+    const n=1+(Math.random()<0.4?1:0);
+    for(let i=0;i<n;i++){
+      const sx = x - (120+Math.random()*160)*s - i*70*s;
+      if(sx>W*0.5){
+        const sy = groundY - (STAND_H + (JUMP_V*JUMP_V/(2*GRAV)) * (0.35+Math.random()*0.5));
+        seals.push({x:sx, y:Math.max(groundY-STAND_H*1.9, sy), r:13*s, taken:false, base:0, lit:0});
+      }
+    }
+  }
+}
+
+// ===================== 更新 =====================
+function update(dt){
+  if(state==='crash'){
+    crashTimer-=dt;
+    timeScale=0.35;
+    updateParticles(dt*timeScale);
+    if(crashTimer<=0){ state='over'; showOver(); }
+    return;
+  }
+  if(state!=='play') return;
+
+  // 速度随里程缓升（陪练）
+  speed = baseSpeed + Math.min(distance*0.16, 300*s);
+  if(dashTime>0){ dashTime-=dt; speed*=1.55; if(dashTime<=0){ qi=0; updateQi(); } }
+
+  // 距离 / 分数
+  distance += speed*dt / PX_PER_M;
+  score = Math.floor(distance) + sealBonus;
+
+  // 玩家物理
+  player.sliding = (slideHeld||slideTimer>0) && player.onGround;
+  if(slideTimer>0) slideTimer-=dt;
+  player.vy += GRAV*dt;
+  player.y += player.vy*dt;
+  if(player.y>=0){ player.y=0; player.vy=0; if(!player.onGround){player.onGround=true;} }
+  else player.onGround=false;
+  if(player.onGround){ coyote=0.09; } else if(coyote>0) coyote-=dt;
+  // 空中按伏 → 快速下落，增强操控
+  if(!player.onGround && slideHeld) player.vy += GRAV*0.7*dt;
+
+  runPhase += dt*(6 + speed/(60*s));
+
+  // 拖尾
+  const cx=player.x, cy=groundY+player.y - (player.sliding?SLIDE_H*0.5:STAND_H*0.55);
+  trail.push({x:cx,y:cy,life:1});
+  if(trail.length>46) trail.shift();
+  for(const t of trail) t.life-=dt*2.2;
+  while(trail.length && trail[0].life<=0) trail.shift();
+
+  // 生成障碍
+  if(startGrace>0){ startGrace-=dt; }
+  else {
+    sinceSpawn += speed*dt;
+    const minGap = Math.max(250*s, speed*1.05);
+    if(spawnGap===0) spawnGap = minGap + Math.random()*minGap*0.5;
+    if(sinceSpawn>=spawnGap){ spawnObstacle(); sinceSpawn=0; spawnGap = minGap + Math.random()*minGap*0.55; }
+  }
+
+  // 移动 + 碰撞
+  const px0=player.x, bodyTop = groundY+player.y - (player.sliding?SLIDE_H:STAND_H);
+  const bodyBot = groundY+player.y;
+  const pl=player.x - P_W*0.5, pr=player.x + P_W*0.5;
+
+  for(const o of obstacles){
+    o.x -= speed*dt;
+    if(o.type==='rock'){
+      const ox0=o.x, ox1=o.x+o.w, rockTop=groundY-o.h;
+      if(pr>ox0 && pl<ox1 && bodyBot>rockTop && dashTime<=0){
+        crash();
+      }
+    } else {
+      const ox0=o.x, ox1=o.x+o.w, barBot=groundY-o.clearance;
+      if(pr>ox0 && pl<ox1 && bodyTop<barBot && dashTime<=0){
+        crash();
+      }
+    }
+  }
+  obstacles = obstacles.filter(o=> o.x > -120*s);
+
+  // 朱印收集
+  for(const e of seals){
+    e.x -= speed*dt;
+    e.base += dt;
+    if(!e.taken && pr>e.x-e.r && pl<e.x+e.r && bodyBot>e.y-e.r && bodyTop<e.y+e.r){
+      e.taken=true; collectSeal(e);
+    }
+    if(e.lit>0) e.lit-=dt*2;
+  }
+  seals = seals.filter(e=> e.x > -60*s && !(e.taken && e.lit<=0));
+
+  // 墨气满 → 泼墨疾行
+  if(qi>=100 && dashTime<=0){ dashTime=2.6; sDash(); spawnDash(); }
+
+  updateParticles(dt);
+  updateHUD();
+}
+
+function collectSeal(e){
+  sealsCollected++;
+  combo++;
+  const mult = 1 + Math.min(combo,20)*0.1;
+  sealBonus += Math.round(50*mult);
+  qi = Math.min(100, qi+12);
+  sSeal(combo);
+  e.lit=0.6;
+  // 火花
+  for(let i=0;i<10;i++){
+    const a=Math.random()*7, sp=(40+Math.random()*120)*s;
+    particles.push({x:e.x,y:e.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-40*s,life:1,col:SEAL,r:(2+Math.random()*3)*s});
+  }
+  showCombo(combo, mult);
+  // 诗句揭示（每 10 印一字）
+  if(sealsCollected%10===0 && poemIdx<POEM.length){ poemIdx++; updatePoem(); }
+  updateQi();
+}
+
+function crash(){
+  if(state!=='play') return;
+  state='crash'; crashTimer=0.85; combo=0;
+  sCrash();
+  // 墨花四溅
+  const cy=groundY+player.y - STAND_H*0.5;
+  for(let i=0;i<26;i++){
+    const a=Math.random()*7, sp=(60+Math.random()*220)*s;
+    particles.push({x:player.x,y:cy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-80*s,life:1,col:INK,r:(2+Math.random()*5)*s,grav:600*s});
+  }
+  // 记录最佳
+  const nd=Math.floor(distance), ns=score, nse=sealsCollected;
+  let nb=false;
+  if(nd>best.dist){ best.dist=nd; nb=true; }
+  if(ns>best.score) best.score=ns;
+  if(nse>best.seal) best.seal=nse;
+  saveBest();
+  window.__nb = nb;
+}
+
+function spawnDash(){
+  for(let i=0;i<20;i++){
+    particles.push({x:Math.random()*W,y:Math.random()*H,vx:-(200+Math.random()*300)*s,vy:0,life:1,col:INK,r:(1+Math.random()*2)*s});
+  }
+}
+
+function updateParticles(dt){
+  for(const p of particles){
+    p.x+=p.vx*dt; p.y+=p.vy*dt;
+    if(p.grav) p.vy+=p.grav*dt;
+    p.life-=dt*1.8;
+  }
+  particles=particles.filter(p=>p.life>0);
+}
+
+// ===================== 渲染 =====================
+function render(){
+  ctx.clearRect(0,0,W,H);
+  if(paper) ctx.drawImage(paper,0,0);
+
+  drawMountains();
+  drawGround();
+  if(state==='over'||state==='menu'){ /* 静态也画点 */ }
+  drawSeals();
+  drawObstacles();
+  if(player) drawPlayer();
+  drawParticles();
+  if(dashTime>0) drawDashVeil();
+}
+
+function drawMountains(){
+  const off = distance*1.0;
+  for(const m of mountains){
+    const baseY=H*m.yoff;
+    const amp=H*m.h;
+    ctx.save();
+    ctx.globalAlpha=m.a;
+    ctx.fillStyle=INK;
+    ctx.beginPath();
+    ctx.moveTo(0,H);
+    const seg=8;
+    for(let i=0;i<=seg;i++){
+      const x=W*i/seg;
+      const yy=baseY - amp*(0.5+0.5*Math.sin((i*1.3 + off*m.sp*0.02)));
+      ctx.lineTo(x,yy);
+    }
+    ctx.lineTo(W,H); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawGround(){
+  // 墨线（卷轴之路）
+  ctx.save();
+  ctx.strokeStyle=INK; ctx.lineWidth=4*s; ctx.lineCap='round';
+  ctx.beginPath();
+  ctx.moveTo(0,groundY);
+  for(let x=0;x<=W;x+=40*s){
+    ctx.lineTo(x, groundY + Math.sin((x+distance*4)*0.01)*1.2*s);
+  }
+  ctx.stroke();
+  // 下方淡墨晕
+  const grd=ctx.createLinearGradient(0,groundY,0,H);
+  grd.addColorStop(0,'rgba(26,26,26,0.10)'); grd.addColorStop(1,'rgba(26,26,26,0)');
+  ctx.fillStyle=grd; ctx.fillRect(0,groundY,W,H-groundY);
+  // 飞白横纹
+  ctx.globalAlpha=0.06; ctx.strokeStyle=INK; ctx.lineWidth=1;
+  for(let i=0;i<4;i++){
+    const y=groundY+ (i+1)*((H-groundY)/5);
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawObstacles(){
+  for(const o of obstacles){
+    ctx.save();
+    if(o.type==='rock'){
+      const top=groundY-o.h;
+      ctx.fillStyle=INK;
+      ctx.beginPath();
+      ctx.moveTo(o.x, groundY);
+      ctx.quadraticCurveTo(o.x+o.w*0.5, top-o.h*0.18, o.x+o.w, groundY);
+      ctx.closePath(); ctx.fill();
+      // 飞白
+      ctx.globalAlpha=0.5; ctx.strokeStyle=PAPER; ctx.lineWidth=2*s;
+      ctx.beginPath(); ctx.moveTo(o.x+o.w*0.3, groundY-o.h*0.5); ctx.lineTo(o.x+o.w*0.7, groundY-o.h*0.3); ctx.stroke();
+    } else {
+      const barTop=0, barBot=groundY-o.clearance;
+      ctx.fillStyle=INK;
+      // 自顶垂下的悬墨（笔锋收窄）
+      ctx.beginPath();
+      ctx.moveTo(o.x, barTop);
+      ctx.lineTo(o.x+o.w, barTop);
+      ctx.lineTo(o.x+o.w*0.9, barBot-8*s);
+      ctx.quadraticCurveTo(o.x+o.w*0.5, barBot+5*s, o.x+o.w*0.1, barBot-8*s);
+      ctx.closePath(); ctx.fill();
+      // 底部两缕垂须
+      ctx.fillRect(o.x+o.w*0.24, barBot-2*s, 2.5*s, 14*s);
+      ctx.fillRect(o.x+o.w*0.76-2.5*s, barBot-2*s, 2.5*s, 14*s);
+    }
+    ctx.restore();
+  }
+}
+
+function drawSeals(){
+  for(const e of seals){
+    const bob=Math.sin(e.base*3)*4*s;
+    const y=e.y+bob;
+    ctx.save();
+    // 柔光
+    const gr=ctx.createRadialGradient(e.x,y,0,e.x,y,e.r*2.6);
+    gr.addColorStop(0,'rgba(183,50,41,0.28)'); gr.addColorStop(1,'rgba(183,50,41,0)');
+    ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(e.x,y,e.r*2.6,0,7); ctx.fill();
+    // 印身
+    ctx.fillStyle=SEAL;
+    roundRect(e.x-e.r,y-e.r,e.r*2,e.r*2,4*s); ctx.fill();
+    // 内纹（印章式内框）
+    ctx.strokeStyle='rgba(244,236,216,0.92)'; ctx.lineWidth=2*s;
+    ctx.strokeRect(e.x-e.r*0.48, y-e.r*0.48, e.r*0.96, e.r*0.96);
+    ctx.beginPath(); ctx.arc(e.x,y,e.r*0.16,0,7);
+    ctx.fillStyle='rgba(244,236,216,0.92)'; ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPlayer(){
+  const x=player.x, y=groundY+player.y;
+  const sliding=player.sliding;
+  const sw = P_W, sh = sliding?SLIDE_H:STAND_H;
+  // 影子
+  ctx.save();
+  ctx.globalAlpha=0.16; ctx.fillStyle=INK;
+  ctx.beginPath(); ctx.ellipse(x, groundY+4*s, sw*0.6, 7*s, 0,0,7); ctx.fill();
+  ctx.restore();
+
+  // 拖尾（笔意）
+  ctx.save();
+  for(let i=0;i<trail.length;i++){
+    const t=trail[i]; const a=t.life*0.22;
+    if(a<=0) continue;
+    ctx.globalAlpha=a; ctx.strokeStyle=INK; ctx.lineWidth=(3+ i*0.18)*s; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(t.x,t.y); ctx.lineTo(t.x-6*s,t.y); ctx.stroke();
+  }
+  ctx.restore();
+
+  // 身体
+  ctx.save();
+  ctx.translate(x,y);
+  const squash = sliding?0.55:1;
+  const bodyH = sh*squash;
+  // 腿（跑动摆幅）
+  const legSwing = player.onGround? Math.sin(runPhase)* (sliding?3:10)*s : 4*s;
+  ctx.strokeStyle=INK; ctx.lineWidth=6*s; ctx.lineCap='round';
+  ctx.beginPath();
+  ctx.moveTo(-4*s, -bodyH*0.35); ctx.lineTo(-4*s-legSwing, 0);
+  ctx.moveTo(4*s, -bodyH*0.35); ctx.lineTo(4*s+legSwing, 0);
+  ctx.stroke();
+  // 躯干（墨团）
+  ctx.fillStyle=INK;
+  ctx.beginPath();
+  ctx.ellipse(0, -bodyH*0.55, sw*0.34, bodyH*0.42, 0,0,7); ctx.fill();
+  // 头
+  ctx.beginPath(); ctx.arc(0, -bodyH*0.92, sw*0.27,0,7); ctx.fill();
+  // 发髻
+  ctx.beginPath(); ctx.arc(0, -bodyH*1.08, sw*0.1,0,7); ctx.fill();
+  // 眼（一点白）
+  ctx.fillStyle=PAPER; ctx.beginPath(); ctx.arc(sw*0.08,-bodyH*0.94, 2.4*s,0,7); ctx.fill();
+  ctx.restore();
+}
+
+function drawParticles(){
+  for(const p of particles){
+    ctx.globalAlpha=Math.max(0,Math.min(1,p.life));
+    ctx.fillStyle=p.col;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+}
+
+function drawDashVeil(){
+  ctx.save();
+  ctx.globalAlpha=0.10; ctx.fillStyle=SEAL; ctx.fillRect(0,0,W,H);
+  ctx.restore();
+}
+
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+// ===================== HUD =====================
+function updateHUD(){
+  document.getElementById('dist').innerHTML = Math.floor(distance)+'<span style="font-size:14px">米</span>';
+  document.getElementById('score').textContent = score+' 分';
+  const bd=document.getElementById('best'); if(bd) bd.textContent=best.dist+' 米';
+}
+function updateQi(){
+  const f=document.getElementById('qifill'); f.style.width=qi+'%';
+  document.getElementById('qiwrap').classList.toggle('full', qi>=100);
+}
+function updatePoem(){
+  const el=document.getElementById('poem');
+  let s='';
+  for(let i=0;i<POEM.length;i++){
+    if(i<poemIdx) s+='<span class="lit">'+POEM[i]+'</span>';
+    else if(i===poemIdx) s+='<span style="opacity:.25">'+POEM[i]+'</span>';
+    else s+='<span style="opacity:.12">'+POEM[i]+'</span>';
+  }
+  el.innerHTML=s;
+}
+let comboTimer=null;
+function showCombo(c,mult){
+  const el=document.getElementById('combo');
+  el.textContent='×'+(1+Math.min(c,20)*0.1).toFixed(1)+(c>1?('  连 '+c):'');
+  el.style.opacity='1';
+  clearTimeout(comboTimer);
+  comboTimer=setTimeout(()=>{ el.style.opacity='0'; }, 700);
+}
+
+// ===================== 结算 =====================
+function showOver(){
+  document.getElementById('oDist').textContent=Math.floor(distance);
+  document.getElementById('oScore').textContent=score;
+  document.getElementById('oSeal').textContent=sealsCollected;
+  document.getElementById('oBest').textContent=best.dist;
+  const nb=window.__nb;
+  document.getElementById('newbest').classList.toggle('show', !!nb);
+  document.getElementById('over').classList.remove('hidden');
+}
+
+// ===================== 主循环 =====================
+function loop(ts){
+  if(!lastT) lastT=ts;
+  let dt=(ts-lastT)/1000; lastT=ts;
+  if(dt>0.05) dt=0.05;
+  update(dt*timeScale);
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ===================== 启动 =====================
+loadBest(); applyMuteIcon();
+resize();
+updatePoem();
+requestAnimationFrame(loop);
+
+// 测试钩子（自动化无头校验用）
+window.__INK={
+  state:()=>state, start:startGame, reset:resetRun,
+  step:(dt)=>update(dt), render,
+  jump:doJump, slide:doSlide,
+  setDist:(d)=>{distance=d;}, addSeal:collectSeal,
+  stats:()=>({dist:Math.floor(distance),score,seals:sealsCollected,qi,combo,
+    obstacles:obstacles.length, sealsArr:seals.length, particles:particles.length,
+    px:player?player.x:0, py:player?player.y:0, onGround:player?player.onGround:true}),
+  crash:()=>crash(), forceDash:()=>{qi=100;},
+  best:()=>best
+};
+})();
+</script>
+</body>
+</html>

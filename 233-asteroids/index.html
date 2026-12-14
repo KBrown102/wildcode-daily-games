@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>星石 · 碎光</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05060d; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: #cfe9ff; touch-action: none; user-select: none; }
+  #game { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+
+  /* 移动端触控控件：仅在触屏设备显示 */
+  .ctrl { position: fixed; z-index: 10; display: none; align-items: center; justify-content: center;
+          border-radius: 50%; background: rgba(80,200,255,0.10); border: 1.5px solid rgba(120,220,255,0.35);
+          color: #bfeaff; font-size: 22px; backdrop-filter: blur(2px); }
+  body.touch .ctrl { display: flex; }
+  #joy { left: 18px; bottom: 22px; width: 132px; height: 132px; }
+  #joy .nub { width: 56px; height: 56px; border-radius: 50%; background: rgba(120,220,255,0.30);
+              border: 1.5px solid rgba(160,235,255,0.6); position: absolute; left: 38px; top: 38px; pointer-events: none; }
+  #fire { right: 22px; bottom: 110px; width: 96px; height: 96px; background: rgba(255,150,120,0.14); border-color: rgba(255,170,140,0.45); }
+  #jump { right: 130px; bottom: 36px; width: 78px; height: 78px; font-size: 18px; }
+  #mute { right: 14px; top: 12px; width: 44px; height: 44px; font-size: 18px; border-radius: 12px; left: auto; }
+  .ctrl:active { background: rgba(120,220,255,0.28); }
+  #fire:active { background: rgba(255,150,120,0.34); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="joy" class="ctrl"><div class="nub" id="nub"></div></div>
+<div id="fire" class="ctrl">发射</div>
+<div id="jump" class="ctrl">跃迁</div>
+<div id="mute" class="ctrl">♪</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------- 画布与适配 ----------
+  var canvas = document.getElementById("game");
+  var ctx = canvas.getContext("2d");
+  var W = 0, H = 0, DPR = 1, S = 700, U = 1;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2.5);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    S = Math.min(W, H);
+    U = S / 700; // 统一尺寸/速度单位，保证不同分辨率手感一致
+    buildStars();
+  }
+
+  // ---------- 工具 ----------
+  function rand(a, b) { return a + Math.random() * (b - a); }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function angNorm(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+  function dist2(ax, ay, bx, by) { var dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; }
+
+  // ---------- 星空背景 ----------
+  var stars = [];
+  function buildStars() {
+    stars = [];
+    var n = Math.floor((W * H) / 9000);
+    for (var i = 0; i < n; i++) {
+      stars.push({ x: Math.random() * W, y: Math.random() * H, r: rand(0.4, 1.6), b: rand(0.25, 0.9), tw: rand(0, Math.PI * 2) });
+    }
+  }
+
+  // ---------- 音效（WebAudio 五声音阶） ----------
+  var Audio = (function () {
+    var ac = null, master = null, muted = false, thrustNode = null, thrustGain = null;
+    var scale = [261.63, 293.66, 329.63, 392.00, 440.00]; // C D E G A
+    function ensure() {
+      if (ac) return;
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        ac = new AC();
+        master = ac.createGain();
+        master.gain.value = muted ? 0 : 0.5;
+        master.connect(ac.destination);
+      } catch (e) { ac = null; }
+    }
+    function blip(freq, dur, type, vol) {
+      if (!ac || muted) return;
+      var o = ac.createOscillator(), g = ac.createGain();
+      o.type = type || "triangle";
+      o.frequency.value = freq;
+      g.gain.value = 0;
+      o.connect(g); g.connect(master);
+      var t = ac.currentTime;
+      g.gain.linearRampToValueAtTime(vol || 0.3, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (dur || 0.18));
+      o.start(t); o.stop(t + (dur || 0.18) + 0.02);
+    }
+    function noise(dur, vol) {
+      if (!ac || muted) return;
+      var len = Math.floor(ac.sampleRate * (dur || 0.3));
+      var buf = ac.createBuffer(1, len, ac.sampleRate);
+      var d = buf.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      var src = ac.createBufferSource(); src.buffer = buf;
+      var g = ac.createGain(); g.gain.value = vol || 0.25;
+      src.connect(g); g.connect(master); src.start();
+    }
+    return {
+      init: ensure,
+      fire: function () { ensure(); blip(scale[4] * 1.5, 0.1, "square", 0.16); },
+      boom: function (size) {
+        ensure();
+        var idx = size === 3 ? 0 : (size === 2 ? 2 : 4);
+        blip(scale[idx], 0.22, "sawtooth", 0.28);
+        noise(0.18, 0.18);
+      },
+      death: function () { ensure(); noise(0.5, 0.4); blip(scale[0] * 0.5, 0.5, "sawtooth", 0.3); },
+      wave: function () { ensure(); for (var i = 0; i < 4; i++) { (function (k) { setTimeout(function () { blip(scale[k], 0.2, "triangle", 0.25); }, k * 70); })(i); } },
+      setThrust: function (on) {
+        ensure(); if (!ac) return;
+        if (on && !thrustNode) {
+          thrustNode = ac.createOscillator(); thrustGain = ac.createGain();
+          thrustNode.type = "sawtooth"; thrustNode.frequency.value = 70;
+          thrustGain.gain.value = 0; thrustNode.connect(thrustGain); thrustGain.connect(master);
+          thrustNode.start();
+          thrustGain.gain.linearRampToValueAtTime(0.08, ac.currentTime + 0.05);
+        } else if (!on && thrustNode) {
+          var t = ac.currentTime;
+          thrustGain.gain.linearRampToValueAtTime(0, t + 0.05);
+          thrustNode.stop(t + 0.08);
+          thrustNode = null; thrustGain = null;
+        }
+      },
+      setMuted: function (m) { muted = m; if (master) master.gain.value = m ? 0 : 0.5; if (m) this.setThrust(false); },
+      isMuted: function () { return muted; }
+    };
+  })();
+
+  // ---------- 游戏状态 ----------
+  var G = {
+    state: "menu", // menu | playing | over
+    score: 0, best: 0, lives: 3, wave: 0,
+    ship: null, asteroids: [], bullets: [], particles: [], popups: [],
+    combo: 0, comboT: 0, fireCd: 0, jumpCd: 0,
+    shake: 0, waveBanner: 0, invuln: 0, t: 0
+  };
+  try { G.best = parseInt(localStorage.getItem("asteroids_best") || "0", 10) || 0; } catch (e) {}
+
+  var input = { left: false, right: false, thrust: false, fire: false };
+
+  function newShip() {
+    return { x: W / 2, y: H / 2, vx: 0, vy: 0, a: -Math.PI / 2, r: 16 * U };
+  }
+
+  function makeAsteroid(x, y, size, vel) {
+    // size: 3 大, 2 中, 1 小
+    var r = (size === 3 ? 40 : size === 2 ? 23 : 13) * U;
+    var verts = [];
+    var n = 9 + Math.floor(Math.random() * 4);
+    for (var i = 0; i < n; i++) {
+      var ang = (i / n) * Math.PI * 2;
+      var rr = r * rand(0.72, 1.12);
+      verts.push({ x: Math.cos(ang) * rr, y: Math.sin(ang) * rr });
+    }
+    var sp = (size === 3 ? 62 : size === 2 ? 86 : 112) * U * (1 + (G.wave - 1) * 0.06);
+    var dir = rand(0, Math.PI * 2);
+    var v = vel || { x: Math.cos(dir) * sp, y: Math.sin(dir) * sp };
+    return { x: x, y: y, vx: v.x, vy: v.y, r: r, size: size, verts: verts, rot: rand(0, Math.PI * 2), spin: rand(-1.2, 1.2) };
+  }
+
+  function spawnWave() {
+    G.wave++;
+    var count = Math.min(3 + (G.wave - 1), 11);
+    G.asteroids = [];
+    var margin = 60 * U;
+    for (var i = 0; i < count; i++) {
+      // 在远离飞船处出生
+      var x, y, tries = 0;
+      do {
+        x = rand(margin, W - margin); y = rand(margin, H - margin); tries++;
+      } while (G.ship && dist2(x, y, G.ship.x, G.ship.y) < (160 * U) * (160 * U) && tries < 20);
+      G.asteroids.push(makeAsteroid(x, y, 3, null));
+    }
+    G.waveBanner = 1.6;
+    Audio.wave();
+  }
+
+  function startGame() {
+    Audio.init();
+    G.state = "playing";
+    G.score = 0; G.lives = 3; G.wave = 0;
+    G.bullets = []; G.particles = []; G.popups = [];
+    G.combo = 0; G.comboT = 0; G.fireCd = 0; G.jumpCd = 0; G.shake = 0; G.invuln = 0;
+    G.ship = newShip();
+    spawnWave();
+  }
+
+  function wrap(o) {
+    if (o.x < -o.r) o.x = W + o.r; else if (o.x > W + o.r) o.x = -o.r;
+    if (o.y < -o.r) o.y = H + o.r; else if (o.y > H + o.r) o.y = -o.r;
+  }
+
+  function fire() {
+    if (G.fireCd > 0) return;
+    if (G.bullets.length >= 6) return;
+    G.fireCd = 0.14;
+    var nx = Math.cos(G.ship.a), ny = Math.sin(G.ship.a);
+    G.bullets.push({
+      x: G.ship.x + nx * G.ship.r, y: G.ship.y + ny * G.ship.r,
+      vx: G.ship.vx + nx * 520 * U, vy: G.ship.vy + ny * 520 * U,
+      life: 0.85, r: 3 * U
+    });
+    Audio.fire();
+  }
+
+  function hyperspace() {
+    if (G.jumpCd > 0) return;
+    G.jumpCd = 1.4;
+    G.ship.x = rand(40 * U, W - 40 * U);
+    G.ship.y = rand(40 * U, H - 40 * U);
+    G.ship.vx = 0; G.ship.vy = 0;
+    G.invuln = Math.max(G.invuln, 1.0);
+    spawnParticles(G.ship.x, G.ship.y, 10, "#7fe9ff");
+  }
+
+  function spawnParticles(x, y, n, color) {
+    for (var i = 0; i < n; i++) {
+      var a = rand(0, Math.PI * 2), s = rand(40, 220) * U;
+      G.particles.push({ x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.3, 0.7), max: 0.7, color: color, r: rand(1.5, 3.5) * U });
+    }
+  }
+
+  function killAsteroid(idx) {
+    var a = G.asteroids[idx];
+    spawnParticles(a.x, a.y, a.size === 3 ? 16 : a.size === 2 ? 11 : 7, "#ffd9a0");
+    Audio.boom(a.size);
+    // 连击
+    G.combo++; G.comboT = 2.5;
+    var mult = Math.min(1 + Math.floor(G.combo / 2), 5);
+    var base = a.size === 3 ? 20 : a.size === 2 ? 50 : 100;
+    var gain = base * mult;
+    G.score += gain;
+    G.popups.push({ x: a.x, y: a.y, text: (mult > 1 ? "x" + mult + " " : "") + "+" + gain, life: 0.9 });
+    // 分裂
+    if (a.size > 1) {
+      var ns = a.size - 1;
+      for (var k = 0; k < 2; k++) {
+        var sp = (ns === 2 ? 86 : 112) * U * (1 + (G.wave - 1) * 0.06);
+        var dir = rand(0, Math.PI * 2);
+        var child = makeAsteroid(a.x, a.y, ns, { x: Math.cos(dir) * sp + a.vx * 0.3, y: Math.sin(dir) * sp + a.vy * 0.3 });
+        G.asteroids.push(child);
+      }
+    }
+    G.asteroids.splice(idx, 1);
+  }
+
+  function die() {
+    G.lives--;
+    Audio.death();
+    G.shake = 0.5;
+    spawnParticles(G.ship.x, G.ship.y, 22, "#ff9a7a");
+    G.combo = 0;
+    if (G.lives <= 0) {
+      G.state = "over";
+      if (G.score > G.best) { G.best = G.score; try { localStorage.setItem("asteroids_best", String(G.best)); } catch (e) {} }
+    } else {
+      G.ship = newShip();
+      G.invuln = 2.2;
+    }
+  }
+
+  // ---------- 更新 ----------
+  function update(dt) {
+    G.t += dt;
+    // 星空闪烁
+    for (var i = 0; i < stars.length; i++) stars[i].tw += dt * 2;
+    // 粒子
+    for (var p = G.particles.length - 1; p >= 0; p--) {
+      var pt = G.particles[p];
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vx *= 0.96; pt.vy *= 0.96; pt.life -= dt;
+      if (pt.life <= 0) G.particles.splice(p, 1);
+    }
+    for (var q = G.popups.length - 1; q >= 0; q--) { G.popups[q].y -= 24 * U * dt; G.popups[q].life -= dt; if (G.popups[q].life <= 0) G.popups.splice(q, 1); }
+    if (G.shake > 0) G.shake = Math.max(0, G.shake - dt);
+    if (G.waveBanner > 0) G.waveBanner = Math.max(0, G.waveBanner - dt);
+    if (G.invuln > 0) G.invuln = Math.max(0, G.invuln - dt);
+    if (G.fireCd > 0) G.fireCd -= dt;
+    if (G.jumpCd > 0) G.jumpCd -= dt;
+    if (G.comboT > 0) { G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; }
+
+    if (G.state !== "playing") return;
+
+    var sh = G.ship;
+    // 操控
+    var rot = 3.4 * dt;
+    if (input.left) sh.a -= rot;
+    if (input.right) sh.a += rot;
+    if (input.thrust) {
+      sh.vx += Math.cos(sh.a) * 420 * U * dt;
+      sh.vy += Math.sin(sh.a) * 420 * U * dt;
+      if (Math.random() < 0.6) spawnParticles(sh.x - Math.cos(sh.a) * sh.r, sh.y - Math.sin(sh.a) * sh.r, 1, "#9fe8ff");
+      Audio.setThrust(true);
+    } else {
+      Audio.setThrust(false);
+    }
+    // 阻尼+限速
+    var damp = Math.pow(0.86, dt);
+    sh.vx *= damp; sh.vy *= damp;
+    var sp = Math.hypot(sh.vx, sh.vy), maxsp = 380 * U;
+    if (sp > maxsp) { sh.vx = sh.vx / sp * maxsp; sh.vy = sh.vy / sp * maxsp; }
+    sh.x += sh.vx * dt; sh.y += sh.vy * dt;
+    wrap(sh);
+
+    if (input.fire) fire();
+
+    // 子弹
+    for (var b = G.bullets.length - 1; b >= 0; b--) {
+      var bl = G.bullets[b];
+      bl.x += bl.vx * dt; bl.y += bl.vy * dt; bl.life -= dt;
+      wrap(bl);
+      if (bl.life <= 0) { G.bullets.splice(b, 1); continue; }
+      // 命中星石
+      for (var ai = G.asteroids.length - 1; ai >= 0; ai--) {
+        var a = G.asteroids[ai];
+        if (dist2(bl.x, bl.y, a.x, a.y) < (a.r + bl.r) * (a.r + bl.r)) {
+          G.bullets.splice(b, 1);
+          killAsteroid(ai);
+          break;
+        }
+      }
+    }
+
+    // 星石移动 + 撞船
+    for (var k = 0; k < G.asteroids.length; k++) {
+      var ast = G.asteroids[k];
+      ast.x += ast.vx * dt; ast.y += ast.vy * dt; ast.rot += ast.spin * dt;
+      wrap(ast);
+      if (G.invuln <= 0 && dist2(sh.x, sh.y, ast.x, ast.y) < (ast.r + sh.r * 0.8) * (ast.r + sh.r * 0.8)) {
+        die();
+        break;
+      }
+    }
+
+    // 清波
+    if (G.asteroids.length === 0 && G.waveBanner <= 0) {
+      spawnWave();
+    }
+  }
+
+  // ---------- 渲染 ----------
+  function drawShip(s) {
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.a);
+    var blink = G.invuln > 0 && (Math.floor(G.t * 12) % 2 === 0);
+    ctx.globalAlpha = blink ? 0.35 : 1;
+    ctx.strokeStyle = "#7fe9ff";
+    ctx.fillStyle = "rgba(127,233,255,0.18)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(s.r, 0);
+    ctx.lineTo(-s.r * 0.7, s.r * 0.7);
+    ctx.lineTo(-s.r * 0.4, 0);
+    ctx.lineTo(-s.r * 0.7, -s.r * 0.7);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawAsteroid(a) {
+    ctx.save();
+    ctx.translate(a.x, a.y);
+    ctx.rotate(a.rot);
+    ctx.strokeStyle = "#b9c6e6";
+    ctx.fillStyle = "rgba(60,72,110,0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (var i = 0; i < a.verts.length; i++) {
+      var v = a.verts[i];
+      if (i === 0) ctx.moveTo(v.x, v.y); else ctx.lineTo(v.x, v.y);
+    }
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    // 背景
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#070a16"); g.addColorStop(1, "#04050c");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // 星空
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      ctx.globalAlpha = s.b * (0.6 + 0.4 * Math.sin(s.tw));
+      ctx.fillStyle = "#cfe6ff";
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.save();
+    if (G.shake > 0) {
+      var m = G.shake * 10;
+      ctx.translate(rand(-m, m), rand(-m, m));
+    }
+
+    // 粒子
+    for (var p = 0; p < G.particles.length; p++) {
+      var pt = G.particles[p];
+      ctx.globalAlpha = clamp(pt.life / pt.max, 0, 1);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 星石
+    for (var k = 0; k < G.asteroids.length; k++) drawAsteroid(G.asteroids[k]);
+
+    // 子弹
+    ctx.fillStyle = "#fff6c8";
+    ctx.shadowColor = "#ffd86b"; ctx.shadowBlur = 8;
+    for (var b = 0; b < G.bullets.length; b++) {
+      var bl = G.bullets[b];
+      ctx.beginPath(); ctx.arc(bl.x, bl.y, bl.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+
+    // 飞船
+    if (G.state === "playing" && G.ship) drawShip(G.ship);
+    ctx.restore();
+
+    // 飘字
+    ctx.textAlign = "center";
+    for (var q = 0; q < G.popups.length; q++) {
+      var pu = G.popups[q];
+      ctx.globalAlpha = clamp(pu.life / 0.9, 0, 1);
+      ctx.fillStyle = "#ffe7a8"; ctx.font = "bold " + (16 * U) + "px sans-serif";
+      ctx.fillText(pu.text, pu.x, pu.y);
+    }
+    ctx.globalAlpha = 1;
+
+    drawHUD();
+    drawOverlays();
+  }
+
+  function drawHUD() {
+    ctx.fillStyle = "#cfe9ff";
+    ctx.textAlign = "left";
+    ctx.font = "bold " + (18 * U) + "px sans-serif";
+    ctx.fillText("分数 " + G.score, 16, 30 * U);
+    ctx.font = (13 * U) + "px sans-serif";
+    ctx.fillStyle = "#7fa8d8";
+    ctx.fillText("最佳 " + G.best, 16, 50 * U);
+    // 命数
+    for (var i = 0; i < G.lives; i++) {
+      var x = 16 + i * 22 * U, y = 66 * U;
+      ctx.save(); ctx.translate(x, y); ctx.strokeStyle = "#7fe9ff"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(8 * U, 0); ctx.lineTo(-5 * U, 6 * U); ctx.lineTo(-3 * U, 0); ctx.lineTo(-5 * U, -6 * U); ctx.closePath(); ctx.stroke();
+      ctx.restore();
+    }
+    // 波次
+    ctx.textAlign = "center"; ctx.fillStyle = "#bfeaff"; ctx.font = "bold " + (16 * U) + "px sans-serif";
+    ctx.fillText("第 " + G.wave + " 波", W / 2, 30 * U);
+    if (G.combo >= 2) {
+      ctx.fillStyle = "#ffd27a"; ctx.font = "bold " + (13 * U) + "px sans-serif";
+      ctx.fillText("连击 x" + Math.min(1 + Math.floor(G.combo / 2), 5), W / 2, 50 * U);
+    }
+    // 波次横幅
+    if (G.waveBanner > 0) {
+      ctx.globalAlpha = clamp(G.waveBanner, 0, 1);
+      ctx.fillStyle = "#eaf6ff"; ctx.font = "bold " + (34 * U) + "px sans-serif";
+      ctx.fillText("第 " + G.wave + " 波", W / 2, H / 2 - 30 * U);
+      ctx.globalAlpha = 1;
+    }
+    // 静音图标（桌面也画，移动端另有按钮）
+    ctx.textAlign = "right"; ctx.fillStyle = "#9fc7ef"; ctx.font = (18 * U) + "px sans-serif";
+    ctx.fillText(Audio.isMuted() ? "♪̶" : "♪", W - 16, 30 * U);
+  }
+
+  function drawOverlays() {
+    if (G.state === "menu") {
+      dim();
+      ctx.textAlign = "center"; ctx.fillStyle = "#eaf6ff";
+      ctx.font = "bold " + (40 * U) + "px sans-serif";
+      ctx.fillText("星石 · 碎光", W / 2, H / 2 - 60 * U);
+      ctx.font = (16 * U) + "px sans-serif"; ctx.fillStyle = "#bfe0ff";
+      ctx.fillText("驾驶飞船，把坠落的星石一块块击碎", W / 2, H / 2 - 18 * U);
+      ctx.fillStyle = "#88b6e6"; ctx.font = (13 * U) + "px sans-serif";
+      ctx.fillText("桌面：← → 转向  ↑ 推进  空格 发射  Shift 跃迁", W / 2, H / 2 + 14 * U);
+      ctx.fillText("移动：左摇杆推进转向  右下发射  跃迁按钮随机传送", W / 2, H / 2 + 38 * U);
+      pulse("点按开始", H / 2 + 86 * U);
+    } else if (G.state === "over") {
+      dim();
+      ctx.textAlign = "center"; ctx.fillStyle = "#ffd2c2";
+      ctx.font = "bold " + (38 * U) + "px sans-serif";
+      ctx.fillText("星石散尽", W / 2, H / 2 - 50 * U);
+      ctx.fillStyle = "#eaf6ff"; ctx.font = "bold " + (22 * U) + "px sans-serif";
+      ctx.fillText("本局 " + G.score + "　最佳 " + G.best, W / 2, H / 2 - 6 * U);
+      ctx.fillStyle = "#bfe0ff"; ctx.font = (14 * U) + "px sans-serif";
+      ctx.fillText("清到第 " + G.wave + " 波", W / 2, H / 2 + 22 * U);
+      pulse("点按再来一局", H / 2 + 74 * U);
+    }
+  }
+
+  function dim() {
+    ctx.fillStyle = "rgba(3,5,12,0.66)";
+    ctx.fillRect(0, 0, W, H);
+  }
+  function pulse(txt, y) {
+    var a = 0.6 + 0.4 * Math.sin(G.t * 3);
+    ctx.globalAlpha = a; ctx.fillStyle = "#9fe8ff"; ctx.font = "bold " + (18 * U) + "px sans-serif";
+    ctx.textAlign = "center"; ctx.fillText(txt, W / 2, y); ctx.globalAlpha = 1;
+  }
+
+  // ---------- 主循环 ----------
+  var last = 0;
+  function step(dt) {
+    if (dt > 0.05) dt = 0.05; // 防穿透
+    update(dt);
+    render();
+  }
+  function loop(ts) {
+    var dt = last ? (ts - last) / 1000 : 0.016;
+    last = ts;
+    step(dt);
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- 输入 ----------
+  window.addEventListener("keydown", function (e) {
+    if (G.state === "menu" || G.state === "over") { if (e.key === " " || e.key === "Enter") startGame(); return; }
+    switch (e.key) {
+      case "ArrowLeft": case "a": case "A": input.left = true; break;
+      case "ArrowRight": case "d": case "D": input.right = true; break;
+      case "ArrowUp": case "w": case "W": input.thrust = true; break;
+      case " ": input.fire = true; e.preventDefault(); break;
+      case "Shift": hyperspace(); break;
+    }
+  });
+  window.addEventListener("keyup", function (e) {
+    switch (e.key) {
+      case "ArrowLeft": case "a": case "A": input.left = false; break;
+      case "ArrowRight": case "d": case "D": input.right = false; break;
+      case "ArrowUp": case "w": case "W": input.thrust = false; break;
+      case " ": input.fire = false; break;
+    }
+  });
+  canvas.addEventListener("pointerdown", function (e) {
+    if (G.state === "menu" || G.state === "over") { startGame(); }
+  });
+
+  // 静音按钮
+  var muteBtn = document.getElementById("mute");
+  muteBtn.addEventListener("pointerdown", function (e) {
+    e.stopPropagation();
+    Audio.setMuted(!Audio.isMuted());
+    muteBtn.textContent = Audio.isMuted() ? "♪̶" : "♪";
+  });
+
+  // 移动端控件
+  var joy = document.getElementById("joy"), nub = document.getElementById("nub");
+  var joyActive = false, joyId = -1, joyCx = 0, joyCy = 0;
+  function joyStart(e) {
+    e.stopPropagation();
+    if (G.state !== "playing") { startGame(); return; }
+    try { joy.setPointerCapture(e.pointerId); } catch (err) {}
+    joyActive = true; joyId = e.pointerId;
+    var r = joy.getBoundingClientRect();
+    joyCx = r.left + r.width / 2; joyCy = r.top + r.height / 2;
+    joyMove(e);
+  }
+  function joyMove(e) {
+    if (!joyActive || e.pointerId !== joyId) return;
+    e.stopPropagation();
+    var dx = e.clientX - joyCx, dy = e.clientY - joyCy;
+    var max = 42, d = Math.hypot(dx, dy);
+    var nx = dx, ny = dy;
+    if (d > max) { nx = dx / d * max; ny = dy / d * max; }
+    nub.style.left = (38 + nx) + "px"; nub.style.top = (38 + ny) + "px";
+    if (d > 10) {
+      input.thrust = true;
+      var desired = Math.atan2(dy, dx);
+      var diff = angNorm(desired - G.ship.a);
+      input.left = diff < -0.05; input.right = diff > 0.05;
+    } else { input.thrust = false; input.left = false; input.right = false; }
+  }
+  function joyEnd(e) {
+    if (e.pointerId !== joyId) return;
+    joyActive = false; joyId = -1; nub.style.left = "38px"; nub.style.top = "38px";
+    input.thrust = false; input.left = false; input.right = false;
+  }
+  joy.addEventListener("pointerdown", joyStart);
+  joy.addEventListener("pointermove", joyMove);
+  window.addEventListener("pointerup", joyEnd);
+  window.addEventListener("pointercancel", joyEnd);
+
+  var fireBtn = document.getElementById("fire");
+  fireBtn.addEventListener("pointerdown", function (e) {
+    e.stopPropagation();
+    if (G.state !== "playing") { startGame(); return; }
+    input.fire = true;
+  });
+  window.addEventListener("pointerup", function () { input.fire = false; });
+  fireBtn.addEventListener("pointerup", function (e) { e.stopPropagation(); input.fire = false; });
+
+  var jumpBtn = document.getElementById("jump");
+  jumpBtn.addEventListener("pointerdown", function (e) {
+    e.stopPropagation();
+    if (G.state !== "playing") { startGame(); return; }
+    hyperspace();
+  });
+
+  // 触屏检测：显示控件
+  if ("ontouchstart" in window || (navigator.maxTouchPoints || 0) > 0) {
+    document.body.classList.add("touch");
+  }
+
+  window.addEventListener("resize", resize);
+
+  // ---------- 启动 ----------
+  resize();
+  requestAnimationFrame(loop);
+
+  // 暴露测试钩子
+  window.__GAME = {
+    start: startGame,
+    tick: function (dtMs) { step(dtMs / 1000); },
+    setState: function (s) { G.state = s; },
+    setInput: function (k, v) { input[k] = v; },
+    setMuted: function (m) { Audio.setMuted(m); },
+    getState: function () {
+      return {
+        state: G.state, score: G.score, best: G.best, lives: G.lives, wave: G.wave,
+        asteroids: G.asteroids.length, bullets: G.bullets.length,
+        ship: G.ship ? { x: G.ship.x, y: G.ship.y, vx: G.ship.vx, vy: G.ship.vy, a: G.ship.a } : null,
+        combo: G.combo, particles: G.particles.length
+      };
+    }
+  };
+})();
+</script>
+</body>
+</html>

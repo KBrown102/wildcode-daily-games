@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>星 · 作伴</title>
+<style>
+  html,body{margin:0;height:100%;background:#04060e;overflow:hidden;
+    font-family:"Songti SC","STSong","Noto Serif SC",ui-serif,Georgia,serif;
+    -webkit-tap-highlight-color:transparent;user-select:none;}
+  #wrap{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;}
+  .ui{position:fixed;color:rgba(220,228,245,0.62);pointer-events:none;
+    letter-spacing:.04em;font-weight:400;z-index:2;}
+  #title{top:22px;left:24px;font-size:15px;}
+  #title small{display:block;font-size:10.5px;color:rgba(200,212,235,0.40);
+    margin-top:6px;letter-spacing:.18em;font-family:ui-sans-serif,system-ui,sans-serif;}
+  #hint{top:22px;right:24px;font-size:11.5px;color:rgba(200,212,235,0.40);
+    text-align:right;max-width:48vw;line-height:1.75;}
+  #count{bottom:22px;left:24px;font-size:12px;color:rgba(210,220,240,0.55);}
+  #count b{font-weight:400;color:rgba(255,224,170,0.82);font-size:15px;margin:0 4px;}
+  #sound{top:20px;right:22px;font-size:18px;color:rgba(210,220,240,0.48);
+    pointer-events:auto;cursor:pointer;transition:color .4s;}
+  #sound:hover{color:rgba(255,224,170,0.85);}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+</div>
+<div id="title" class="ui">星 · 作伴<small>STILL NIGHT, QUIET COMPANY</small></div>
+<div id="hint" class="ui">轻点夜空，放下一点光<br>那些漂着的小光，会慢慢靠过来</div>
+<div id="count" class="ui">此刻陪着你的光<b id="cnum">0</b></div>
+<div id="sound" class="ui">🔇</div>
+<script>
+(function(){
+  "use strict";
+  const canvas=document.getElementById('c');
+  const ctx=canvas.getContext('2d');
+  const cnumEl=document.getElementById('cnum');
+  const soundEl=document.getElementById('sound');
+
+  let W=0,H=0,dpr=1;
+  const rnd=(a,b)=>a+Math.random()*(b-a);
+  const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  const dist2=(x1,y1,x2,y2)=>{const dx=x2-x1,dy=y2-y1;return dx*dx+dy*dy;};
+
+  let bgStars=[], wanderers=[], anchors=[], hills=[];
+  let restingCount=0;
+  let lastSow=0;
+  let t0=performance.now();
+
+  function resize(){
+    dpr=Math.min(window.devicePixelRatio||1,2);
+    W=window.innerWidth; H=window.innerHeight;
+    canvas.width=Math.round(W*dpr);
+    canvas.height=Math.round(H*dpr);
+    canvas.style.width=W+'px';
+    canvas.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    buildScene();
+  }
+
+  function buildScene(){
+    bgStars=[];
+    const n=Math.round((W*H)/9500);
+    for(let i=0;i<n;i++){
+      bgStars.push({
+        x:Math.random()*W, y:Math.random()*H*0.80,
+        r:rnd(0.4,1.3), ph:rnd(0,Math.PI*2), sp:rnd(0.4,1.4),
+        a:rnd(0.14,0.5)
+      });
+    }
+    hills=[];
+    const segs=6;
+    for(let i=0;i<=segs;i++){
+      hills.push({ x:(W/segs)*i, y:H*0.92-rnd(0,H*0.05) });
+    }
+  }
+
+  function spawnWanderer(fromEdge){
+    let x,y;
+    if(fromEdge){
+      const side=Math.random()<0.5?0:1;
+      x=side?-24:W+24;
+      y=rnd(H*0.14,H*0.68);
+    }else{
+      x=rnd(W*0.12,W*0.88);
+      y=rnd(H*0.12,H*0.68);
+    }
+    wanderers.push({
+      x:x, y:y,
+      vx:rnd(-0.14,0.14), vy:rnd(-0.12,0.12),
+      r:rnd(1.7,3.0),
+      ph:rnd(0,Math.PI*2),
+      flick:rnd(0.6,1),
+      warm:0,
+      state:'wander',
+      ax:0, ay:0, rx:0, ry:0,
+      bob:rnd(0,Math.PI*2)
+    });
+  }
+
+  function addAnchor(x,y){
+    anchors.push({ x:x, y:y, ph:rnd(0,Math.PI*2), pulse:1 });
+    playPlace();
+  }
+
+  function nearestAnchor(x,y){
+    let best=null,bd=1e9;
+    for(let i=0;i<anchors.length;i++){
+      const a=anchors[i];
+      const d2=dist2(x,y,a.x,a.y);
+      if(d2<bd){bd=d2;best=a;}
+    }
+    return best;
+  }
+
+  function update(now){
+    const ATTR=300, ATTR2=ATTR*ATTR;
+    for(let i=0;i<wanderers.length;i++){
+      const w=wanderers[i];
+      if(w.state==='rest'){
+        w.bob+=0.01;
+        const tx=w.ax+w.rx+Math.cos(w.bob*0.8)*6;
+        const ty=w.ay+w.ry+Math.sin(w.bob*1.1)*5;
+        w.x=lerp(w.x,tx,0.06);
+        w.y=lerp(w.y,ty,0.06);
+        w.warm=lerp(w.warm,1,0.02);
+        continue;
+      }
+      w.vx+=rnd(-0.01,0.01);
+      w.vy+=rnd(-0.01,0.01);
+      w.vx=clamp(w.vx,-0.25,0.25);
+      w.vy=clamp(w.vy,-0.22,0.22);
+      w.x+=w.vx; w.y+=w.vy;
+      if(w.x<-30)w.x=W+30;
+      if(w.x>W+30)w.x=-30;
+      if(w.y<-30)w.y=H*0.8;
+      if(w.y>H*0.82)w.y=-30;
+      w.flick=clamp(w.flick+rnd(-0.02,0.02),0.4,1);
+      let best=null,bd=1e9;
+      for(let j=0;j<anchors.length;j++){
+        const a=anchors[j];
+        const d2=dist2(w.x,w.y,a.x,a.y);
+        if(d2<bd){bd=d2;best=a;}
+      }
+      if(best && bd<ATTR2){
+        const d=Math.sqrt(bd);
+        const ang=Math.atan2(best.y-w.y,best.x-w.x);
+        w.vx=lerp(w.vx,Math.cos(ang)*0.5,0.04);
+        w.vy=lerp(w.vy,Math.sin(ang)*0.5,0.04);
+        if(d<34){
+          w.state='rest';
+          w.ax=best.x; w.ay=best.y;
+          w.rx=rnd(-18,18); w.ry=rnd(-12,12);
+          restingCount++;
+          cnumEl.textContent=restingCount;
+          playSettle();
+        }
+      }
+    }
+    if(wanderers.length<16 && Math.random()<0.004){
+      spawnWanderer(true);
+    }
+    for(let i=0;i<anchors.length;i++){
+      anchors[i].pulse=lerp(anchors[i].pulse,0,0.05);
+    }
+  }
+
+  function drawGlow(x,y,r,rgb,a){
+    const g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,'rgba('+rgb+','+a.toFixed(3)+')');
+    g.addColorStop(1,'rgba('+rgb+',0)');
+    ctx.fillStyle=g;
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  function drawHills(){
+    if(!hills.length)return;
+    ctx.beginPath();
+    ctx.moveTo(0,H);
+    ctx.lineTo(hills[0].x,hills[0].y);
+    for(let i=1;i<hills.length;i++){
+      const xc=(hills[i-1].x+hills[i].x)/2;
+      const yc=(hills[i-1].y+hills[i].y)/2;
+      ctx.quadraticCurveTo(hills[i-1].x,hills[i-1].y,xc,yc);
+    }
+    ctx.lineTo(hills[hills.length-1].x,hills[hills.length-1].y);
+    ctx.lineTo(W,H);
+    ctx.closePath();
+    const hg=ctx.createLinearGradient(0,H*0.8,0,H);
+    hg.addColorStop(0,'rgba(10,14,30,0)');
+    hg.addColorStop(1,'rgba(6,9,20,0.92)');
+    ctx.fillStyle=hg;
+    ctx.fill();
+  }
+
+  function draw(now){
+    const t=(now-t0)/1000;
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#0a0f22');
+    g.addColorStop(0.55,'#070b18');
+    g.addColorStop(1,'#04060e');
+    ctx.fillStyle=g;
+    ctx.fillRect(0,0,W,H);
+
+    const mg=ctx.createRadialGradient(W*0.82,H*0.16,4,W*0.82,H*0.16,160);
+    mg.addColorStop(0,'rgba(220,230,255,0.10)');
+    mg.addColorStop(1,'rgba(220,230,255,0)');
+    ctx.fillStyle=mg;
+    ctx.fillRect(0,0,W,H);
+
+    for(let i=0;i<bgStars.length;i++){
+      const s=bgStars[i];
+      const a=s.a*(0.5+0.5*Math.sin(t*s.sp+s.ph));
+      ctx.globalAlpha=a;
+      ctx.fillStyle='#dfe7ff';
+      ctx.beginPath();
+      ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha=1;
+
+    drawHills();
+
+    ctx.lineCap='round';
+    for(let i=0;i<wanderers.length;i++){
+      const w=wanderers[i];
+      if(w.state!=='rest')continue;
+      const a=nearestAnchor(w.x,w.y);
+      if(!a)continue;
+      const d=Math.sqrt(dist2(w.x,w.y,a.x,a.y));
+      const al=clamp(1-d/60,0,1)*0.5*w.warm;
+      if(al<=0.01)continue;
+      ctx.strokeStyle='rgba(255,210,150,'+al.toFixed(3)+')';
+      ctx.lineWidth=1;
+      ctx.beginPath();
+      ctx.moveTo(w.x,w.y);
+      ctx.lineTo(a.x,a.y);
+      ctx.stroke();
+    }
+
+    for(let i=0;i<anchors.length;i++){
+      const a=anchors[i];
+      drawGlow(a.x,a.y,26+a.pulse*16,'255,224,170',0.9);
+      ctx.fillStyle='rgba(255,240,210,0.95)';
+      ctx.beginPath();
+      ctx.arc(a.x,a.y,2.4,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    for(let i=0;i<wanderers.length;i++){
+      const w=wanderers[i];
+      const warm=w.warm;
+      const cr=Math.round(lerp(180,255,warm));
+      const cg=Math.round(lerp(205,224,warm));
+      const cb=Math.round(lerp(255,170,warm));
+      const bright=lerp(0.5,1,warm)*w.flick;
+      const rr=w.r*lerp(0.85,1.15,warm);
+      drawGlow(w.x,w.y,12+rr*2,cr+','+cg+','+cb,0.5*bright);
+      ctx.fillStyle='rgba('+cr+','+cg+','+cb+','+bright.toFixed(3)+')';
+      ctx.beginPath();
+      ctx.arc(w.x,w.y,rr,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    if(anchors.length){
+      let cx=0,cy=0;
+      for(let i=0;i<anchors.length;i++){cx+=anchors[i].x;cy+=anchors[i].y;}
+      cx/=anchors.length; cy/=anchors.length;
+      const wa=Math.min(restingCount*0.006,0.10);
+      const wg=ctx.createRadialGradient(cx,cy,10,cx,cy,Math.max(W,H)*0.6);
+      wg.addColorStop(0,'rgba(255,210,150,'+wa.toFixed(3)+')');
+      wg.addColorStop(1,'rgba(255,210,150,0)');
+      ctx.fillStyle=wg;
+      ctx.fillRect(0,0,W,H);
+    }
+  }
+
+  function frame(now){
+    update(now);
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+
+  /* ---- 指针交互 ---- */
+  function pointerPos(e){
+    const rect=canvas.getBoundingClientRect();
+    const cx=(e.clientX!=null?e.clientX:0)-rect.left;
+    const cy=(e.clientY!=null?e.clientY:0)-rect.top;
+    return {x:cx,y:cy};
+  }
+  let pressing=false;
+  function onDown(e){
+    if(e.preventDefault)e.preventDefault();
+    ensureAudio();
+    pressing=true;
+    lastSow=0;
+    const p=pointerPos(e);
+    addAnchor(p.x,p.y);
+  }
+  function onMove(e){
+    if(!pressing)return;
+    if(e.preventDefault)e.preventDefault();
+    const now=performance.now();
+    if(now-lastSow>150){
+      lastSow=now;
+      const p=pointerPos(e);
+      addAnchor(p.x,p.y);
+    }
+  }
+  function onUp(){ pressing=false; }
+  canvas.addEventListener('pointerdown',onDown);
+  canvas.addEventListener('pointermove',onMove);
+  window.addEventListener('pointerup',onUp);
+
+  /* ---- 极轻环境音（默认静音） ---- */
+  let actx=null, master=null, ambient=null, soundOn=false;
+  function ensureAudio(){
+    if(actx){ if(actx.state==='suspended')actx.resume(); return; }
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      master=actx.createGain();
+      master.gain.value=0;
+      master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function playPlace(){
+    if(!actx||!soundOn)return;
+    const t=actx.currentTime;
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(330,t);
+    o.frequency.exponentialRampToValueAtTime(220,t+0.5);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.12,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+1.0);
+  }
+  function playSettle(){
+    if(!actx||!soundOn)return;
+    const t=actx.currentTime;
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(660,t);
+    o.frequency.exponentialRampToValueAtTime(880,t+0.4);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.09,t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+1.5);
+  }
+  function startAmbient(){
+    if(!actx||ambient)return;
+    const buf=actx.createBuffer(1,actx.sampleRate*2,actx.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+    const src=actx.createBufferSource();
+    src.buffer=buf; src.loop=true;
+    const bp=actx.createBiquadFilter();
+    bp.type='bandpass'; bp.frequency.value=480; bp.Q.value=0.7;
+    const g=actx.createGain(); g.gain.value=0.05;
+    const lfo=actx.createOscillator(); lfo.frequency.value=0.07;
+    const lfoG=actx.createGain(); lfoG.gain.value=180;
+    lfo.connect(lfoG); lfoG.connect(bp.frequency);
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(); lfo.start();
+    ambient={src:src,lfo:lfo,g:g};
+  }
+  function toggleSound(){
+    ensureAudio();
+    if(!actx)return;
+    soundOn=!soundOn;
+    const t=actx.currentTime;
+    master.gain.cancelScheduledValues(t);
+    master.gain.linearRampToValueAtTime(soundOn?0.6:0.0,t+0.6);
+    if(soundOn)startAmbient();
+    soundEl.textContent=soundOn?'🔊':'🔇';
+  }
+  soundEl.addEventListener('click',toggleSound);
+
+  window.addEventListener('resize',resize);
+  resize();
+  for(let i=0;i<16;i++)spawnWanderer(false);
+  cnumEl.textContent=0;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

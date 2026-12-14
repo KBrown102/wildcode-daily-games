@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>金缮 · 缝光</title>
+<style>
+  :root{
+    --ink: #6b5d4a;
+    --soft: #94876f;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ width:100%; height:100%; overflow:hidden;
+    background:#e7ddca; }
+  body{
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  #stage{ position:fixed; inset:0; display:block; cursor:crosshair; }
+
+  /* 角落文案 */
+  #poem{
+    position:fixed; left:50%; bottom:7%; transform:translateX(-50%);
+    color:var(--soft); font-size:15px; letter-spacing:.18em; font-weight:400;
+    text-align:center; line-height:2.0; pointer-events:none;
+    text-shadow:0 1px 12px rgba(255,255,255,.55);
+    opacity:0; transition:opacity 2.6s ease; white-space:nowrap;
+  }
+  #poem.show{ opacity:.92; }
+
+  /* 开场标题 */
+  #intro{
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:20px;
+    background:rgba(231,221,202,0); pointer-events:none; z-index:6;
+    transition:opacity 1.8s ease;
+  }
+  #intro h1{
+    color:#5d5040; font-size:30px; font-weight:500; letter-spacing:.36em;
+    text-shadow:0 2px 16px rgba(255,255,255,.6);
+  }
+  #intro p{
+    color:var(--soft); font-size:14px; letter-spacing:.2em;
+    text-shadow:0 1px 10px rgba(255,255,255,.6);
+  }
+  #intro.hide{ opacity:0; }
+
+  /* 右下角声音控件 */
+  #tools{
+    position:fixed; right:18px; bottom:18px; z-index:8;
+    display:flex; gap:10px; align-items:center;
+  }
+  .btn{
+    width:42px; height:42px; border-radius:50%;
+    background:rgba(255,255,255,.4); backdrop-filter:blur(6px);
+    border:1px solid rgba(255,255,255,.55);
+    display:flex; align-items:center; justify-content:center;
+    color:#5d5040; font-size:17px; cursor:pointer;
+    transition:background .3s, transform .2s; pointer-events:auto;
+  }
+  .btn:hover{ background:rgba(255,255,255,.6); transform:translateY(-1px); }
+  .btn:active{ transform:scale(.92); }
+
+  /* 左上：缝金进度 */
+  #counter{
+    position:fixed; left:20px; top:18px; z-index:7;
+    color:var(--soft); font-size:13px; letter-spacing:.14em;
+    text-shadow:0 1px 10px rgba(255,255,255,.6); pointer-events:none;
+    opacity:0; transition:opacity 1.6s ease;
+  }
+  #counter.show{ opacity:.82; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="counter"></div>
+
+<div id="intro">
+  <h1>金缮 · 缝光</h1>
+  <p>沿着裂痕，轻轻描一笔金</p>
+</div>
+
+<div id="poem"></div>
+
+<div id="tools">
+  <div class="btn" id="sound" title="声音">🔈</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var stage = document.getElementById('stage');
+  var ctx = stage.getContext('2d');
+  var counterEl = document.getElementById('counter');
+  var introEl = document.getElementById('intro');
+  var poemEl = document.getElementById('poem');
+  var soundBtn = document.getElementById('sound');
+
+  var W = 0, H = 0, DPR = 1;
+  var bg = document.createElement('canvas');
+  var bctx = bg.getContext('2d');
+
+  // 碗几何
+  var C = { x:0, y:0 }, R = 0;
+  var cracks = [];          // 每条裂缝 = 采样点数组 {x,y,g,sounded}
+  var totalCracks = 0;
+  var motes = [];           // 金粉微粒
+  var complete = false;
+  var started = false;
+  var t0 = 0;
+  var lastNote = 0;
+
+  var pointer = { x:-999, y:-999, down:false, over:false };
+  var touchMode = false;
+
+  var soundOn = false;
+  var audioCtx = null;
+
+  function rgba(r,g,b,a){ return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')'; }
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    [stage, bg].forEach(function(c){
+      c.width = Math.floor(W * DPR);
+      c.height = Math.floor(H * DPR);
+    });
+    stage.style.width = W + 'px';
+    stage.style.height = H + 'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    bctx.setTransform(DPR,0,0,DPR,0,0);
+    C.x = W * 0.5;
+    C.y = H * 0.53;
+    R = Math.min(W, H) * 0.34;
+    buildBg();
+    buildCracks();
+  }
+
+  // ---------- 静态背景（暖纸 + 暗角）----------
+  function buildBg(){
+    var g = bctx.createRadialGradient(W*0.5, H*0.46, Math.min(W,H)*0.1, W*0.5, H*0.5, Math.max(W,H)*0.72);
+    g.addColorStop(0, '#efe7d6');
+    g.addColorStop(0.6, '#e7ddca');
+    g.addColorStop(1, '#d4c8b0');
+    bctx.fillStyle = g;
+    bctx.fillRect(0,0,W,H);
+    // 桌面一道极淡的水平光，托住碗
+    var table = bctx.createLinearGradient(0, C.y + R*0.7, 0, H);
+    table.addColorStop(0, rgba(120,104,80,0));
+    table.addColorStop(1, rgba(110,94,70,0.10));
+    bctx.fillStyle = table;
+    bctx.fillRect(0, C.y + R*0.7, W, H - (C.y + R*0.7));
+  }
+
+  // ---------- 裂缝几何 ----------
+  function makeRadialCrack(angle){
+    var pts = [];
+    var steps = 46;
+    for(var i=0;i<=steps;i++){
+      var f = i / steps;
+      var r = 9 + f * (R * 1.0);
+      var nx = Math.cos(angle + Math.PI/2), ny = Math.sin(angle + Math.PI/2);
+      var off = (Math.sin(f*7 + angle*3)*0.5 + Math.sin(f*13 + angle)*0.5) * (R*0.05) * f;
+      var x = C.x + Math.cos(angle)*r + nx*off;
+      var y = C.y + Math.sin(angle)*r*0.86 + ny*off*0.86;
+      pts.push({ x:x, y:y, g:0, sounded:false });
+    }
+    return pts;
+  }
+  function makeRingCrack(){
+    var pts = [];
+    var steps = 66;
+    var rr = R * 0.5;
+    for(var i=0;i<=steps;i++){
+      var a = i / steps * Math.PI * 2;
+      var off = (Math.sin(a*5)*0.5 + Math.sin(a*9+1)*0.5) * (R*0.03);
+      var x = C.x + Math.cos(a)*(rr+off);
+      var y = C.y + Math.sin(a)*(rr+off)*0.86;
+      pts.push({ x:x, y:y, g:0, sounded:false });
+    }
+    return pts;
+  }
+  function buildCracks(){
+    cracks = [];
+    var base = [0.5, 2.0, 3.5, 5.0];
+    for(var k=0;k<base.length;k++){
+      var ang = base[k] + (Math.random()*0.4 - 0.2);
+      cracks.push({ ring:false, pts: makeRadialCrack(ang) });
+    }
+    cracks.push({ ring:true, pts: makeRingCrack() });
+    totalCracks = cracks.length;
+  }
+
+  // ---------- 描金（沿裂缝填金）----------
+  var TRACE = 18, GILD = 0.05;
+  function gild(){
+    var gilding = pointer.down || (pointer.over && !touchMode);
+    if(!gilding) return;
+    for(var c=0;c<cracks.length;c++){
+      var pts = cracks[c].pts;
+      for(var i=0;i<pts.length;i++){
+        var dx = pts[i].x - pointer.x, dy = pts[i].y - pointer.y;
+        if(dx*dx + dy*dy < TRACE*TRACE){
+          if(pts[i].g < 1){
+            pts[i].g = Math.min(1, pts[i].g + GILD);
+            if(i>0)   pts[i-1].g = Math.max(pts[i-1].g, pts[i].g*0.45);
+            if(i<pts.length-1) pts[i+1].g = Math.max(pts[i+1].g, pts[i].g*0.45);
+            if(!pts[i].sounded && pts[i].g > 0.5){
+              pts[i].sounded = true;
+              spawnMote(pts[i].x, pts[i].y);
+              playNote();
+            }
+          }
+        }
+      }
+    }
+  }
+
+  function overallGild(){
+    var sum = 0, n = 0;
+    for(var c=0;c<cracks.length;c++){
+      var pts = cracks[c].pts;
+      for(var i=0;i<pts.length;i++){ sum += pts[i].g; n++; }
+    }
+    return n ? sum / n : 0;
+  }
+  function completedCount(){
+    var cnt = 0;
+    for(var c=0;c<cracks.length;c++){
+      var pts = cracks[c].pts, ok = true;
+      for(var i=0;i<pts.length;i++){ if(pts[i].g < 0.985){ ok = false; break; } }
+      if(ok) cnt++;
+    }
+    return cnt;
+  }
+
+  // ---------- 金粉微粒 ----------
+  function spawnMote(x,y){
+    motes.push({ x:x, y:y, vy:8 + Math.random()*14, life:0, max:1.6 + Math.random()*1.2,
+      size:1.1 + Math.random()*1.6, drift:(Math.random()*2-1)*6 });
+  }
+  function updateMotes(dt){
+    for(var i=motes.length-1;i>=0;i--){
+      var m = motes[i];
+      m.life += dt;
+      m.y -= m.vy * dt;
+      m.x += m.drift * dt;
+      if(m.life >= m.max) motes.splice(i,1);
+    }
+    // 完成度较高时，偶有金粉从缝里升起
+    if(overallGild() > 0.3 && Math.random() < 0.04){
+      var c = cracks[(Math.random()*cracks.length)|0];
+      var p = c.pts[(Math.random()*c.pts.length)|0];
+      if(p.g > 0.6) spawnMote(p.x, p.y);
+    }
+  }
+  function drawMotes(){
+    for(var i=0;i<motes.length;i++){
+      var m = motes[i];
+      var a = (1 - m.life/m.max) * 0.85;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.shadowColor = rgba(240,200,110,0.9);
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = rgba(247,214,130, a);
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.size, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // ---------- 绘制碗 ----------
+  function drawBowl(){
+    var t = (Date.now() - t0) / 1000;
+    var og = overallGild();
+
+    // 碗下柔和投影
+    ctx.save();
+    ctx.fillStyle = rgba(70,58,42,0.18);
+    ctx.beginPath();
+    ctx.ellipse(C.x, C.y + R*0.30, R*1.02, R*0.30, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // 完成时：背后一圈极淡金晕，随呼吸起伏
+    if(og > 0.05){
+      var halo = (0.10 + 0.06*Math.sin(t*0.9)) * og;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      var hg = ctx.createRadialGradient(C.x, C.y, R*0.3, C.x, C.y, R*1.5);
+      hg.addColorStop(0, rgba(240,200,110, halo*0.5));
+      hg.addColorStop(1, rgba(240,200,110, 0));
+      ctx.fillStyle = hg;
+      ctx.fillRect(0,0,W,H);
+      ctx.restore();
+    }
+
+    // 碗身（陶土色，随描金微暖）
+    var baseL = 0.30 + og*0.10;
+    var cg = ctx.createRadialGradient(C.x - R*0.25, C.y - R*0.30, R*0.1, C.x, C.y, R*1.05);
+    cg.addColorStop(0, shade(74,60,48, baseL + 0.10));
+    cg.addColorStop(0.7, shade(58,47,38, baseL));
+    cg.addColorStop(1, shade(42,33,27, baseL - 0.04));
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.ellipse(C.x, C.y, R, R*0.86, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // 碗口内壁一圈更暗的"井"
+    ctx.save();
+    ctx.fillStyle = rgba(28,22,18,0.30);
+    ctx.beginPath();
+    ctx.ellipse(C.x, C.y, R*0.78, R*0.66, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // 碗口高光
+    ctx.save();
+    ctx.strokeStyle = rgba(225,205,170, 0.25 + og*0.2);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(C.x, C.y, R*0.99, R*0.85, 0, 0, Math.PI*2);
+    ctx.stroke();
+    ctx.restore();
+
+    drawCracks(t);
+
+    drawMotes();
+  }
+
+  function shade(r,g,b,l){
+    // l in ~0.2..0.6，做亮暗映射
+    var f = 0.55 + (l - 0.30) * 1.6;
+    f = Math.max(0.4, Math.min(1.25, f));
+    return rgba(Math.round(r*f), Math.round(g*f), Math.round(b*f), 1);
+  }
+
+  function drawCracks(t){
+    var pulse = 0.85 + 0.15*Math.sin(t*1.6);
+    for(var c=0;c<cracks.length;c++){
+      var pts = cracks[c].pts;
+      // 1) 底缝（未描金处显出裂痕）
+      ctx.save();
+      ctx.strokeStyle = rgba(20,15,12,0.55);
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for(var i=1;i<pts.length;i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+      ctx.restore();
+
+      // 2) 描金（已填的部分发金光）
+      for(var k=0;k<pts.length-1;k++){
+        var a = pts[k], b = pts[k+1];
+        var gv = Math.min(a.g, b.g);
+        if(gv <= 0.02) continue;
+        var glow = (6 + 10*gv) * pulse;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.shadowColor = rgba(244,200,100, 0.9);
+        ctx.shadowBlur = glow;
+        ctx.strokeStyle = rgba(248,214,128, gv);
+        ctx.lineWidth = 1.2 + 1.8*gv;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  // ---------- 主循环 ----------
+  var last = 0;
+  function frame(now){
+    if(!last) last = now;
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    if(!started && (pointer.down || pointer.over)){ started = true; counterEl.classList.add('show'); }
+
+    gild();
+    updateMotes(dt);
+
+    ctx.clearRect(0,0,W,H);
+    ctx.drawImage(bg, 0, 0, W, H);
+    drawBowl();
+
+    // 进度 / 完成
+    var done = completedCount();
+    if(started){
+      if(complete){
+        counterEl.textContent = '金缮已成 ✦';
+      } else {
+        counterEl.textContent = '已缝的金 · ' + done + ' / ' + totalCracks;
+      }
+    }
+    if(!complete && done >= totalCracks){
+      complete = true;
+      playChord();
+      poemEl.textContent = '裂痕不是破碎的证据，是光住进来的地方。';
+      poemEl.classList.add('show');
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- 声音（懒加载，默认静音）----------
+  function ensureAudio(){
+    if(audioCtx) return;
+    try{
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if(!AC) return;
+      audioCtx = new AC();
+    }catch(e){ audioCtx = null; }
+  }
+  function playNote(){
+    if(!soundOn || !audioCtx) return;
+    var now = audioCtx.currentTime;
+    if(now - lastNote < 0.05) return;
+    lastNote = now;
+    var scale = [523.25, 587.33, 659.25, 783.99, 880.00]; // C5 D5 E5 G5 A5
+    var f = scale[(Math.random()*scale.length)|0];
+    var o = audioCtx.createOscillator();
+    var g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.10, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(now); o.stop(now + 1.2);
+  }
+  function playChord(){
+    if(!soundOn || !audioCtx) return;
+    var now = audioCtx.currentTime;
+    var freqs = [392.0, 523.25, 659.25, 783.99];
+    for(var i=0;i<freqs.length;i++){
+      var o = audioCtx.createOscillator();
+      var g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = freqs[i];
+      var st = now + i*0.12;
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.exponentialRampToValueAtTime(0.09, st + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 2.2);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(st); o.stop(st + 2.4);
+    }
+  }
+  function toggleSound(){
+    soundOn = !soundOn;
+    soundBtn.textContent = soundOn ? '🔊' : '🔈';
+    if(soundOn){ ensureAudio(); if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }
+  }
+
+  // ---------- 指针 ----------
+  function pos(e){
+    if(e.touches && e.touches[0]) return { x:e.touches[0].clientX, y:e.touches[0].clientY };
+    if(e.clientX !== undefined) return { x:e.clientX, y:e.clientY };
+    return { x:pointer.x, y:pointer.y };
+  }
+  function onDown(e){
+    touchMode = (e.pointerType === 'touch') || (e.touches);
+    var p = pos(e);
+    pointer.x = p.x; pointer.y = p.y; pointer.down = true; pointer.over = true;
+    hideIntro();
+    if(soundOn){ ensureAudio(); if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }
+    e.preventDefault();
+  }
+  function onMove(e){
+    var p = pos(e);
+    pointer.x = p.x; pointer.y = p.y; pointer.over = true;
+    if(e.pointerType === 'touch') touchMode = true;
+  }
+  function onUp(){ pointer.down = false; }
+  function onLeave(){ pointer.over = false; pointer.down = false; pointer.x = -999; pointer.y = -999; }
+
+  function hideIntro(){
+    if(introEl && !introEl.classList.contains('hide')){
+      introEl.classList.add('hide');
+      setTimeout(function(){ if(introEl && introEl.parentNode) introEl.parentNode.removeChild(introEl); }, 2000);
+    }
+  }
+
+  stage.addEventListener('pointerdown', onDown);
+  stage.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  stage.addEventListener('pointerleave', onLeave);
+
+  soundBtn.addEventListener('click', toggleSound);
+  window.addEventListener('resize', resize);
+
+  // ---------- 启动 ----------
+  t0 = Date.now();
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

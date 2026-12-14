@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>开 · 各自的风</title>
+<style>
+  html,body{margin:0;height:100%;background:#0e1526;overflow:hidden;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;}
+  #c{display:block;width:100vw;height:100vh;touch-action:none;}
+  .lbl{position:fixed;left:20px;top:16px;color:rgba(230,224,236,.5);
+    font-size:13px;letter-spacing:2px;pointer-events:none;user-select:none;
+    font-weight:300;transition:color 1.6s;}
+  #cnt{position:fixed;left:0;right:0;bottom:26px;text-align:center;
+    color:rgba(240,232,238,.58);font-size:14px;letter-spacing:3px;
+    pointer-events:none;user-select:none;font-weight:300;}
+  #snd{position:fixed;right:16px;top:18px;color:rgba(230,224,236,.34);
+    font-size:12px;letter-spacing:1px;cursor:pointer;user-select:none;
+    padding:6px 10px;border:1px solid rgba(230,224,236,.16);border-radius:20px;
+    transition:color .4s,border-color .4s;z-index:5;}
+  #snd:hover{color:rgba(230,224,236,.7);border-color:rgba(230,224,236,.4);}
+  #hint{position:fixed;left:0;right:0;top:11%;text-align:center;
+    color:rgba(230,224,236,.4);font-size:15px;letter-spacing:2px;
+    pointer-events:none;user-select:none;font-weight:300;transition:opacity 1.8s;padding:0 30px;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="lbl" id="lbl">风里，站着一株树</div>
+<div id="hint">轻点花苞，让它慢慢开 · 有的风只是路过，由它去就好</div>
+<div id="cnt"></div>
+<div id="snd">♪ 声音</div>
+<script>
+(function(){
+"use strict";
+var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+var W=0,H=0,DPR=1;
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function lerp(a,b,t){return a+(b-a)*t;}
+function rgba(r,g,b,a){ a=+(+a).toFixed(3); if(!isFinite(a))a=0; a=clamp(a,0,1);
+  return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a+')'; }
+var TAU=Math.PI*2;
+
+// ---- geometry ----
+var cx=0, groundY=0, th=0, tw=0, forks={};
+// bud definitions (parent fork, ox in tree-width, hy in tree-height)
+var BUDDEF=[
+  {p:'fL',ox:-0.82,hy:0.80},{p:'fL',ox:-0.52,hy:0.93},{p:'fL',ox:-0.66,hy:0.63},{p:'fL',ox:-0.30,hy:0.72},
+  {p:'fR',ox:0.82,hy:0.77},{p:'fR',ox:0.50,hy:0.93},{p:'fR',ox:0.66,hy:0.61},{p:'fR',ox:0.30,hy:0.74},
+  {p:'f1',ox:-0.12,hy:0.98},{p:'f1',ox:0.16,hy:0.90},{p:'f1',ox:0.02,hy:0.70}
+];
+var buds=[];
+
+// ---- state ----
+var warmth=0, warmT=0.1, warmMoments=0, coolPassed=0, bloomed=0;
+var timeSec=0, last=0, frame=0;
+var winds=[], petals=[], dust=[], floats=[], flies=[], stars=[], ripples=[];
+var ptrX=-1, ptrY=-1, hasPtr=false, windId=1;
+
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=cv.clientWidth; H=cv.clientHeight;
+  cv.width=W*DPR; cv.height=H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  cx=W*0.5; groundY=H*0.95; th=H*0.62; tw=Math.min(W*0.40,340);
+  forks={
+    base:{x:cx, y:groundY},
+    f1:{x:cx-tw*0.04, y:groundY-th*0.30},
+    fL:{x:cx-tw*0.34, y:groundY-th*0.54},
+    fR:{x:cx+tw*0.36, y:groundY-th*0.50}
+  };
+  if(buds.length===0){ for(var i=0;i<BUDDEF.length;i++){ var d=BUDDEF[i];
+    buds.push({parent:d.p,ox:d.ox,hy:d.hy,x:0,y:0,open:false,bloom:0,pulse:0,sway:0,ph:Math.random()*TAU}); } }
+  for(var j=0;j<buds.length;j++){ var b=buds[j];
+    b.x=cx+b.ox*tw; b.y=groundY-b.hy*th; var f=forks[b.parent]; b.px=f.x; b.py=f.y; }
+  buildStars();
+}
+function buildStars(){ stars=[]; var n=Math.round(W*H/26000); if(n>60)n=60;
+  for(var i=0;i<n;i++) stars.push({x:Math.random()*W,y:Math.random()*H*0.55,r:0.4+Math.random()*1.2,ph:Math.random()*TAU,sp:0.4+Math.random()*1.0}); }
+
+// ---- audio ----
+var AC=null, sound=false;
+function initAudio(){ if(AC)return; try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){AC=null;} }
+var PENTA=[523.25,587.33,659.25,783.99,880.0];
+function ding(kind){ if(!sound||!AC)return; var t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();
+  o.type='sine';
+  var f=PENTA[(Math.random()*PENTA.length)|0];
+  if(kind==='warm') f*= (Math.random()<0.5?1:1.5);
+  if(kind==='exhale') f=196+Math.random()*40;
+  o.frequency.value=f;
+  var peak=kind==='exhale'?0.05:0.08, dur=kind==='exhale'?1.6:1.3;
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(peak,t+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+dur+0.02); }
+document.getElementById('snd').addEventListener('click',function(){ sound=!sound; if(sound)initAudio();
+  this.textContent=sound?'♪ 声音 · 开':'♪ 声音'; });
+
+// ---- pointer ----
+function pos(e){ var r=cv.getBoundingClientRect(); var t=e.touches?e.touches[0]:e; return {x:t.clientX-r.left,y:t.clientY-r.top}; }
+function bloom(b){ if(b.open)return; b.open=true; b.bloom=0.001; bloomed++;
+  ripples.push({x:b.x,y:b.y,r:3,life:1,w:1.4,c:'warm'});
+  for(var k=0;k<8;k++) dust.push({x:b.x,y:b.y,vx:(Math.random()-0.5)*22,vy:-8-Math.random()*20,life:1,r:1+Math.random()*1.6});
+  ding('bloom'); hideHint(); recalcWarm();
+}
+var exhaleFloatShown=false;
+function exhale(x,y){
+  ripples.push({x:x,y:y,r:4,life:1,w:1.6,c:'cool'});
+  // gently send off the nearest cool wind
+  var best=null,bd=1e9;
+  for(var i=0;i<winds.length;i++){ var w=winds[i]; if(w.type!=='cool')continue;
+    var d=Math.abs(w.x-x)+Math.abs(w.y-y); if(d<bd){bd=d;best=w;} }
+  if(best && bd<W*0.5){ best.speed*=1.9; best.life=Math.min(best.life,0.5); }
+  if(!exhaleFloatShown){ exhaleFloatShown=true; floats.push({x:x,y:y-20,text:'由它去，也没关系',life:1.4}); }
+  ding('exhale');
+}
+cv.addEventListener('pointerdown',function(e){ hasPtr=true; var p=pos(e); ptrX=p.x; ptrY=p.y;
+  var best=null,bd=44;
+  for(var i=0;i<buds.length;i++){ var b=buds[i]; if(b.open)continue;
+    var d=Math.hypot(b.x-p.x,b.y-p.y); if(d<bd){bd=d;best=b;} }
+  if(best) bloom(best); else exhale(p.x,p.y);
+});
+cv.addEventListener('pointermove',function(e){ var p=pos(e); ptrX=p.x; ptrY=p.y; if(e.pointerType==='mouse')hasPtr=true; });
+
+var hintGone=false;
+function hideHint(){ if(hintGone)return; hintGone=true; var h=document.getElementById('hint'); if(h)h.style.opacity='0'; }
+
+function recalcWarm(){ warmT=clamp(0.10 + 0.5*(bloomed/buds.length) + 0.35*clamp(warmMoments/22,0,1),0,1); }
+
+// ---- winds ----
+function spawnWind(force){
+  var pWarm=clamp(0.32+0.42*warmth,0,0.85);
+  var type = (force || (Math.random()<pWarm?'warm':'cool'));
+  var dir=Math.random()<0.5?1:-1;
+  var y=H*(0.24+Math.random()*0.50);
+  var speed=34+Math.random()*40;
+  winds.push({id:windId++,type:type,dir:dir,x:dir>0?-90:W+90,y:y,
+    speed:speed,len:120+Math.random()*120,life:1,hit:{},ph:Math.random()*TAU});
+}
+var mileFloatCool=false, mile04=false;
+
+// ---- update ----
+function update(dt){
+  timeSec+=dt; frame++;
+  warmth += (warmT-warmth)*Math.min(1,dt*0.6);
+
+  // grow blossoms
+  for(var i=0;i<buds.length;i++){ var b=buds[i];
+    if(b.open && b.bloom<1) b.bloom=Math.min(1,b.bloom+dt*0.55);
+    b.pulse=Math.max(0,b.pulse-dt*1.6);
+    b.sway=Math.max(0,b.sway-dt*1.2);
+  }
+
+  // spawn winds
+  if(frame%2===0){ /* keep cheap */ }
+  windTimer-=dt;
+  if(windTimer<=0 && winds.length<4){ spawnWind(); windTimer=3.4+Math.random()*3.0; }
+
+  // move + interact winds
+  for(var w=winds.length-1;w>=0;w--){ var Wd=winds[w];
+    Wd.x += Wd.dir*Wd.speed*dt;
+    if((Wd.dir>0 && Wd.x>W+120) || (Wd.dir<0 && Wd.x<-120)) { winds.splice(w,1); continue; }
+    Wd.life=Math.min(1,Wd.life);
+    for(var k=0;k<buds.length;k++){ var b=buds[k]; if(!b.open||b.bloom<0.4)continue;
+      if(Wd.hit[k])continue;
+      if(Math.abs(Wd.x-b.x)<24 && Math.abs(Wd.y-b.y)<52){
+        Wd.hit[k]=true;
+        if(Wd.type==='warm'){
+          b.pulse=1; warmMoments++; recalcWarm();
+          petals.push({x:b.x,y:b.y,vx:(Math.random()-0.5)*10,vy:6+Math.random()*8,rot:Math.random()*TAU,vr:(Math.random()-0.5)*2,life:1,sz:3+Math.random()*3});
+          ripples.push({x:b.x,y:b.y,r:3,life:0.9,w:1.1,c:'warm'});
+          ding('warm');
+        } else {
+          b.sway=1; coolPassed++;
+          if(!mileFloatCool){ mileFloatCool=true; floats.push({x:b.x,y:b.y-26,text:'有的风只是路过',life:1.4}); }
+        }
+      }
+    }
+  }
+
+  // butterflies gather with warmth
+  var openN=bloomed;
+  var want=Math.min(openN, Math.round(warmth*7));
+  if(flies.length<want && Math.random()<dt*1.1 && openN>0){
+    var tb=buds[(Math.random()*buds.length)|0];
+    var tries=0; while((!tb.open)&&tries<8){ tb=buds[(Math.random()*buds.length)|0]; tries++; }
+    flies.push({x:Math.random()*W, y:H*0.1+Math.random()*H*0.2, tx:tb.x+(Math.random()-0.5)*30, ty:tb.y+(Math.random()-0.5)*24, ph:Math.random()*TAU, sp:1.4+Math.random()*1.2, r:3+Math.random()*2, wing:0});
+  }
+  for(var f=0;f<flies.length;f++){ var Fl=flies[f];
+    Fl.x+=(Fl.tx-Fl.x)*Math.min(1,dt*0.7)+Math.sin(timeSec*Fl.sp+Fl.ph)*10*dt;
+    Fl.y+=(Fl.ty-Fl.y)*Math.min(1,dt*0.7)+Math.cos(timeSec*Fl.sp*0.9+Fl.ph)*8*dt;
+    Fl.wing=0.5+0.5*Math.sin(timeSec*10+Fl.ph);
+    if(Math.random()<dt*0.25){ var nb=buds[(Math.random()*buds.length)|0]; if(nb.open){ Fl.tx=nb.x+(Math.random()-0.5)*30; Fl.ty=nb.y+(Math.random()-0.5)*24; } }
+  }
+
+  // particles
+  for(var p=petals.length-1;p>=0;p--){ var P=petals[p]; P.x+=P.vx*dt+Math.sin(timeSec*1.5+P.rot)*8*dt; P.y+=P.vy*dt; P.vy+=3*dt; P.rot+=P.vr*dt; P.life-=dt*0.28; if(P.life<=0||P.y>H+20) petals.splice(p,1); }
+  for(var d=dust.length-1;d>=0;d--){ var D=dust[d]; D.x+=D.vx*dt; D.y+=D.vy*dt; D.vy+=6*dt; D.life-=dt*0.7; if(D.life<=0)dust.splice(d,1); }
+  for(var r=ripples.length-1;r>=0;r--){ var R=ripples[r]; R.r+=dt*46; R.life-=dt*0.9; if(R.life<=0)ripples.splice(r,1); }
+  for(var ff=floats.length-1;ff>=0;ff--){ var Ff=floats[ff]; Ff.y-=dt*10; Ff.life-=dt*0.26; if(Ff.life<=0)floats.splice(ff,1); }
+
+  if(!mile04 && warmth>=0.4){ mile04=true; floats.push({x:cx,y:groundY-th*0.55,text:'你开你的，风来风往',life:1.5}); }
+}
+var windTimer=1.2;
+
+// ---- draw ----
+function drawBranch(a,b){ // tapered dark branch a(fork)->b(bud)
+  var mx=(a.x+b.x)/2+(b.x-cx)*0.14, my=(a.y+b.y)/2-th*0.05;
+  ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.quadraticCurveTo(mx,my,b.x,b.y); ctx.stroke();
+}
+function drawBlossom(b){
+  var s=b.bloom; if(s<=0)return;
+  var r=(6+8*s)*(1+b.pulse*0.18);
+  var tilt=b.sway*0.25*Math.sin(timeSec*10+b.ph);
+  var w=warmth;
+  // glow
+  var ga=(0.14+0.3*s)*(0.5+w*0.5)+b.pulse*0.25;
+  var gl=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,r*3.2);
+  gl.addColorStop(0, rgba(255,214,224, ga));
+  gl.addColorStop(1, rgba(255,214,224, 0));
+  ctx.fillStyle=gl; ctx.beginPath(); ctx.arc(b.x,b.y,r*3.2,0,TAU); ctx.fill();
+  ctx.save(); ctx.translate(b.x,b.y); ctx.rotate(tilt);
+  for(var i=0;i<5;i++){ var ang=i/5*TAU - Math.PI/2;
+    var px=Math.cos(ang)*r*0.62, py=Math.sin(ang)*r*0.62;
+    var pr=r*0.56*s;
+    var pg=ctx.createRadialGradient(px,py,0,px,py,pr);
+    pg.addColorStop(0, rgba(lerp(250,255,w),lerp(228,208,w),lerp(238,214,w), 0.9));
+    pg.addColorStop(1, rgba(lerp(238,255,w),lerp(196,176,w),lerp(214,190,w), 0.5));
+    ctx.fillStyle=pg; ctx.beginPath(); ctx.arc(px,py,pr,0,TAU); ctx.fill();
+  }
+  // center
+  ctx.fillStyle=rgba(255,232,180, 0.85*s); ctx.beginPath(); ctx.arc(0,0,r*0.26*s,0,TAU); ctx.fill();
+  ctx.restore();
+}
+function draw(){
+  ctx.fillStyle='#0e1526'; ctx.fillRect(0,0,W,H); // hard clear
+  var w=warmth;
+  // sky
+  var sg=ctx.createLinearGradient(0,0,0,H);
+  sg.addColorStop(0, rgba(lerp(18,44,w),lerp(26,32,w),lerp(46,54,w),1));
+  sg.addColorStop(0.55, rgba(lerp(26,74,w),lerp(32,50,w),lerp(54,60,w),1));
+  sg.addColorStop(1, rgba(lerp(34,104,w),lerp(40,68,w),lerp(58,72,w),1));
+  ctx.fillStyle=sg; ctx.fillRect(0,0,W,H);
+  // horizon warm glow
+  var hg=ctx.createRadialGradient(cx,groundY,0,cx,groundY,Math.max(W,H)*0.7);
+  hg.addColorStop(0, rgba(255,206,158, 0.05+w*0.16));
+  hg.addColorStop(1, rgba(255,206,158, 0));
+  ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(cx,groundY,Math.max(W,H)*0.7,0,TAU); ctx.fill();
+  // stars
+  for(var i=0;i<stars.length;i++){ var S=stars[i];
+    var tw2=0.3+0.4*(0.5+0.5*Math.sin(timeSec*S.sp+S.ph));
+    ctx.fillStyle=rgba(lerp(210,255,w),lerp(220,236,w),lerp(244,214,w), tw2*(0.6-w*0.3));
+    ctx.beginPath(); ctx.arc(S.x,S.y,S.r,0,TAU); ctx.fill(); }
+
+  // winds (behind blossoms)
+  for(var k=0;k<winds.length;k++){ var Wd=winds[k];
+    var warm=Wd.type==='warm';
+    var col=warm?[255,214,150]:[158,178,208];
+    var a=(warm?0.16:0.11)*Wd.life;
+    var x0=Wd.x-Wd.dir*Wd.len, x1=Wd.x;
+    var lg=ctx.createLinearGradient(x0,Wd.y,x1,Wd.y);
+    lg.addColorStop(0, rgba(col[0],col[1],col[2],0));
+    lg.addColorStop(0.7, rgba(col[0],col[1],col[2],a));
+    lg.addColorStop(1, rgba(col[0],col[1],col[2],0));
+    ctx.strokeStyle=lg; ctx.lineWidth=1.4;
+    for(var s=0;s<3;s++){ var yy=Wd.y+(s-1)*7+Math.sin(timeSec*1.4+Wd.ph+s)*4;
+      ctx.beginPath(); ctx.moveTo(x0,yy); ctx.quadraticCurveTo((x0+x1)/2, yy+Math.sin(timeSec+s)*6, x1,Wd.y); ctx.stroke(); }
+    // motes
+    for(var m=0;m<4;m++){ var mx=x1-Wd.dir*(Wd.len*(m/4))+Math.sin(timeSec*2+m)*4;
+      var my=Wd.y+Math.sin(timeSec*1.6+m*1.7+Wd.ph)*8;
+      ctx.fillStyle=rgba(col[0],col[1],col[2], a*2.0*Wd.life);
+      ctx.beginPath(); ctx.arc(mx,my,warm?1.6:1.2,0,TAU); ctx.fill(); }
+  }
+
+  // tree trunk + branches
+  ctx.strokeStyle=rgba(lerp(40,64,w),lerp(32,44,w),lerp(38,44,w),0.92); ctx.lineCap='round';
+  ctx.lineWidth=Math.max(6,tw*0.05); drawBranch(forks.base,forks.f1);
+  ctx.lineWidth=Math.max(4,tw*0.035); drawBranch(forks.f1,forks.fL); drawBranch(forks.f1,forks.fR);
+  ctx.lineWidth=Math.max(2,tw*0.02);
+  for(var b1=0;b1<buds.length;b1++){ var B=buds[b1]; drawBranch(forks[B.parent],B); }
+
+  // buds (unopened) as tiny nubs, gently inviting
+  for(var b2=0;b2<buds.length;b2++){ var Bu=buds[b2]; if(Bu.open)continue;
+    var pulse=0.5+0.5*Math.sin(timeSec*1.6+Bu.ph);
+    ctx.fillStyle=rgba(196,150,168,0.5+0.3*pulse);
+    ctx.beginPath(); ctx.arc(Bu.x,Bu.y,2.4+pulse*0.8,0,TAU); ctx.fill(); }
+
+  // ripples
+  for(var r=0;r<ripples.length;r++){ var R=ripples[r];
+    var rc=R.c==='cool'?[172,190,216]:[255,224,196];
+    ctx.strokeStyle=rgba(rc[0],rc[1],rc[2], R.life*0.4); ctx.lineWidth=R.w||1.2;
+    ctx.beginPath(); ctx.arc(R.x,R.y,R.r,0,TAU); ctx.stroke(); }
+
+  // blossoms
+  for(var b3=0;b3<buds.length;b3++) drawBlossom(buds[b3]);
+
+  // petals
+  for(var p=0;p<petals.length;p++){ var P=petals[p];
+    ctx.save(); ctx.translate(P.x,P.y); ctx.rotate(P.rot);
+    ctx.fillStyle=rgba(255,214,222, clamp(P.life,0,1)*0.8);
+    ctx.beginPath(); ctx.ellipse(0,0,P.sz,P.sz*0.55,0,0,TAU); ctx.fill(); ctx.restore(); }
+
+  // dust
+  for(var d=0;d<dust.length;d++){ var D=dust[d];
+    ctx.fillStyle=rgba(255,238,210, D.life*0.7); ctx.beginPath(); ctx.arc(D.x,D.y,D.r,0,TAU); ctx.fill(); }
+
+  // butterflies
+  for(var fl=0;fl<flies.length;fl++){ var Fl=flies[fl];
+    var wingw=2.2+Fl.wing*3.2;
+    ctx.fillStyle=rgba(255,222,180, 0.8);
+    ctx.beginPath(); ctx.ellipse(Fl.x-wingw*0.5,Fl.y,wingw,Fl.r,0.5,0,TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(Fl.x+wingw*0.5,Fl.y,wingw,Fl.r,-0.5,0,TAU); ctx.fill();
+    ctx.fillStyle=rgba(120,80,60,0.7); ctx.beginPath(); ctx.arc(Fl.x,Fl.y,1,0,TAU); ctx.fill(); }
+
+  // pointer soft glow
+  if(hasPtr && ptrX>=0){
+    var pg=ctx.createRadialGradient(ptrX,ptrY,0,ptrX,ptrY,60);
+    pg.addColorStop(0, rgba(255,238,210,0.12)); pg.addColorStop(1, rgba(255,238,210,0));
+    ctx.fillStyle=pg; ctx.beginPath(); ctx.arc(ptrX,ptrY,60,0,TAU); ctx.fill(); }
+
+  // floats
+  ctx.textAlign='center';
+  for(var ffi=0;ffi<floats.length;ffi++){ var Ff=floats[ffi];
+    ctx.fillStyle=rgba(255,236,214, clamp(Ff.life,0,1)*0.9);
+    ctx.font='300 14px -apple-system,"PingFang SC",sans-serif';
+    ctx.fillText(Ff.text, Ff.x, Ff.y); }
+  ctx.textAlign='left';
+}
+
+// ---- loop ----
+function loop(ts){ if(!last)last=ts; var dt=(ts-last)/1000; if(dt>0.05)dt=0.05; last=ts;
+  update(dt); draw(); updateHUD(); requestAnimationFrame(loop); }
+var lblEl=document.getElementById('lbl'), cntEl=document.getElementById('cnt');
+var poemShown=false;
+function updateHUD(){
+  cntEl.textContent='你好好开的花 · '+bloomed+(flies.length>0?'　·　停驻的蝶 '+flies.length:'');
+  var lb = bloomed===0?'风里，站着一株树' : warmth<0.3?'你开了第一朵' : warmth<0.55?'暖风来了，凉风也来了' : warmth<0.72?'懂你的风，慢慢停下' : '你只管开，风自会分辨';
+  lblEl.textContent=lb;
+  var t=warmth;
+  lblEl.style.color='rgba('+Math.round(lerp(230,255,t))+','+Math.round(lerp(224,222,t))+','+Math.round(lerp(236,196,t))+','+lerp(0.5,0.7,t)+')';
+  if(warmth>=0.72 && !poemShown){ poemShown=true; showPoem(); }
+}
+function showPoem(){
+  var d=document.createElement('div');
+  d.style.cssText='position:fixed;left:0;right:0;top:34%;text-align:center;'+
+    'color:rgba(120,70,60,0);font-size:17px;letter-spacing:3px;font-weight:300;'+
+    'pointer-events:none;line-height:2.1;transition:color 3s;padding:0 24px;';
+  d.innerHTML='你不必让每一阵风都喜欢你；<br>好好开你的花，懂的风，自会留下。';
+  document.body.appendChild(d);
+  requestAnimationFrame(function(){ d.style.color='rgba(226,176,132,.88)'; });
+}
+
+window.addEventListener('resize',resize);
+resize();
+requestAnimationFrame(loop);
+
+// expose for smoke test
+window.__G={
+  state:function(){return {warmth:warmth,warmT:warmT,warmMoments:warmMoments,coolPassed:coolPassed,bloomed:bloomed,total:buds.length,winds:winds.length,flies:flies.length,petals:petals.length,poem:poemShown};},
+  buds:function(){return buds.map(function(b){return {x:b.x,y:b.y,open:b.open,bloom:b.bloom};});},
+  bloomIndex:function(i){ if(buds[i]) bloom(buds[i]); },
+  bloomAll:function(){ for(var i=0;i<buds.length;i++) bloom(buds[i]); },
+  spawnWind:function(t){ spawnWind(t); },
+  tapEmpty:function(x,y){ hasPtr=true; ptrX=x; ptrY=y; exhale(x,y); },
+  step:function(n){ for(var i=0;i<n;i++){ update(1/60); draw(); updateHUD(); } }
+};
+})();
+</script>
+</body>
+</html>

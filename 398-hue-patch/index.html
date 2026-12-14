@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>拾色圃 · Hue Patch</title>
+<style>
+  :root{ --bg1:#fff4e6; --bg2:#ffe3c9; --ink:#5a4632; --ink2:#8a7256; --glass:rgba(255,255,255,.55); --glassb:rgba(255,255,255,.7); }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; overflow:hidden; background:#2a2118; font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif; }
+  #stage{ position:fixed; inset:0; }
+  #cv{ position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  /* HUD 顶栏（DOM 排出来的界面） */
+  #hud{ position:absolute; left:0; right:0; top:0; padding:max(10px,env(safe-area-inset-top)) 14px 10px; display:flex; align-items:center; gap:10px;
+        color:var(--ink); pointer-events:none; user-select:none; }
+  #hud .ttl{ font-weight:700; font-size:clamp(15px,2.4vw,20px); letter-spacing:.5px; }
+  #hud .sub{ font-size:clamp(11px,1.7vw,13px); color:var(--ink2); margin-top:1px; }
+  #hud .spacer{ flex:1; }
+  #hud .pill{ pointer-events:auto; background:var(--glass); border:1px solid var(--glassb); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+        border-radius:999px; padding:8px 13px; font-size:13px; font-weight:600; color:var(--ink); cursor:pointer; box-shadow:0 4px 14px rgba(120,80,40,.12); }
+  #hud .pill:active{ transform:scale(.95); }
+  #prog{ pointer-events:none; }
+  /* 遮罩层（开始 / 过关） */
+  .overlay{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column;
+            background:radial-gradient(120% 120% at 50% 30%, rgba(255,244,230,.86), rgba(255,225,201,.94)); backdrop-filter:blur(3px); z-index:5; }
+  .card{ background:rgba(255,255,255,.82); border:1px solid rgba(255,255,255,.9); border-radius:22px; padding:26px 28px; max-width:min(92vw,440px);
+         box-shadow:0 18px 50px rgba(120,80,40,.22); text-align:center; }
+  .card h1{ margin:0 0 6px; font-size:clamp(26px,5vw,38px); color:#e0683f; letter-spacing:1px; }
+  .card .en{ color:var(--ink2); font-size:13px; letter-spacing:2px; margin-bottom:14px; }
+  .card p{ color:var(--ink); font-size:14px; line-height:1.7; margin:8px 0 16px; }
+  .btn{ display:inline-block; background:linear-gradient(135deg,#ffb27a,#ff9a6b); color:#fff; border:none; border-radius:999px;
+        padding:13px 26px; font-size:16px; font-weight:700; cursor:pointer; box-shadow:0 8px 20px rgba(255,140,90,.35); margin:6px; }
+  .btn.ghost{ background:rgba(255,255,255,.7); color:var(--ink); box-shadow:0 4px 12px rgba(120,80,40,.12); }
+  .btn:active{ transform:scale(.96); }
+  /* 关卡选择 */
+  .levels{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:14px 0 6px; }
+  .lv{ position:relative; background:rgba(255,255,255,.7); border:1px solid rgba(255,255,255,.9); border-radius:14px; padding:10px 4px; cursor:pointer;
+        box-shadow:0 5px 14px rgba(120,80,40,.12); }
+  .lv .n{ font-weight:700; font-size:16px; color:var(--ink); }
+  .lv .nm{ font-size:10px; color:var(--ink2); margin-top:2px; }
+  .lv .st{ font-size:11px; color:#f2b134; height:14px; letter-spacing:1px; }
+  .lv.locked{ opacity:.4; cursor:not-allowed; }
+  .lv.locked::after{ content:"🔒"; position:absolute; top:6px; right:8px; font-size:11px; }
+  .stars{ font-size:clamp(30px,7vw,44px); letter-spacing:6px; color:#f2b134; margin:6px 0 4px; }
+  html.autoshot .overlay{ display:none!important; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="hud">
+    <div><div class="ttl" id="hTtl">拾色圃</div><div class="sub" id="hSub">把散落的种子归回同色花圃</div></div>
+    <div class="spacer"></div>
+    <div class="pill" id="prog">0 / 0</div>
+    <div class="pill" id="bMute">♪</div>
+    <div class="pill" id="bReset">↻</div>
+    <div class="pill" id="bMenu">≡</div>
+  </div>
+
+  <div class="overlay" id="menu">
+    <div class="card">
+      <h1>拾色圃</h1>
+      <div class="en">HUE PATCH</div>
+      <p>清晨的苗圃里，七色种子撒乱了一地。<br>把每颗种子拖回它颜色相同的花圃，<br>花圃会被你一朵朵种成花。</p>
+      <div class="levels" id="lvGrid"></div>
+      <button class="btn" id="bStart">开始整理</button>
+      <button class="btn ghost" id="bMute2">音效：开</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="win" style="display:none">
+    <div class="card">
+      <h1 id="wTtl">这片花圃开好了</h1>
+      <div class="stars" id="wStars">★★★</div>
+      <p id="wMsg">每一颗种子，都回到了它该开的颜色里。</p>
+      <button class="btn" id="bNext">下一圃</button>
+      <button class="btn ghost" id="bReplay">再理一次</button>
+      <button class="btn ghost" id="bHome">回菜单</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ---------- 基础设置 ----------
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var stage = document.getElementById('stage');
+  var DPR = 1, W = 0, H = 0;
+
+  var COLORS = [
+    { hex:'#e8657a', sh:'#c94a63', shape:'circle'  }, // 莓红
+    { hex:'#f4a259', sh:'#d9843c', shape:'square'  }, // 蜜橘
+    { hex:'#f2c14e', sh:'#d19e2e', shape:'triangle'}, // 柠黄
+    { hex:'#7fb069', sh:'#5e8c50', shape:'diamond' }, // 草绿
+    { hex:'#4fa3c7', sh:'#3a82a3', shape:'hexagon' }, // 湖蓝
+    { hex:'#a77bca', sh:'#865eaa', shape:'star'    }, // 葡紫
+    { hex:'#f58fb3', sh:'#d96b92', shape:'penta'   }  // 玫粉
+  ];
+  // 八片花圃（颜色数 3→7，每色 3→4 颗递增）
+  var LEVELS = [
+    { name:'晨光苗圃', k:3, c:3 },
+    { name:'香草阶',   k:3, c:4 },
+    { name:'莓果篱',   k:4, c:3 },
+    { name:'蜜橘园',   k:4, c:4 },
+    { name:'蜻蜓池',   k:5, c:3 },
+    { name:'彩蝶圃',   k:5, c:4 },
+    { name:'暮色丘',   k:6, c:3 },
+    { name:'星夜圃',   k:7, c:4 }
+  ];
+  var PKEY = 'huepatch_v1';
+
+  function loadProgress(){
+    try{ var p = JSON.parse(localStorage.getItem(PKEY)); if(p && typeof p==='object') return p; }catch(e){}
+    return { unlocked:0, stars:{}, muted:false };
+  }
+  function saveProgress(p){ try{ localStorage.setItem(PKEY, JSON.stringify(p)); }catch(e){} }
+  var PROG = loadProgress();
+
+  // ---------- 音效（WebAudio，无外部文件） ----------
+  var AC = null, master = null;
+  var PENTA = [523.25, 587.33, 659.25, 783.99, 880.00]; // C5 D5 E5 G5 A5
+  function audio(){
+    if(AC) return AC;
+    try{
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if(!Ctx) return null;
+      AC = new Ctx(); master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
+    }catch(e){ AC = null; }
+    return AC;
+  }
+  function tone(freq, dur, type, vol, when){
+    if(PROG.muted) return;
+    var a = audio(); if(!a) return;
+    if(a.state === 'suspended'){ try{ a.resume(); }catch(e){} }
+    var t0 = a.currentTime + (when||0);
+    var o = a.createOscillator(), g = a.createGain();
+    o.type = type||'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.25, t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+    o.connect(g); g.connect(master); o.start(t0); o.stop(t0+dur+0.02);
+  }
+  function chord(freqs, dur){ freqs.forEach(function(f,i){ tone(f, dur, 'sine', 0.22, i*0.04); }); }
+  var SFX = {
+    pick: function(){ tone(660, 0.10, 'triangle', 0.18); },
+    place: function(i){ tone(PENTA[i%PENTA.length]*1.0, 0.22, 'sine', 0.28); },
+    bloom: function(){ chord([PENTA[0]*1.5, PENTA[2]*1.5, PENTA[4]*1.5], 0.5); },
+    nope: function(){ tone(150, 0.16, 'sine', 0.16); },
+    win: function(){ chord([523.25,659.25,783.99,1046.5], 0.7); }
+  };
+
+  // ---------- 状态 ----------
+  var state = {
+    phase:'menu', level:0, items:[], beds:[], drag:null,
+    placed:0, total:0, mismatches:0, t:0, shake:0, parts:[], blooms:[],
+    bedLayout:[]
+  };
+
+  // 确定性散列（缩放/重排时花盆位置稳定）
+  function hash01(n){ var x = Math.sin(n*127.1 + 311.7)*43758.5453; return x - Math.floor(x); }
+
+  // ---------- 关卡构建 ----------
+  function buildLevel(idx){
+    var L = LEVELS[idx];
+    var k = L.k, c = L.c;
+    state.level = idx;
+    state.items = []; state.beds = []; state.drag = null;
+    state.placed = 0; state.mismatches = 0; state.blooms = []; state.parts = [];
+    var id = 0;
+    // 花圃：选前 k 个颜色
+    for(var b=0; b<k; b++){
+      state.beds.push({ color:b, cap:c, count:0, bloomed:false, pop:0 });
+    }
+    // 种子：每色 c 颗，全部打乱
+    var arr = [];
+    for(var col=0; col<k; col++){ for(var j=0;j<c;j++){ arr.push(col); } }
+    // Fisher-Yates
+    var seed = (idx+1)*1009 + k*31 + c*7;
+    for(var i=arr.length-1;i>0;i--){ seed = (seed*1103515245+12345)&0x7fffffff; var r = seed % (i+1); var tmp=arr[i]; arr[i]=arr[r]; arr[r]=tmp; }
+    arr.forEach(function(col){
+      state.items.push({ id:id++, color:col, x:0, y:0, r:18, state:'pile', bed:-1, lift:0, slot:id });
+    });
+    state.total = state.items.length;
+    layout();
+  }
+
+  // ---------- 布局（响应式） ----------
+  function layout(){
+    W = stage.clientWidth; H = stage.clientHeight;
+    var dpr = Math.min(window.devicePixelRatio||1, 2.6);
+    if(W<2||H<2) return;
+    cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    DPR = dpr;
+
+    var k = state.beds.length;
+    if(k===0) return;
+    // 花圃网格：尽量 3~4 列
+    var cols = Math.min(k, W < 560 ? 3 : 4);
+    if(k===5) cols = W<560?3:5;       // 5 色用 5 列更好看
+    if(k===6) cols = 3;
+    if(k===7) cols = W<560?4:4;
+    var rows = Math.ceil(k/cols);
+    var topY = Math.max(74, H*0.12);
+    var bedAreaH = (H - topY) * 0.46;
+    var gapX = W*0.045, gapY = Math.min(bedAreaH/rows, 18);
+    var cellW = (W - gapX*(cols+1)) / cols;
+    var cellH = (bedAreaH - gapY*(rows-1)) / rows;
+    var bedR = Math.min(cellW, cellH) * 0.42;
+    state.beds.forEach(function(b, bi){
+      var r = Math.floor(bi/cols), cI = bi%cols;
+      var nInRow = (r===rows-1) ? (k - cols*(rows-1)) : cols;
+      var rowW = nInRow*cellW + (nInRow-1)*gapX;
+      var startX = (W - rowW)/2;
+      b.x = startX + cI*(cellW+gapX) + cellW/2;
+      b.y = topY + r*(cellH+gapY) + cellH/2;
+      b.size = Math.min(cellW, cellH);
+      b.rad = bedR;
+    });
+
+    // 种子半径与散落区
+    var tokenR = Math.max(12, Math.min(bedR*0.4, 22));
+    state.items.forEach(function(it){
+      it.r = tokenR;
+      if(it.state==='pile'){
+        var pzTop = topY + bedAreaH + H*0.06;
+        var pzH = H - pzTop - H*0.04;
+        var rx = hash01(it.slot*2.3)*1.0;
+        var ry = hash01(it.slot*5.7)*1.0;
+        it.x = W*0.06 + rx*(W*0.88);
+        it.y = pzTop + ry*pzH;
+      }
+    });
+  }
+
+  // ---------- 输入 ----------
+  function toLocal(e){
+    var rect = cv.getBoundingClientRect();
+    var cx = (e.touches? e.touches[0].clientX : e.clientX) - rect.left;
+    var cy = (e.touches? e.touches[0].clientY : e.clientY) - rect.top;
+    return { x:cx, y:cy };
+  }
+  function hitItem(x,y){
+    // 从上层往下找（后画的在上）
+    for(var i=state.items.length-1;i>=0;i--){
+      var it = state.items[i];
+      if(it.state!=='pile') continue;
+      var dx=x-it.x, dy=y-it.y;
+      if(dx*dx+dy*dy <= (it.r*1.15)*(it.r*1.15)) return it;
+    }
+    return null;
+  }
+  function hitBed(x,y){
+    for(var i=0;i<state.beds.length;i++){
+      var b=state.beds[i];
+      if(Math.abs(x-b.x)<b.size*0.5 && Math.abs(y-b.y)<b.size*0.5) return i;
+    }
+    return -1;
+  }
+  function onDown(e){
+    if(state.phase!=='play') return;
+    e.preventDefault();
+    audio();
+    var p = toLocal(e);
+    var it = hitItem(p.x, p.y);
+    if(it){ state.drag = { it:it, ox:it.x-p.x, oy:it.y-p.y }; SFX.pick(); }
+  }
+  function onMove(e){
+    if(!state.drag) return;
+    e.preventDefault();
+    var p = toLocal(e);
+    state.drag.it.x = p.x + state.drag.ox;
+    state.drag.it.y = p.y + state.drag.oy;
+  }
+  function onUp(e){
+    if(!state.drag) return;
+    e.preventDefault();
+    var it = state.drag.it;
+    var p = toLocal(e);
+    var bi = hitBed(p.x, p.y);
+    state.drag = null;
+    if(bi>=0){
+      var b = state.beds[bi];
+      if(b.color===it.color && b.count<b.cap){
+        it.state='placed'; it.bed=bi;
+        state.placed++; b.count++;
+        it.bx = b.x; it.by = b.y; it.ba = (b.count-1)/b.cap * Math.PI*2 - Math.PI/2;
+        SFX.place(b.color);
+        if(b.count>=b.cap && !b.bloomed){ b.bloomed=true; b.pop=1; spawnBloom(b); SFX.bloom(); }
+        if(state.placed>=state.total){ win(); }
+        return;
+      }
+      // 落到错误颜色 / 已满的花圃：温柔弹回，不计硬失败，但记一次失误（影响星级）
+      state.mismatches++;
+      SFX.nope();
+    }
+    // 回到散落区（原地淡出后由 layout 重新散落），零惩罚
+    it.state='pile';
+    it._return = 1;
+  }
+  cv.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  cv.addEventListener('touchstart', onDown, {passive:false});
+  cv.addEventListener('touchmove', onMove, {passive:false});
+  window.addEventListener('touchend', onUp);
+
+  // ---------- 粒子 / 花开 ----------
+  function spawnBloom(b){
+    for(var i=0;i<22;i++){
+      var a = Math.random()*Math.PI*2, sp = 40+Math.random()*120;
+      state.blooms.push({ x:b.x, y:b.y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp-30, life:1, col:COLORS[b.color].hex, r:2+Math.random()*3 });
+    }
+    state.shake = Math.min(state.shake+4, 8);
+  }
+  function spawnPollen(){
+    if(state.phase!=='play' && state.phase!=='menu') return;
+    if(Math.random()<0.4){
+      state.parts.push({ x:Math.random()*W, y:H+10, vx:(Math.random()-0.5)*8, vy:-(8+Math.random()*14), life:1, r:1.5+Math.random()*2, a:0.3+Math.random()*0.3 });
+    }
+  }
+
+  // ---------- 形状绘制 ----------
+  function drawShape(g, x, y, r, shape, fill, stroke){
+    g.beginPath();
+    if(shape==='circle'){ g.arc(x,y,r,0,Math.PI*2); }
+    else if(shape==='square'){ var s=r*0.86; g.moveTo(x-s,y-s); g.lineTo(x+s,y-s); g.lineTo(x+s,y+s); g.lineTo(x-s,y+s); g.closePath(); }
+    else if(shape==='triangle'){ g.moveTo(x,y-r*1.1); g.lineTo(x+r*0.98,y+r*0.75); g.lineTo(x-r*0.98,y+r*0.75); g.closePath(); }
+    else if(shape==='diamond'){ g.moveTo(x,y-r); g.lineTo(x+r*0.85,y); g.lineTo(x,y+r); g.lineTo(x-r*0.85,y); g.closePath(); }
+    else if(shape==='hexagon'){ for(var i=0;i<6;i++){ var a=Math.PI/6 + i*Math.PI/3; var px=x+Math.cos(a)*r, py=y+Math.sin(a)*r; if(i===0)g.moveTo(px,py);else g.lineTo(px,py); } g.closePath(); }
+    else if(shape==='star'){ for(var j=0;j<10;j++){ var rr=(j%2===0)?r:r*0.45; var aa=-Math.PI/2 + j*Math.PI/5; var sx=x+Math.cos(aa)*rr, sy=y+Math.sin(aa)*rr; if(j===0)g.moveTo(sx,sy);else g.lineTo(sx,sy);} g.closePath(); }
+    else if(shape==='penta'){ for(var m=0;m<10;m++){ var rrr=(m%2===0)?r:r*0.5; var aaa=-Math.PI/2 + m*Math.PI/5; var pxx=x+Math.cos(aaa)*rrr, pyy=y+Math.sin(aaa)*rrr; if(m===0)g.moveTo(pxx,pyy);else g.lineTo(pxx,pyy);} g.closePath(); }
+    if(fill){ g.fillStyle=fill; g.fill(); }
+    if(stroke){ g.lineWidth=Math.max(1,r*0.12); g.strokeStyle=stroke; g.stroke(); }
+  }
+
+  // ---------- 渲染 ----------
+  function render(){
+    if(W<2||H<2) return;
+    var sx = state.shake>0 ? (Math.random()-0.5)*state.shake : 0;
+    var sy = state.shake>0 ? (Math.random()-0.5)*state.shake : 0;
+    ctx.save();
+    ctx.translate(sx, sy);
+    // 背景
+    var bg = ctx.createLinearGradient(0,0,0,H);
+    bg.addColorStop(0,'#fff4e6'); bg.addColorStop(0.55,'#ffe9d2'); bg.addColorStop(1,'#ffd9b8');
+    ctx.fillStyle=bg; ctx.fillRect(-20,-20,W+40,H+40);
+    // 草地带
+    ctx.fillStyle='rgba(127,176,105,0.16)';
+    ctx.fillRect(-20, H*0.58, W+40, H*0.5);
+    // 漂浮花粉
+    state.parts.forEach(function(p){
+      ctx.globalAlpha = p.a*p.life; ctx.fillStyle='#f3b15e';
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    });
+    ctx.globalAlpha=1;
+
+    // 花圃
+    state.beds.forEach(function(b){
+      var col = COLORS[b.color];
+      // 土丘
+      ctx.save();
+      if(b.pop>0){ ctx.translate(b.x,b.y); ctx.scale(1+b.pop*0.12,1+b.pop*0.12); ctx.translate(-b.x,-b.y); }
+      ctx.fillStyle='rgba(120,84,52,0.16)';
+      roundRect(ctx, b.x-b.size*0.5, b.y-b.size*0.5, b.size, b.size, b.size*0.18); ctx.fill();
+      // 同色描边
+      ctx.lineWidth=Math.max(2,b.size*0.045); ctx.strokeStyle=col.hex;
+      roundRect(ctx, b.x-b.size*0.5, b.y-b.size*0.5, b.size, b.size, b.size*0.18); ctx.stroke();
+      // 花蕊（目标色，浅）
+      ctx.fillStyle=col.hex; ctx.globalAlpha=0.22;
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.size*0.3,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1;
+      // 已归位的花瓣
+      for(var p=0;p<b.count;p++){
+        var ang = -Math.PI/2 + p/b.cap*Math.PI*2;
+        var rr = b.size*0.3;
+        var px = b.x+Math.cos(ang)*rr, py=b.y+Math.sin(ang)*rr;
+        drawShape(ctx, px, py, b.size*0.16, col.shape, col.hex, col.sh);
+      }
+      // 未填时显示目标形状提示
+      if(b.count===0){ ctx.globalAlpha=0.5; drawShape(ctx, b.x, b.y, b.size*0.22, col.shape, 'rgba(0,0,0,0)', col.hex); ctx.globalAlpha=1; }
+      ctx.restore();
+    });
+
+    // 散落种子（含正在返回淡出的）
+    state.items.forEach(function(it){
+      if(it.state==='placed') return;
+      if(state.drag && state.drag.it===it) return; // 拖拽的单独画
+      var lift = it=== (state.drag?state.drag.it:null) ? 0 : 0;
+      drawSeed(ctx, it, it._return?0.5:1);
+    });
+
+    // 拖拽中的种子（抬高 + 阴影）
+    if(state.drag){
+      var d = state.drag.it;
+      ctx.save();
+      ctx.globalAlpha=1;
+      ctx.fillStyle='rgba(90,70,50,0.18)';
+      ctx.beginPath(); ctx.ellipse(d.x, d.y+d.r*0.9, d.r*0.9, d.r*0.4, 0,0,Math.PI*2); ctx.fill();
+      drawSeed(ctx, d, 1, true);
+      ctx.restore();
+    }
+
+    // 花开粒子
+    state.blooms.forEach(function(p){
+      ctx.globalAlpha = Math.max(0,p.life)*0.9; ctx.fillStyle=p.col;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    });
+    ctx.globalAlpha=1;
+    ctx.restore();
+  }
+  function drawSeed(g, it, alpha, lifted){
+    var col = COLORS[it.color];
+    var sxp = it.x, syp = it.y - (lifted?it.r*0.5:0);
+    g.save();
+    g.globalAlpha = alpha;
+    g.fillStyle='rgba(90,70,50,0.16)';
+    g.beginPath(); g.ellipse(it.x, it.y+it.r*0.55, it.r*0.95, it.r*0.42, 0,0,Math.PI*2); g.fill();
+    // 光泽
+    drawShape(g, sxp, syp, it.r, col.shape, col.hex, col.sh);
+    g.globalAlpha = alpha*0.55;
+    g.fillStyle='rgba(255,255,255,0.85)';
+    g.beginPath(); g.arc(sxp-it.r*0.32, syp-it.r*0.34, it.r*0.28, 0, Math.PI*2); g.fill();
+    g.globalAlpha=1;
+    g.restore();
+  }
+  function roundRect(g,x,y,w,h,r){
+    g.beginPath();
+    g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r);
+    g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath();
+  }
+
+  // ---------- 主循环 ----------
+  var last = 0;
+  function frame(ts){
+    if(!last) last = ts;
+    var dt = Math.min(0.05, (ts-last)/1000); last = ts;
+    state.t += dt;
+    if(state.shake>0) state.shake = Math.max(0, state.shake - dt*30);
+    state.beds.forEach(function(b){ if(b.pop>0) b.pop=Math.max(0,b.pop-dt*3); });
+    // 返回淡出归位
+    state.items.forEach(function(it){
+      if(it._return && it.state==='pile'){ it._return = Math.max(0, it._return - dt*2); if(it._return<=0){ layout(); } }
+    });
+    // 粒子
+    for(var i=state.parts.length-1;i>=0;i--){ var p=state.parts[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=6*dt; p.life-=dt*0.4; if(p.life<=0) state.parts.splice(i,1); }
+    for(var j=state.blooms.length-1;j>=0;j--){ var q=state.blooms[j]; q.x+=q.vx*dt; q.y+=q.vy*dt; q.vy+=60*dt; q.life-=dt*1.4; if(q.life<=0) state.blooms.splice(j,1); }
+    spawnPollen();
+    render();
+    if(state.phase==='play') updateHUD();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- HUD / 界面 ----------
+  function updateHUD(){
+    var L = LEVELS[state.level];
+    document.getElementById('hTtl').textContent = '第 '+(state.level+1)+' 圃 · '+L.name;
+    document.getElementById('hSub').textContent = '把散落的种子归回同色花圃';
+    document.getElementById('prog').textContent = state.placed+' / '+state.total;
+    document.getElementById('bMute').textContent = PROG.muted ? '♪̸' : '♪';
+  }
+  function showMenu(){
+    state.phase='menu';
+    document.getElementById('menu').style.display='flex';
+    document.getElementById('win').style.display='none';
+    buildLevelGrid();
+  }
+  function buildLevelGrid(){
+    var g = document.getElementById('lvGrid'); g.innerHTML='';
+    LEVELS.forEach(function(L, i){
+      var locked = i>PROG.unlocked;
+      var d = document.createElement('div');
+      d.className = 'lv'+(locked?' locked':'');
+      var st = PROG.stars[i]||0;
+      var sts = st? '★★★'.slice(0,st)+'☆☆☆'.slice(0,3-st) : '';
+      d.innerHTML = '<div class="n">'+(i+1)+'</div><div class="nm">'+L.name+'</div><div class="st">'+sts+'</div>';
+      if(!locked) d.onclick = function(){ startLevel(i); };
+      g.appendChild(d);
+    });
+  }
+  function startLevel(idx){
+    buildLevel(idx);
+    state.phase='play';
+    document.getElementById('menu').style.display='none';
+    document.getElementById('win').style.display='none';
+    updateHUD();
+  }
+  function win(){
+    state.phase='win';
+    var L = LEVELS[state.level];
+    var stars = state.mismatches===0?3 : (state.mismatches<=Math.ceil(state.total*0.3)?2:1);
+    if(!PROG.stars[state.level] || stars>PROG.stars[state.level]) PROG.stars[state.level]=stars;
+    if(PROG.unlocked < state.level+1) PROG.unlocked = state.level+1;
+    saveProgress(PROG);
+    SFX.win();
+    document.getElementById('wStars').textContent = '★★★'.slice(0,stars)+'☆☆☆'.slice(0,3-stars);
+    document.getElementById('wTtl').textContent = L.name+' 开好了';
+    document.getElementById('bNext').style.display = (state.level+1<LEVELS.length)?'inline-block':'none';
+    document.getElementById('win').style.display='flex';
+  }
+  function resetLevel(){ if(state.phase==='play'||state.phase==='win'){ buildLevel(state.level); state.phase='play'; document.getElementById('win').style.display='none'; updateHUD(); } }
+
+  document.getElementById('bStart').onclick = function(){ startLevel(Math.min(PROG.unlocked, LEVELS.length-1)); };
+  document.getElementById('bReset').onclick = resetLevel;
+  document.getElementById('bMenu').onclick = showMenu;
+  document.getElementById('bNext').onclick = function(){ if(state.level+1<LEVELS.length) startLevel(state.level+1); };
+  document.getElementById('bReplay').onclick = function(){ startLevel(state.level); };
+  document.getElementById('bHome').onclick = showMenu;
+  document.getElementById('bMute').onclick = toggleMute;
+  document.getElementById('bMute2').onclick = toggleMute;
+  function toggleMute(){
+    PROG.muted = !PROG.muted; saveProgress(PROG);
+    document.getElementById('bMute').textContent = PROG.muted?'♪̸':'♪';
+    document.getElementById('bMute2').textContent = PROG.muted?'音效：关':'音效：开';
+    if(!PROG.muted) SFX.pick();
+  }
+  // 初始化静音按钮文案
+  document.getElementById('bMute2').textContent = PROG.muted?'音效：关':'音效：开';
+
+  // ---------- 自适应 ----------
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', function(){ setTimeout(layout,200); });
+
+  // ---------- 启动 ----------
+  showMenu();
+  requestAnimationFrame(frame);
+
+  // 自动截图模式：直接进游戏并隐藏遮罩
+  if(/[?&]auto=1/.test(location.search)){
+    document.documentElement.classList.add('autoshot');
+    startLevel(0);
+  }
+
+  // ---------- 测试钩子 ----------
+  window.__HUE = {
+    state: function(){ return state; },
+    start: function(i){ startLevel(i|0); },
+    reset: function(){ resetLevel(); },
+    menu: function(){ showMenu(); },
+    progress: function(){ return PROG; },
+    clearProgress: function(){ PROG={unlocked:0,stars:{},muted:false}; saveProgress(PROG); },
+    place: function(itemId, bedIdx){
+      var it = state.items.filter(function(x){return x.id===itemId;})[0];
+      if(!it || it.state!=='pile') return false;
+      var b = state.beds[bedIdx];
+      if(!b) return false;
+      if(b.color===it.color && b.count<b.cap){
+        it.state='placed'; it.bed=bedIdx; state.placed++; b.count++;
+        if(b.count>=b.cap && !b.bloomed){ b.bloomed=true; b.pop=1; }
+        if(state.placed>=state.total){ win(); }
+        return true;
+      }
+      return false;
+    },
+    mismatch: function(itemId, bedIdx){
+      var it = state.items.filter(function(x){return x.id===itemId;})[0];
+      if(!it || it.state!=='pile') return false;
+      state.mismatches++; return true;
+    },
+    autoSolve: function(i){
+      startLevel(i|0);
+      var ok=true;
+      state.items.slice().forEach(function(it){
+        if(it.state!=='pile') return;
+        // 找同色且未满的花圃
+        for(var bi=0;bi<state.beds.length;bi++){ if(state.beds[bi].color===it.color && state.beds[bi].count<state.beds[bi].cap){ if(!window.__HUE.place(it.id, bi)) ok=false; break; } }
+      });
+      return { placed:state.placed, total:state.total, phase:state.phase, ok:ok };
+    },
+    tick: function(ms){ frame(performance.now()+ (ms||16)); },
+    render: function(){ render(); },
+    levInfo: function(){ return { k:state.beds.length, c: state.beds[0]?state.beds[0].cap:0, total:state.total }; }
+  };
+})();
+</script>
+</body>
+</html>

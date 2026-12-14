@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>倒倒 · 一管一色</title>
+<style>
+  :root{
+    --bg1:#f6f1e7; --bg2:#eef0ea; --ink:#5b5346; --ink2:#8a8073;
+    --card:#fffdf8; --line:#e4ddcd; --accent:#81b29a;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0; height:100%;}
+  body{
+    background:radial-gradient(120% 100% at 50% 0%, var(--bg1), var(--bg2));
+    color:var(--ink); font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    display:flex; flex-direction:column; align-items:center;
+    min-height:100%; user-select:none; -webkit-user-select:none; overflow-x:hidden;
+  }
+  .wrap{width:100%; max-width:720px; padding:14px 14px 28px; display:flex; flex-direction:column; align-items:center; gap:10px;}
+  .top{width:100%; display:flex; align-items:baseline; justify-content:space-between; gap:8px;}
+  .title{font-size:20px; font-weight:700; letter-spacing:1px;}
+  .title small{font-weight:500; color:var(--ink2); font-size:12px; margin-left:6px;}
+  .hud{display:flex; gap:14px; font-size:13px; color:var(--ink2);}
+  .hud b{color:var(--ink); font-size:15px;}
+  canvas{width:100%; max-width:720px; height:auto; display:block; touch-action:none;
+    border-radius:18px; background:linear-gradient(180deg,#fffdf8,#f3eee2);
+    box-shadow:0 10px 30px rgba(120,110,90,.12), inset 0 0 0 1px var(--line);}
+  .bar{width:100%; display:flex; gap:10px; justify-content:center; flex-wrap:wrap;}
+  button.ctl{
+    border:1px solid var(--line); background:var(--card); color:var(--ink);
+    font-size:14px; padding:10px 16px; border-radius:12px; cursor:pointer;
+    font-family:inherit; transition:transform .08s ease, background .15s ease;
+    box-shadow:0 2px 0 rgba(120,110,90,.08);
+  }
+  button.ctl:active{transform:translateY(1px);}
+  button.ctl:disabled{opacity:.45; cursor:default;}
+  .hint{font-size:12px; color:var(--ink2); text-align:center; max-width:560px; line-height:1.6;}
+  .overlay{position:fixed; inset:0; background:rgba(40,36,30,.42); backdrop-filter:blur(3px);
+    display:none; align-items:center; justify-content:center; padding:20px; z-index:9;}
+  .overlay.show{display:flex;}
+  .panel{background:var(--card); border-radius:20px; padding:26px 24px; max-width:340px; width:100%;
+    text-align:center; box-shadow:0 20px 50px rgba(40,30,20,.3);}
+  .panel h2{margin:0 0 6px; font-size:22px;}
+  .panel p{margin:6px 0; color:var(--ink2); font-size:14px; line-height:1.6;}
+  .panel .big{font-size:15px; color:var(--ink); margin:12px 0;}
+  .panel button{margin-top:14px; width:100%; border:none; background:var(--accent); color:#fff;
+    font-size:16px; padding:13px; border-radius:13px; cursor:pointer; font-family:inherit;}
+  .panel button.ghost{background:transparent; color:var(--ink2); border:1px solid var(--line); margin-top:8px;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="title">倒倒<small>一管一色</small></div>
+      <div class="hud">
+        <span>关卡 <b id="hudLv">1</b></span>
+        <span>步数 <b id="hudMove">0</b></span>
+        <span>最佳 <b id="hudBest">1</b></span>
+      </div>
+    </div>
+    <canvas id="cv"></canvas>
+    <div class="bar">
+      <button class="ctl" id="btnUndo">撤销</button>
+      <button class="ctl" id="btnReset">重开本关</button>
+      <button class="ctl" id="btnMute">声音：开</button>
+    </div>
+    <div class="hint">点一管选中，再点另一管把顶部同色液体倒过去（目标须为空或顶色相同且有空位）。把每色归到同一管即过关。零时间压力，慢慢想。</div>
+  </div>
+
+  <div class="overlay" id="ovStart">
+    <div class="panel">
+      <h2>倒倒 · 一管一色</h2>
+      <p>把混在一起的彩色液体，倒回各自一管。</p>
+      <p class="big">点源管 → 点目标管，慢慢归位。</p>
+      <button id="btnStart">开始倒</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="ovWin">
+    <div class="panel">
+      <h2 id="winTitle">归位完成</h2>
+      <p id="winSub"></p>
+      <p class="big" id="winStat"></p>
+      <button id="btnNext">下一关</button>
+      <button class="ghost" id="btnReplay">重玩本关</button>
+    </div>
+  </div>
+
+<script src="game.js"></script>
+<script>
+(function () {
+  const WS = window.WaterSort;
+  const CAP = WS.CAP, COLORS = WS.COLORS;
+  const LW = 720, LH = 880;
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = LW * DPR; cv.height = LH * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  let level = 1;
+  let tubes = [];
+  let moves = 0;
+  let selected = -1;
+  let bestLevel = parseInt(localStorage.getItem('ws_best_level') || '1', 10);
+  let muted = localStorage.getItem('ws_muted') === '1';
+  let anim = null;        // {dest,color,amt,t}
+  let undoStack = [];
+  let gameWon = false;
+  let started = false;
+  let shake = 0;          // 无效操作轻微抖动计时
+  let now = performance.now();
+
+  const colorsForLevel = (lv) => Math.min(4 + (lv - 1), 9);
+
+  // ---------- 布局 ----------
+  function layout() {
+    const n = tubes.length;
+    const cols = n <= 6 ? n : Math.ceil(n / 2);
+    const rows = n <= 6 ? 1 : 2;
+    const tubeW = 58, tubeH = 230, gapX = 20, gapY = 46;
+    const padTop = 70;
+    const totalW = cols * tubeW + (cols - 1) * gapX;
+    const totalH = rows * tubeH + (rows - 1) * gapY;
+    const startY = Math.max(padTop, (LH - totalH) / 2);
+    const pos = [];
+    for (let i = 0; i < n; i++) {
+      const r = i < cols ? 0 : 1;
+      const idx = i < cols ? i : i - cols;
+      const cntRow = r === 0 ? Math.min(cols, n) : (n - cols);
+      const rowW = cntRow * tubeW + (cntRow - 1) * gapX;
+      const sx = (LW - rowW) / 2;
+      pos.push({ x: sx + idx * (tubeW + gapX), y: startY + r * (tubeH + gapY), w: tubeW, h: tubeH });
+    }
+    return pos;
+  }
+
+  // ---------- 关卡 ----------
+  function newLevel(lv) {
+    level = lv;
+    tubes = WS.generate(colorsForLevel(lv));
+    moves = 0; selected = -1; anim = null; undoStack = []; gameWon = false;
+    updateHUD();
+  }
+
+  function updateHUD() {
+    document.getElementById('hudLv').textContent = level;
+    document.getElementById('hudMove').textContent = moves;
+    document.getElementById('hudBest').textContent = bestLevel;
+    document.getElementById('btnUndo').disabled = undoStack.length === 0 || !!anim;
+  }
+
+  // ---------- 交互 ----------
+  function pointerToLogical(e) {
+    const rect = cv.getBoundingClientRect();
+    const cx = (e.touches ? e.touches[0].clientX : e.clientX);
+    const cy = (e.touches ? e.touches[0].clientY : e.clientY);
+    return { x: (cx - rect.left) * (LW / rect.width), y: (cy - rect.top) * (LH / rect.height) };
+  }
+
+  function hitTube(p) {
+    const pos = layout();
+    for (let i = 0; i < pos.length; i++) {
+      const r = pos[i];
+      if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return i;
+    }
+    return -1;
+  }
+
+  function trySelect(idx) {
+    if (anim || gameWon || !started) return;
+    resumeAudio();
+    if (selected === -1) {
+      if (tubes[idx].length === 0) return;
+      selected = idx; sfx('pick'); updateHUD(); return;
+    }
+    if (selected === idx) { selected = -1; updateHUD(); return; }
+    const amt = WS.legalAmount(tubes, selected, idx);
+    if (amt > 0) {
+      doPour(selected, idx, amt);
+    } else {
+      if (tubes[idx].length > 0) { selected = idx; sfx('pick'); }
+      else { sfx('bad'); shake = 0.22; selected = -1; }
+      updateHUD();
+    }
+  }
+
+  function doPour(i, j, amt) {
+    undoStack.push(WS.clone(tubes));
+    if (undoStack.length > 60) undoStack.shift();
+    const color = WS.topColor(tubes[i]);
+    for (let x = 0; x < amt; x++) tubes[j].push(tubes[i].pop());
+    moves++;
+    selected = -1;
+    anim = { dest: j, color, amt, t: 0 };
+    sfx('pour', color);
+    updateHUD();
+  }
+
+  function undo() {
+    if (anim || !undoStack.length || gameWon || !started) return;
+    tubes = undoStack.pop();
+    selected = -1;
+    moves = Math.max(0, moves - 1);
+    sfx('pick');
+    updateHUD();
+  }
+
+  // ---------- 音效 ----------
+  let _ac = null;
+  function resumeAudio() {
+    if (!_ac) { try { _ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+    if (_ac.state === 'suspended') _ac.resume();
+  }
+  const SCALE = [523.25, 587.33, 659.25, 783.99, 880.00];
+  function blip(freq, dur, type, gain) {
+    if (muted || !_ac) return;
+    const o = _ac.createOscillator(), g = _ac.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, _ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(gain || 0.12, _ac.currentTime + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, _ac.currentTime + dur);
+    o.connect(g).connect(_ac.destination);
+    o.start(); o.stop(_ac.currentTime + dur + 0.03);
+  }
+  function sfx(kind, color) {
+    if (kind === 'pour') blip(SCALE[color % SCALE.length], 0.15, 'sine', 0.13);
+    else if (kind === 'pick') blip(SCALE[0], 0.07, 'sine', 0.07);
+    else if (kind === 'bad') blip(150, 0.13, 'sawtooth', 0.05);
+    else if (kind === 'win') [0, 1, 2, 3, 4].forEach((n, i) => setTimeout(() => blip(SCALE[n], 0.24, 'triangle', 0.12), i * 95));
+  }
+
+  // ---------- 绘制 ----------
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function shade(hex, amt) {
+    const n = parseInt(hex.slice(1), 16);
+    let R = (n >> 16) + amt, G = ((n >> 8) & 255) + amt, B = (n & 255) + amt;
+    R = Math.max(0, Math.min(255, R)); G = Math.max(0, Math.min(255, G)); B = Math.max(0, Math.min(255, B));
+    return '#' + ((1 << 24) + (R << 16) + (G << 8) + B).toString(16).slice(1);
+  }
+
+  function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+  function render() {
+    ctx.clearRect(0, 0, LW, LH);
+    const pos = layout();
+    const sx = shake > 0 ? Math.sin(shake * 60) * 4 * shake : 0;
+    ctx.save();
+    ctx.translate(sx, 0);
+    for (let i = 0; i < pos.length; i++) {
+      const lift = (i === selected);
+      // 用闭包把索引传进去
+      drawTubeWithIndex(pos[i], tubes[i], lift, i === selected, i);
+    }
+    ctx.restore();
+  }
+
+  function drawTubeWithIndex(r, tube, lift, isSel, idx) {
+    const pad = 8, segGap = 3;
+    const innerX = r.x + pad, innerW = r.w - pad * 2;
+    const innerBottom = r.y + r.h - pad;
+    const segH = (r.h - pad * 2 - segGap * (CAP - 1)) / CAP;
+    const yOff = lift ? -12 : 0;
+
+    if (isSel) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(129,178,154,.7)';
+      ctx.shadowBlur = 22;
+      roundRect(r.x, r.y + yOff, r.w, r.h, 22);
+      ctx.fillStyle = 'rgba(255,255,255,.6)';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    roundRect(r.x, r.y + yOff, r.w, r.h, 22);
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = isSel ? 'rgba(129,178,154,.95)' : 'rgba(180,170,150,.55)';
+    ctx.stroke();
+    ctx.clip();
+
+    for (let s = 0; s < tube.length; s++) {
+      const c = COLORS[tube[s]];
+      const segY = innerBottom - (s + 1) * segH - s * segGap + yOff;
+      let dy = 0;
+      if (anim && anim.dest === idx && s >= tube.length - anim.amt) {
+        dy = -(1 - ease(anim.t)) * segH * 2.2;
+      }
+      const grad = ctx.createLinearGradient(innerX, segY, innerX, segY + segH);
+      grad.addColorStop(0, shade(c, 14));
+      grad.addColorStop(1, shade(c, -10));
+      ctx.fillStyle = grad;
+      roundRect(innerX, segY + dy, innerW, segH - 1, Math.min(8, segH / 2));
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.22)';
+      roundRect(innerX, segY + dy, innerW, Math.min(5, segH * 0.3), 3);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(180,170,150,.5)';
+    ctx.lineWidth = 2;
+    roundRect(r.x, r.y + yOff, r.w, r.h, 22);
+    ctx.stroke();
+  }
+
+  // ---------- 主循环 ----------
+  function loop(t) {
+    const dt = Math.min(0.05, (t - now) / 1000);
+    now = t;
+    if (anim) {
+      anim.t += dt / 0.24;
+      if (anim.t >= 1) {
+        anim = null;
+        updateHUD();
+        if (WS.isSolved(tubes)) win();
+      }
+    }
+    if (shake > 0) shake = Math.max(0, shake - dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function win() {
+    gameWon = true;
+    if (level > bestLevel) { bestLevel = level; localStorage.setItem('ws_best_level', String(bestLevel)); }
+    sfx('win');
+    document.getElementById('winTitle').textContent = '第 ' + level + ' 关 · 归位完成';
+    document.getElementById('winSub').textContent = '每种颜色都回到了自己的管里。';
+    document.getElementById('winStat').textContent = '用了 ' + moves + ' 步 · 历史最佳第 ' + bestLevel + ' 关';
+    document.getElementById('btnNext').textContent = '进入第 ' + (level + 1) + ' 关';
+    document.getElementById('ovWin').classList.add('show');
+  }
+
+  // ---------- 事件 ----------
+  function onDown(e) {
+    if (!started) return;
+    e.preventDefault();
+    const p = pointerToLogical(e);
+    const idx = hitTube(p);
+    if (idx >= 0) trySelect(idx);
+  }
+  cv.addEventListener('mousedown', onDown);
+  cv.addEventListener('touchstart', onDown, { passive: false });
+
+  document.getElementById('btnUndo').addEventListener('click', undo);
+  document.getElementById('btnReset').addEventListener('click', () => { if (started) { resumeAudio(); newLevel(level); } });
+  document.getElementById('btnMute').addEventListener('click', () => {
+    muted = !muted; localStorage.setItem('ws_muted', muted ? '1' : '0');
+    document.getElementById('btnMute').textContent = '声音：' + (muted ? '关' : '开');
+  });
+  document.getElementById('btnStart').addEventListener('click', () => {
+    resumeAudio();
+    started = true;
+    document.getElementById('ovStart').classList.remove('show');
+    newLevel(1);
+  });
+  document.getElementById('btnNext').addEventListener('click', () => {
+    document.getElementById('ovWin').classList.remove('show');
+    newLevel(level + 1);
+  });
+  document.getElementById('btnReplay').addEventListener('click', () => {
+    document.getElementById('ovWin').classList.remove('show');
+    newLevel(level);
+  });
+
+  document.getElementById('btnMute').textContent = '声音：' + (muted ? '关' : '开');
+  document.getElementById('ovStart').classList.add('show');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

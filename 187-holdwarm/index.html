@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>揣 · 想一个人，就温着</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0b0e18;}
+  *{-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;cursor:pointer;}
+  /* 静态暗角：CSS 合成层，避免每帧整屏重绘 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+       background:radial-gradient(120% 100% at 50% 46%,rgba(0,0,0,0) 40%,rgba(0,0,0,.52) 100%);
+       opacity:.5;transition:opacity .9s ease;}
+  /* 终章浮层 */
+  #fin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 8vw;}
+  #fin .fin-in{color:#ffe7c4;font:300 clamp(18px,4.2vw,30px)/2 "Songti SC","STSong",serif;
+       letter-spacing:.12em;text-shadow:0 0 22px rgba(255,200,140,.45);white-space:pre-line;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        flex-direction:column;gap:22px;background:radial-gradient(120% 120% at 50% 40%,#14111c,#06060c);
+        transition:opacity .9s ease;z-index:5;}
+  #mask h1{margin:0;color:#f3e6d2;font:300 clamp(27px,7vw,50px)/1.3 "Songti SC","STSong",serif;
+        letter-spacing:.18em;text-shadow:0 0 30px rgba(255,200,150,.35);}
+  #mask p{margin:0;max-width:560px;color:#b9b2a8;font:300 clamp(14px,3.4vw,17px)/2 "Songti SC","STSong",serif;
+        letter-spacing:.05em;padding:0 22px;text-align:center;white-space:pre-line;}
+  #bStart{margin-top:6px;padding:13px 40px;border:1px solid rgba(255,210,160,.45);border-radius:40px;
+        background:rgba(255,200,150,.08);color:#ffe7c4;font:300 16px/1 "Songti SC","STSong",serif;
+        letter-spacing:.28em;cursor:pointer;transition:.35s;}
+  #bStart:hover{background:rgba(255,200,150,.18);}
+  /* 顶部控制：仅「重新开始」，fixed 右上角 */
+  #restart{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:4;
+        padding:8px 16px;border:1px solid rgba(255,210,160,.28);border-radius:30px;
+        background:rgba(20,20,30,.35);color:#cdc6ba;font:300 13px/1 "Songti SC","STSong",serif;
+        letter-spacing:.16em;cursor:pointer;backdrop-filter:blur(4px);}
+  #restart:hover{color:#ffe7c4;border-color:rgba(255,210,160,.5);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="fin"><div class="fin-in"></div></div>
+<div id="mask">
+  <h1>揣 · 想一个人，就温着</h1>
+  <p>夜里有一团暖光，是你揣在手里想的那个人的样子。\n轻点它、按住它，想念就一点点攒起来；也可以把它挪到舒服的位置，就这么揣着。\n不急着放下，也不急着联系——想念，不是非要做点什么。</p>
+  <button id="bStart">轻轻开始</button>
+</div>
+<button id="restart">重新开始</button>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 常量 ---------- */
+const HOLD_RATE = 0.135;   // 按住时想念上升速率（/s）
+const TAP_BUMP  = 0.03;    // 轻点一下给的一点想念
+const MOTES_MAX = 64;
+const RING_MAX  = 16;
+const MEM_MAX   = 14;       // 记忆碎片上限
+const EGG_T     = 16;       // 闲置多少秒触发彩蛋（记忆微光飘来）
+const FIN_IDLE  = 3;        // 想念攒满 + 停手多少秒终章
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){t=clamp(t,0,1);return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgb(c){return 'rgb('+c[0]+','+c[1]+','+c[2]+')';}
+function rgba(c,a){return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+
+/* ---------- DOM ---------- */
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const mask = document.getElementById('mask');
+const bStart = document.getElementById('bStart');
+const fin  = document.getElementById('fin');
+const finIn= fin.querySelector('.fin-in');
+const restart = document.getElementById('restart');
+
+let W=0,H=0,DPR=1;
+let S=null;
+let mx=0,my=0;            // 跨 handler 共享指针坐标（防首点 ReferenceError）
+let marginX=0;
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return {
+    started:false,
+    t0:0,
+    warm:0,              // 想念 0..1
+    fin:{show:false,t:0},
+    finIdle:0,
+    light:null,          // 手里的暖光
+    motes:[],
+    memMotes:[],         // 记忆碎片
+    rings:[],
+    idleT:0,
+    dragging:false,
+    holding:false,
+    downX:0, downY:0, downT:0, moved:0,
+    lastTone:0,
+    s:1
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零依赖） ---------- */
+let AC=null, master=null;
+function initAudio(){
+  if(AC) return;
+  try{
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if(!Ctor) return;
+    AC = new Ctor();
+    master = AC.createGain();
+    master.gain.value = 0.42;
+    master.connect(AC.destination);
+    if(AC.resume) AC.resume();
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,vol,type){
+  if(!AC) return;
+  try{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    const t=AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.18,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+function softTone(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  const sc=[330,392,440,494,587];
+  tone(sc[(Math.random()*sc.length)|0],0.6,0.10,'sine');
+}
+function warmTone(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  tone(294,0.5,0.09,'sine');
+  tone(440,0.7,0.05,'sine');
+}
+
+/* ---------- 布局（resize 重算一切） ---------- */
+function layout(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.s = Math.max(0.7, Math.min(W,H)/820);
+  marginX = Math.max(30, W*0.10);
+  if(S.light){
+    S.light.x = clamp(S.light.x, marginX, W-marginX);
+    S.light.y = clamp(S.light.y, H*0.16, H*0.84);
+    S.light.tx = clamp(S.light.tx, marginX, W-marginX);
+    S.light.ty = clamp(S.light.ty, H*0.16, H*0.84);
+  }
+}
+
+/* ---------- 元素生成 ---------- */
+function buildArrays(){
+  S.motes=[];
+  for(let i=0;i<MOTES_MAX;i++) S.motes.push({x:Math.random(),y:Math.random(),vx:(Math.random()-0.5)*0.01,vy:(Math.random()-0.5)*0.008,r:0.5+Math.random()*1.4,ph:Math.random()*7});
+}
+function spawnLight(){
+  if(S.light) return;
+  const base=(46+Math.random()*10)*S.s;
+  S.light={x:W*0.5, y:H*0.5, tx:W*0.5, ty:H*0.5, r:base, br:Math.random()*7, state:'hold'};
+}
+function hitLight(px,py){
+  if(!S.light) return false;
+  const dx=px-S.light.x, dy=py-S.light.y;
+  const rr=S.light.r*1.7;
+  return (dx*dx+dy*dy) <= rr*rr;
+}
+function addRing(x,y,maxR,col){
+  if(S.rings.length>=RING_MAX) S.rings.shift();
+  S.rings.push({x:x,y:y,r:4,maxR:maxR,life:1.1,col:col});
+}
+function spawnMem(){
+  if(S.memMotes.length>=MEM_MAX) return;
+  const ang=Math.random()*Math.PI*2;
+  const d=(0.4+Math.random()*0.5)*Math.min(W,H);
+  const ex=W*0.5 + Math.cos(ang)*d*0.6;
+  const ey=H*0.5 + Math.sin(ang)*d*0.6;
+  const tx=S.light.x + (Math.random()-0.5)*70*S.s;
+  const ty=S.light.y + (Math.random()-0.5)*70*S.s;
+  S.memMotes.push({x:ex,y:ey,tx:tx,ty:ty,r:(2.4+Math.random()*2)*S.s,a:0,settle:0});
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  S.t0 += dt;
+
+  for(const m of S.motes){
+    m.x+=m.vx*dt; m.y+=m.vy*dt;
+    if(m.x>1.02)m.x=-0.02; if(m.x<-0.02)m.x=1.02;
+    if(m.y>1.02)m.y=-0.02; if(m.y<-0.02)m.y=1.02;
+  }
+
+  if(!S.started){
+    stepRings(dt);
+    return;
+  }
+
+  // 暖光呼吸 + 缓动到目标位置（被揣着、被挪动）
+  if(S.light){
+    S.light.br += dt*1.4;
+    S.light.x += (S.light.tx - S.light.x)*Math.min(1,dt*9);
+    S.light.y += (S.light.ty - S.light.y)*Math.min(1,dt*9);
+  }
+  // 记忆碎片缓缓落定
+  for(const mm of S.memMotes){
+    mm.x += (mm.tx - mm.x)*Math.min(1,dt*1.1);
+    mm.y += (mm.ty - mm.y)*Math.min(1,dt*1.1);
+    if(mm.settle<1) mm.settle=Math.min(1,mm.settle+dt*0.5);
+  }
+
+  // 按住 = 想念慢慢攒
+  if(S.holding && !S.fin.show){
+    S.warm = clamp(S.warm + dt*HOLD_RATE, 0, 1);
+  }
+
+  // 终章：想念攒满 + 停手一会儿
+  if(S.started && !S.fin.show){
+    const busy = S.holding || S.dragging;
+    if(S.warm>=1 && !busy){
+      S.finIdle += dt;
+      if(S.finIdle>FIN_IDLE){ S.fin.show=true; S.fin.t=0; showFin(); }
+    } else S.finIdle=0;
+  }
+  if(S.fin.show) S.fin.t += dt;
+
+  // 闲置彩蛋：很久没碰，记忆微光自己飘来（不是另一个人，只是你们之间的碎片）
+  if(S.holding || S.dragging) S.idleT=0; else S.idleT += dt;
+  if(S.started && !S.fin.show && S.idleT>EGG_T && S.warm<1 && !S.holding && !S.dragging){
+    S.idleT=0;
+    spawnMem();
+    if(Math.random()<0.5) spawnMem();
+  }
+
+  stepRings(dt);
+}
+function stepRings(dt){
+  for(let i=S.rings.length-1;i>=0;i--){
+    const r=S.rings[i];
+    r.r += (r.maxR-r.r)*Math.min(1,dt*3);
+    r.life -= dt;
+    if(r.life<=0) S.rings.splice(i,1);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  const c=S.warm;
+
+  // 背景：冷夜 ↔ 揣暖后的微温
+  const top=mix([18,22,38],[54,40,46],c);
+  const bot=mix([9,11,20],[28,20,30],c);
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, rgb(top));
+  g.addColorStop(1, rgb(bot));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+  // 浮尘
+  const ma=0.05+0.14*(1-c*0.4);
+  ctx.fillStyle='rgba(255,230,200,1)';
+  for(const m of S.motes){
+    const tw=0.5+0.5*Math.sin(S.t0*1.6+m.ph);
+    ctx.globalAlpha=ma*(0.4+0.6*tw);
+    ctx.beginPath(); ctx.arc(m.x*W, m.y*H, m.r*S.s,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  // 记忆碎片（落定后极淡柔光）
+  for(const mm of S.memMotes){
+    const a=mm.settle*0.5;
+    const gr=mm.r*3.4;
+    const gg=ctx.createRadialGradient(mm.x,mm.y,0,mm.x,mm.y,gr);
+    gg.addColorStop(0, rgba([255,222,178],0.34*a));
+    gg.addColorStop(1, rgba([255,222,178],0));
+    ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(mm.x,mm.y,gr,0,7); ctx.fill();
+    ctx.fillStyle=rgba([255,232,196],0.6*a);
+    ctx.beginPath(); ctx.arc(mm.x,mm.y,mm.r,0,7); ctx.fill();
+  }
+
+  // 手里的暖光
+  if(S.light){
+    const L=S.light;
+    const breathe=1+0.06*Math.sin(L.br);
+    const R=L.r*(1+0.45*c)*breathe;
+    // 外晕
+    const gr=R*3.4;
+    const lgrd=ctx.createRadialGradient(L.x,L.y,0,L.x,L.y,gr);
+    lgrd.addColorStop(0, rgba([255,210,160],0.55*(0.4+0.6*c)+0.12));
+    lgrd.addColorStop(0.4, rgba([255,190,150],0.22*(0.4+0.6*c)));
+    lgrd.addColorStop(1, rgba([255,190,150],0));
+    ctx.fillStyle=lgrd; ctx.beginPath(); ctx.arc(L.x,L.y,gr,0,7); ctx.fill();
+    // 核心
+    const core=ctx.createRadialGradient(L.x,L.y,0,L.x,L.y,R);
+    core.addColorStop(0, rgba([255,244,224],0.95));
+    core.addColorStop(0.6, rgba([255,214,170],0.85));
+    core.addColorStop(1, rgba([250,180,140],0.0));
+    ctx.fillStyle=core; ctx.beginPath(); ctx.arc(L.x,L.y,R,0,7); ctx.fill();
+    // 上手提示环（未揣热时更显）
+    if(c<0.85 && !S.fin.show){
+      ctx.strokeStyle=rgba([255,228,180],0.10+0.10*(1-c));
+      ctx.lineWidth=1.2*S.s;
+      ctx.beginPath(); ctx.arc(L.x,L.y,R*1.25,0,7); ctx.stroke();
+    }
+  }
+
+  // 落地涟漪（柔光环）
+  for(const r of S.rings){
+    ctx.globalAlpha=clamp(r.life/1.1,0,1);
+    ctx.strokeStyle=r.col;
+    ctx.lineWidth=1.6*S.s;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,7); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function frame(ts){
+  if(!last) last=ts;
+  let dt=(ts-last)/1000; last=ts;
+  if(dt>0.05) dt=0.05; if(dt<=0) dt=1/60;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 交互（pointer 单绑定 + 70ms 防抖） ---------- */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  const cx=(e.clientX!=null)?e.clientX:0;
+  const cy=(e.clientY!=null)?e.clientY:0;
+  return {x:cx-r.left, y:cy-r.top};
+}
+function onDown(e){
+  if(!S) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.idleT=0;
+  // 终章后轻点：收起终章，继续揣
+  if(S.fin.show){ S.fin.show=false; hideFin(); S.finIdle=0; return; }
+  if(!S.started) return;
+  S.downX=p.x; S.downY=p.y; S.downT=performance.now(); S.moved=0;
+  if(hitLight(p.x,p.y)){
+    S.holding=true; S.dragging=true;
+    S.light.tx=clamp(p.x, marginX, W-marginX);
+    S.light.ty=clamp(p.y, H*0.16, H*0.84);
+    // 轻点一下给的一点想念 + 柔和反馈
+    S.warm=clamp(S.warm+TAP_BUMP,0,1);
+    addRing(p.x,p.y,42*S.s,rgba([255,210,160],0.5));
+    softTone();
+  } else {
+    // 点空处：不涨想念（无惩罚），只一点 acknowledgment 涟漪
+    addRing(p.x,p.y,30*S.s,rgba([255,220,180],0.28));
+  }
+  if(e.cancelable) e.preventDefault();
+}
+function onMove(e){
+  if(!S||!S.started) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.moved += Math.abs(p.x-S.downX)+Math.abs(p.y-S.downY);
+  S.downX=p.x; S.downY=p.y;
+  S.idleT=0;
+  if(S.dragging && S.light){
+    S.light.tx=clamp(p.x, marginX, W-marginX);
+    S.light.ty=clamp(p.y, H*0.16, H*0.84);
+  }
+  if(e.cancelable) e.preventDefault();
+}
+function onUp(e){
+  if(!S) return;
+  if(S.holding || S.dragging){
+    S.holding=false; S.dragging=false;
+    if(S.warm>=1) warmTone();
+  }
+  S.idleT=0;
+}
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointermove',onMove,{passive:false});
+window.addEventListener('pointerup',onUp,{passive:false});
+window.addEventListener('pointercancel',onUp);
+
+/* ---------- 流程 ---------- */
+function startGame(){
+  if(S.started) return;
+  S.started=true;
+  initAudio();
+  spawnLight();
+}
+function showFin(){
+  finIn.innerHTML='你想他，没有要去做什么。\n就让他一直在手心里温着，就好。\n想念不是非得放下，也不是非得联系——\n揣着，也很好。';
+  fin.style.opacity='1';
+}
+function hideFin(){
+  fin.style.transition='none';
+  fin.style.opacity='0';
+  void fin.offsetWidth;        // 强制回流，瞬间清零
+  fin.style.transition='';
+}
+function reset(){
+  const ns=freshState();
+  ns.started=true;
+  S=ns;
+  layout(); buildArrays(); hideFin();
+  spawnLight();
+}
+
+bStart.addEventListener('click',()=>{
+  mask.style.opacity='0';
+  mask.style.pointerEvents='none';   // 淡出同时立即放开点击
+  startGame();
+});
+restart.addEventListener('click',()=>{ reset(); });
+
+window.addEventListener('resize',()=>{ if(S) layout(); });
+
+/* ---------- 启动 ---------- */
+S=freshState();
+layout();
+buildArrays();
+requestAnimationFrame(frame);
+
+/* ---------- 测试探针（无头冒烟用） ---------- */
+if(typeof globalThis!=='undefined'){
+  globalThis.__G={ get S(){return S;} };
+  globalThis.__api={
+    start:startGame, update, draw, reset, layout,
+    onDown, onMove, onUp, spawnLight, spawnMem, addRing, hitLight,
+    state:()=>S
+  };
+}
+
+})();
+</script>
+</body>
+</html>

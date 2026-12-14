@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>潮汐连锁 · Tidal Chain</title>
+<style>
+  :root{
+    --bg0:#061820; --bg1:#0b2a3a; --ink:#dfeef2; --muted:#7fa6b0;
+    --glass:rgba(18,46,58,0.55); --glassb:rgba(140,210,220,0.18);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:#04121a;overflow:hidden;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);}
+  #app{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;}
+  #stage{position:relative;box-shadow:0 30px 80px rgba(0,0,0,.5);border-radius:18px;overflow:hidden;}
+  canvas{display:block;border-radius:18px;touch-action:none;}
+  /* HUD */
+  #hud{position:absolute;top:0;left:0;right:0;padding:12px 14px;display:flex;
+    align-items:flex-start;justify-content:space-between;pointer-events:none;gap:8px;}
+  .panel{background:var(--glass);border:1px solid var(--glassb);border-radius:14px;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:8px 12px;}
+  .score-box{min-width:96px;}
+  .lbl{font-size:11px;letter-spacing:1px;color:var(--muted);}
+  .val{font-size:22px;font-weight:700;line-height:1.1;}
+  .sub{font-size:11px;color:var(--muted);margin-top:2px;}
+  #right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;}
+  .row{display:flex;gap:6px;align-items:center;}
+  .badge{width:18px;height:18px;border-radius:50%;position:relative;
+    box-shadow:inset 0 2px 3px rgba(255,255,255,.45),0 1px 3px rgba(0,0,0,.4);}
+  .badge .n{position:absolute;right:-3px;bottom:-4px;font-size:9px;background:#04121a;
+    border-radius:8px;padding:0 3px;color:#cfe;font-weight:700;}
+  .btn{pointer-events:auto;cursor:pointer;background:var(--glass);border:1px solid var(--glassb);
+    color:var(--ink);border-radius:12px;padding:7px 12px;font-size:13px;font-weight:600;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:transform .1s;}
+  .btn:active{transform:scale(.94);}
+  #combo{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);
+    font-size:40px;font-weight:800;text-align:center;pointer-events:none;opacity:0;
+    text-shadow:0 2px 18px rgba(0,0,0,.6);}
+  /* overlays */
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:14px;background:rgba(4,18,26,.78);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);text-align:center;padding:24px;}
+  .overlay h1{margin:0;font-size:30px;letter-spacing:2px;}
+  .overlay p{margin:0;color:var(--muted);font-size:14px;line-height:1.7;max-width:280px;}
+  .overlay .big{font-size:46px;font-weight:800;color:#9bf0e6;}
+  .hide{display:none!important;}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 2px;vertical-align:middle;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="hud">
+      <div class="panel score-box">
+        <div class="lbl">分数 SCORE</div>
+        <div class="val" id="score">0</div>
+        <div class="sub" id="best">最佳 0</div>
+      </div>
+      <div id="right">
+        <div class="row">
+          <div class="badge" style="background:#FF7A6B"><span class="n" id="c0">0</span></div>
+          <div class="badge" style="background:#3FD9C9"><span class="n" id="c1">0</span></div>
+          <div class="badge" style="background:#F4C95D"><span class="n" id="c2">0</span></div>
+          <div class="badge" style="background:#B79CFF"><span class="n" id="c3">0</span></div>
+          <div class="badge" style="background:#8EE6A0"><span class="n" id="c4">0</span></div>
+        </div>
+        <div class="row">
+          <div class="btn" id="muteBtn">🔊</div>
+          <div class="btn" id="restartBtn">重开</div>
+        </div>
+      </div>
+    </div>
+    <div id="combo"></div>
+
+    <div class="overlay" id="intro">
+      <h1>潮汐连锁</h1>
+      <p>移动指针瞄准，松手（或点击 / 空格）投下一颗珍珠。<br>
+      让 <b>3 颗及以上同色</b> 相邻相连即消解，<br>
+      重力回流会触发 <b>连锁</b> —— 连锁越深，分数滚得越欢。</p>
+      <p style="color:#9bf0e6">没有时间限制，没有惩罚。珠光留在手心，再来一局。</p>
+      <div class="btn" id="startBtn" style="pointer-events:auto;font-size:16px;padding:11px 26px">开始</div>
+    </div>
+
+    <div class="overlay hide" id="over">
+      <h1>潮水退去</h1>
+      <div class="big" id="finalScore">0</div>
+      <p id="overMsg">珠光留在手心。</p>
+      <div class="btn" id="againBtn" style="pointer-events:auto;font-size:16px;padding:11px 26px">再来一局</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+// ===================== 基础设置 =====================
+var W = 440, H = 660;               // 逻辑尺寸（CSS 像素）
+var R = 22;                         // 珍珠半径
+var DROPPER_Y = 56;                 // 投放点 y
+var DANGER_Y = 132;                 // 危险线 y（堆到此线以上即满）
+var G = 1500;                       // 重力 px/s^2
+var COLORS = [
+  {base:'#FF7A6B', light:'#FFB3A8', dark:'#E0554A', name:'珊瑚'},
+  {base:'#3FD9C9', light:'#9BF0E6', dark:'#25A99B', name:'青珀'},
+  {base:'#F4C95D', light:'#FBE6A8', dark:'#D9A83C', name:'流金'},
+  {base:'#B79CFF', light:'#DCCFFF', dark:'#9275E0', name:'星紫'},
+  {base:'#8EE6A0', light:'#C2F4CC', dark:'#5FBE74', name:'薄荷'}
+];
+
+var canvas = document.getElementById('game');
+var ctx = canvas.getContext('2d');
+var stage = document.getElementById('stage');
+var dpr = 1, scale = 1;
+
+function fit(){
+  var maxW = Math.min(window.innerWidth - 16, 520);
+  var maxH = window.innerHeight - 16;
+  scale = Math.min(maxW / W, maxH / H);
+  var cssW = Math.round(W * scale), cssH = Math.round(H * scale);
+  dpr = Math.min(window.devicePixelRatio || 1, 2.6);
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  canvas.style.width = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+  stage.style.width = cssW + 'px';
+  stage.style.height = cssH + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', fit);
+fit();
+
+// ===================== 音频 =====================
+var AC = null, muted = false;
+try{ muted = localStorage.getItem('tc_mute') === '1'; }catch(e){}
+function audio(){
+  if(!AC){ try{ AC = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } }
+  if(AC && AC.state === 'suspended') AC.resume();
+  return AC;
+}
+function blip(freq, dur, type, vol){
+  if(muted) return; var ac = audio(); if(!ac) return;
+  var o = ac.createOscillator(), g = ac.createGain();
+  o.type = type||'sine'; o.frequency.value = freq;
+  g.gain.value = 0.0001;
+  o.connect(g); g.connect(ac.destination);
+  var t = ac.currentTime;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol||0.18, t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.25));
+  o.start(t); o.stop(t+(dur||0.25)+0.02);
+}
+var PENTA = [392.0,440.0,523.25,587.33,659.25,783.99]; // G 大调五声
+function sndDrop(){ blip(180, 0.12, 'triangle', 0.12); }
+function sndClear(combo){
+  var i = Math.min(combo, PENTA.length-1);
+  blip(PENTA[i], 0.35, 'sine', 0.22);
+  if(combo>=2) blip(PENTA[i]*1.5, 0.3, 'sine', 0.12);
+}
+function sndOver(){ blip(196,0.5,'sine',0.18); blip(146,0.6,'sine',0.14); }
+
+// ===================== 游戏状态 =====================
+var orbs = [];          // 已落下的珍珠（物理体）
+var current = null;     // 顶部待投 {color}
+var nextColor = 0;
+var score = 0, best = 0, combo = 0;
+var collection = [0,0,0,0,0];
+var state = 'intro';    // intro | aim | falling | over
+var resolving = false;  // 正在结算连锁
+var chainCooldown = 0;  // 连锁之间的视觉停顿
+var dangerWarn = 0;     // 危险线闪烁计时
+var aimX = W/2;
+var drops = 0;          // 已投数量（用于防连点）
+var lastDropT = -10;
+var ripples = [];       // 消解涟漪
+var popups = [];        // 分数弹字
+var blobs = [];         // 背景柔光
+
+try{ best = parseInt(localStorage.getItem('tc_best')||'0',10)||0; }catch(e){}
+try{ var cs = JSON.parse(localStorage.getItem('tc_coll')||'null'); if(cs) collection = cs; }catch(e){}
+
+function saveBest(){ try{ localStorage.setItem('tc_best', String(best)); }catch(e){} }
+function saveColl(){ try{ localStorage.setItem('tc_coll', JSON.stringify(collection)); }catch(e){} }
+
+// 背景柔光（莫奈水面浮光）
+for(var b=0;b<5;b++){
+  blobs.push({x:Math.random()*W, y:Math.random()*H, r:90+Math.random()*120,
+    vx:(Math.random()-0.5)*8, vy:(Math.random()-0.5)*6,
+    c:['rgba(80,180,190,0.10)','rgba(120,200,170,0.08)','rgba(150,170,230,0.08)'][b%3]});
+}
+
+function pickColor(){
+  // 略微偏向场上较少的颜色，避免绝种导致死局
+  var counts=[0,0,0,0,0];
+  for(var i=0;i<orbs.length;i++) counts[orbs[i].color]++;
+  var pool=[]; for(var c=0;c<5;c++){ var w = 1 + (orbs.length? (Math.max.apply(null,counts)-counts[c]) : 0); for(var k=0;k<w;k++) pool.push(c); }
+  return pool[(Math.random()*pool.length)|0];
+}
+
+function reset(){
+  orbs = []; score = 0; combo = 0; ripples=[]; popups=[];
+  state = 'aim'; resolving = false; chainCooldown = 0; dangerWarn = 0;
+  drops = 0; lastDropT = -10;
+  current = {color: pickColor()};
+  nextColor = pickColor();
+  updateHUD();
+}
+function startGame(){
+  audio();
+  reset();
+  document.getElementById('intro').classList.add('hide');
+  document.getElementById('over').classList.add('hide');
+}
+
+// ===================== 输入 =====================
+function toLocal(e){
+  var rect = canvas.getBoundingClientRect();
+  var cx = (e.touches? e.touches[0].clientX : e.clientX);
+  var cy = (e.touches? e.touches[0].clientY : e.clientY);
+  return { x:(cx-rect.left)*(W/rect.width), y:(cy-rect.top)*(H/rect.height) };
+}
+function aimTo(x){ aimX = Math.max(R+2, Math.min(W-R-2, x)); }
+
+canvas.addEventListener('pointermove', function(e){ if(state==='aim'||state==='falling'){ aimTo(toLocal(e).x); } });
+canvas.addEventListener('pointerdown', function(e){ audio(); aimTo(toLocal(e).x); });
+canvas.addEventListener('pointerup', function(e){ if(state==='aim'){ aimTo(toLocal(e).x); drop(); } });
+
+window.addEventListener('keydown', function(e){
+  if(state!=='aim') return;
+  if(e.key==='ArrowLeft'){ aimX=Math.max(R+2,aimX-22); }
+  else if(e.key==='ArrowRight'){ aimX=Math.min(W-R-2,aimX+22); }
+  else if(e.key===' '||e.key==='ArrowDown'){ e.preventDefault(); drop(); }
+});
+
+document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('againBtn').addEventListener('click', startGame);
+document.getElementById('restartBtn').addEventListener('click', function(){ if(state!=='intro') startGame(); });
+var muteBtn = document.getElementById('muteBtn');
+function refreshMute(){ muteBtn.textContent = muted? '🔇':'🔊'; }
+refreshMute();
+muteBtn.addEventListener('click', function(){ muted=!muted; refreshMute(); try{localStorage.setItem('tc_mute', muted?'1':'0');}catch(e){} if(!muted) audio(); });
+
+function drop(){
+  if(state!=='aim') return;
+  var now = performance.now()/1000;
+  if(now - lastDropT < 0.28) return;        // 防连点
+  lastDropT = now;
+  var o = { x:aimX, y:DROPPER_Y, vx:0, vy:0, r:R, color:current.color, id:drops++, prevX:aimX, prevY:DROPPER_Y };
+  orbs.push(o);
+  sndDrop();
+  current = null;
+  state = 'falling';        // 进入下落/结算阶段
+  resolving = true;         // 落定→判定→连锁
+  chainCooldown = 0;
+  combo = 0;
+}
+
+// ===================== 物理 =====================
+function stepPhysics(dt){
+  var sub = 3, sdt = dt/sub;
+  for(var s=0;s<sub;s++){
+    for(var i=0;i<orbs.length;i++){
+      var o=orbs[i];
+      o.vy += G*sdt;
+      o.x += o.vx*sdt; o.y += o.vy*sdt;
+    }
+    // 碰撞松弛（多次迭代稳定堆叠）
+    var ITER=4;
+    for(var it=0; it<ITER; it++){
+      for(var a=0;a<orbs.length;a++){
+        for(var b=a+1;b<orbs.length;b++){
+          var A=orbs[a], B=orbs[b];
+          var dx=B.x-A.x, dy=B.y-A.y;
+          var d2=dx*dx+dy*dy; var min=A.r+B.r;
+          if(d2 < min*min && d2>0.0001){
+            var d=Math.sqrt(d2); var nx=dx/d, ny=dy/d;
+            var overlap=(min-d)*0.5;
+            A.x-=nx*overlap; A.y-=ny*overlap;
+            B.x+=nx*overlap; B.y+=ny*overlap;
+            // 轻微法向阻尼
+            var rvn=(B.vx-A.vx)*nx+(B.vy-A.vy)*ny;
+            if(rvn<0){ var imp=rvn*0.5; A.vx+=nx*imp; A.vy+=ny*imp; B.vx-=nx*imp; B.vy-=ny*imp; }
+          }
+        }
+      }
+      // 墙体 & 地面
+      for(var k=0;k<orbs.length;k++){
+        var p=orbs[k];
+        if(p.x<p.r){ p.x=p.r; if(p.vx<0) p.vx*=-0.3; }
+        if(p.x>W-p.r){ p.x=W-p.r; if(p.vx>0) p.vx*=-0.3; }
+        if(p.y>H-p.r){ p.y=H-p.r; if(p.vy>0) p.vy*=-0.18; p.vx*=0.9; }
+      }
+    }
+  }
+  // 阻尼 & 休眠（按帧位移判定，避免静止堆叠的重力微抖被误判为未静止）
+  for(var m=0;m<orbs.length;m++){
+    var q=orbs[m];
+    q.vx*=0.99;
+    var moved=Math.hypot(q.x-q.prevX, q.y-q.prevY);
+    if(moved<0.6){ q.vx=0; q.vy=0; }
+    q.prevX=q.x; q.prevY=q.y;
+  }
+}
+function isSettled(){
+  for(var i=0;i<orbs.length;i++){
+    var o=orbs[i];
+    if(Math.hypot(o.x-o.prevX, o.y-o.prevY)>0.6) return false;
+  }
+  return true;
+}
+
+// ===================== 判定 / 连锁 =====================
+function findMatches(){
+  // 并查集：同色 + 中心距 <= r_i+r_j+slack 视为相邻
+  var n=orbs.length; if(n<3) return [];
+  var parent=[]; for(var i=0;i<n;i++) parent[i]=i;
+  function find(x){ while(parent[x]!==x){ parent[x]=parent[parent[x]]; x=parent[x]; } return x; }
+  function uni(a,b){ var ra=find(a), rb=find(b); if(ra!==rb) parent[ra]=rb; }
+  var slack=6;
+  for(var a=0;a<n;a++) for(var b=a+1;b<n;b++){
+    if(orbs[a].color!==orbs[b].color) continue;
+    var dx=orbs[a].x-orbs[b].x, dy=orbs[a].y-orbs[b].y;
+    var thr=orbs[a].r+orbs[b].r+slack;
+    if(dx*dx+dy*dy <= thr*thr) uni(a,b);
+  }
+  var groups={};
+  for(var i=0;i<n;i++){ var r=find(i); if(!groups[r]) groups[r]=[]; groups[r].push(i); }
+  var toClear=[];
+  for(var key in groups){ if(groups[key].length>=3) toClear=toClear.concat(groups[key]); }
+  return toClear;
+}
+function doResolve(){
+  var clears = findMatches();
+  if(clears.length===0){
+    // 连锁结束
+    combo=0;
+    resolving=false;
+    // 生成下一颗
+    current = {color: nextColor};
+    nextColor = pickColor();
+    state='aim';
+    checkDanger();
+    return;
+  }
+  // 消除这批
+  combo++;
+  var mult = combo; // 连锁倍率
+  var gained = clears.length * 10 * mult;
+  score += gained;
+  if(score>best){ best=score; saveBest(); }
+  // 标记颜色统计 + 涟漪
+  var cx=0, cy=0;
+  clears.forEach(function(idx){
+    var o=orbs[idx];
+    collection[o.color]++;
+    cx+=o.x; cy+=o.y;
+    ripples.push({x:o.x,y:o.y,r:o.r,maxR:o.r+34,life:1,color:COLORS[o.color].light});
+  });
+  cx/=clears.length; cy/=clears.length;
+  popups.push({x:cx,y:cy,text:'+'+gained+(combo>=2?(' 连锁x'+combo):''),life:1,combo:combo});
+  sndClear(combo);
+  saveColl();
+  // 真正移除
+  var set={}; clears.forEach(function(i){ set[i]=1; });
+  orbs = orbs.filter(function(_,i){ return !set[i]; });
+  updateHUD();
+  // 稍作停顿后再次判定（让重力回流 + 视觉呈现）
+  chainCooldown = 0.22;
+  resolving = true;
+}
+function checkDanger(){
+  // 仅在稳定后判定：是否有已落定的珍珠越过危险线
+  var over=false;
+  for(var i=0;i<orbs.length;i++){
+    var o=orbs[i];
+    if(Math.hypot(o.vx,o.vy)<0.5 && (o.y-o.r) < DANGER_Y-6){ over=true; break; }
+  }
+  dangerWarn = over? 1.6 : 0;
+  if(over){ gameOver(); }
+}
+function gameOver(){
+  state='over';
+  sndOver();
+  document.getElementById('finalScore').textContent = score;
+  var total = collection[0]+collection[1]+collection[2]+collection[3]+collection[4];
+  document.getElementById('overMsg').innerHTML =
+    '本局消解 '+total+' 颗珍珠 · 最佳 '+best+'<br>五种珠光已收 '+collection.filter(function(x){return x>0;}).length+'/5';
+  document.getElementById('over').classList.remove('hide');
+}
+
+// ===================== HUD =====================
+function updateHUD(){
+  document.getElementById('score').textContent = score;
+  document.getElementById('best').textContent = '最佳 '+best;
+  for(var i=0;i<5;i++) document.getElementById('c'+i).textContent = collection[i];
+}
+
+// ===================== 渲染 =====================
+function drawBackground(t){
+  var g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0b2a3a'); g.addColorStop(0.55,'#08222e'); g.addColorStop(1,'#04121a');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // 柔光浮块
+  ctx.globalCompositeOperation='lighter';
+  for(var i=0;i<blobs.length;i++){
+    var b=blobs[i];
+    b.x+=b.vx*0.016; b.y+=b.vy*0.016;
+    if(b.x<-b.r)b.x=W+b.r; if(b.x>W+b.r)b.x=-b.r;
+    if(b.y<-b.r)b.y=H+b.r; if(b.y>H+b.r)b.y=-b.r;
+    var rg=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,b.r);
+    rg.addColorStop(0,b.c); rg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,7); ctx.fill();
+  }
+  ctx.globalCompositeOperation='source-over';
+  // 横向水面反光条
+  ctx.globalAlpha=0.05; ctx.fillStyle='#bfe';
+  for(var j=0;j<4;j++){ var yy=120+j*140+Math.sin(t*0.0006+j)*8; ctx.fillRect(0,yy,W,3); }
+  ctx.globalAlpha=1;
+}
+function drawOrb(x,y,r,colorIdx,ghost){
+  var c=COLORS[colorIdx];
+  var rg=ctx.createRadialGradient(x-r*0.35,y-r*0.35,r*0.1,x,y,r);
+  rg.addColorStop(0,c.light); rg.addColorStop(0.6,c.base); rg.addColorStop(1,c.dark);
+  ctx.globalAlpha = ghost?0.5:1;
+  ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fillStyle=rg; ctx.fill();
+  // 高光
+  ctx.beginPath(); ctx.arc(x-r*0.32,y-r*0.34,r*0.22,0,7);
+  ctx.fillStyle='rgba(255,255,255,0.55)'; ctx.fill();
+  // 描边
+  ctx.lineWidth=1.2; ctx.strokeStyle='rgba(255,255,255,0.22)'; ctx.stroke();
+  ctx.globalAlpha=1;
+}
+function draw(){
+  var t=performance.now();
+  drawBackground(t);
+
+  // 危险线
+  if(dangerWarn>0){
+    var a=0.35+0.35*Math.sin(t*0.02);
+    ctx.strokeStyle='rgba(255,90,80,'+a.toFixed(2)+')';
+    ctx.lineWidth=2; ctx.setLineDash([8,8]);
+    ctx.beginPath(); ctx.moveTo(0,DANGER_Y); ctx.lineTo(W,DANGER_Y); ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    ctx.strokeStyle='rgba(160,210,220,0.18)';
+    ctx.lineWidth=1; ctx.setLineDash([5,9]);
+    ctx.beginPath(); ctx.moveTo(0,DANGER_Y); ctx.lineTo(W,DANGER_Y); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 珍珠
+  for(var i=0;i<orbs.length;i++){ var o=orbs[i]; drawOrb(o.x,o.y,o.r,o.color,false); }
+
+  // 顶部待投 + 引导线
+  if(state==='aim' && current){
+    ctx.strokeStyle='rgba(255,255,255,0.12)';
+    ctx.setLineDash([4,8]); ctx.beginPath();
+    ctx.moveTo(aimX,DROPPER_Y+R); ctx.lineTo(aimX,H); ctx.stroke(); ctx.setLineDash([]);
+    drawOrb(aimX,DROPPER_Y,R,current.color,true);
+    // next 预览
+    drawOrb(W-34, DROPPER_Y, 12, nextColor, true);
+  }
+  if(state==='falling' && current===null){
+    // 落定中：顶端显示即将到来的 next 预览
+    drawOrb(W-34, DROPPER_Y, 12, nextColor, true);
+  }
+
+  // 涟漪
+  for(var r=ripples.length-1;r>=0;r--){
+    var rp=ripples[r]; var rr=rp.r+(rp.maxR-rp.r)*(1-rp.life);
+    ctx.globalAlpha=rp.life*0.8;
+    ctx.lineWidth=3; ctx.strokeStyle=rp.color;
+    ctx.beginPath(); ctx.arc(rp.x,rp.y,rr,0,7); ctx.stroke();
+    ctx.globalAlpha=1;
+  }
+  // 弹字
+  for(var p=popups.length-1;p>=0;p--){
+    var pu=popups[p];
+    ctx.globalAlpha=Math.min(1,pu.life*1.4);
+    ctx.fillStyle = pu.combo>=3? '#FFE6A0' : '#9bf0e6';
+    ctx.font='bold '+(pu.combo>=3?24:20)+'px system-ui,sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText(pu.text, pu.x, pu.y-(1-pu.life)*30);
+    ctx.globalAlpha=1;
+  }
+  ctx.textAlign='left';
+}
+
+// ===================== 主循环 =====================
+var last=performance.now();
+function loop(now){
+  var dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;            // 防卡顿跳变
+  // 动画衰减
+  for(var r=ripples.length-1;r>=0;r--){ ripples[r].life-=dt*2.2; if(ripples[r].life<=0) ripples.splice(r,1); }
+  for(var p=popups.length-1;p>=0;p--){ popups[p].life-=dt*1.3; if(popups[p].life<=0) popups.splice(p,1); }
+  if(dangerWarn>0) dangerWarn-=dt;
+
+  if(state==='aim' || state==='falling'){
+    stepPhysics(dt);
+    if(resolving){
+      if(chainCooldown>0){ chainCooldown-=dt; }
+      else if(isSettled()){
+        doResolve();
+      }
+    }
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// 初始 HUD
+updateHUD();
+})();
+</script>
+</body>
+</html>

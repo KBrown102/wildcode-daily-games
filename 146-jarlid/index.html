@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>拧 · 你拧松的那几圈</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#0d0b0c;height:100%;}
+  body{font-family:"Songti SC","Noto Serif SC","STSong","SimSun",serif;-webkit-tap-highlight-color:transparent;}
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+  #warmv{position:fixed;inset:0;pointer-events:none;mix-blend-mode:soft-light;
+    background:radial-gradient(ellipse 62% 48% at 50% 16%, rgba(255,198,126,.62), rgba(255,150,60,0) 72%);
+    opacity:0;transition:opacity 2.0s ease;}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse 80% 68% at 50% 44%, rgba(0,0,0,0) 32%, rgba(0,0,0,.58) 100%);}
+  #dim{position:fixed;inset:0;pointer-events:none;background:#08070a;opacity:0;transition:opacity 2.2s ease;}
+  #hud{position:fixed;top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
+    display:flex;gap:8px;z-index:6;}
+  .hb{-webkit-appearance:none;appearance:none;border:1px solid rgba(226,206,180,.24);background:rgba(28,24,24,.42);
+    color:rgba(232,214,190,.72);font-family:inherit;font-size:13px;letter-spacing:2px;padding:6px 12px;border-radius:14px;
+    cursor:pointer;backdrop-filter:blur(3px);transition:opacity .4s ease,color .3s ease,border-color .3s ease;}
+  .hb:hover{color:rgba(255,232,200,.95);border-color:rgba(226,206,180,.44);}
+  .hb.off{color:rgba(232,214,190,.32);}
+  #fin{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    pointer-events:none;opacity:0;transition:opacity 2.4s ease;z-index:5;padding:0 26px;text-align:center;}
+  #fin .ft{font-size:26px;letter-spacing:9px;color:rgba(255,231,198,.94);margin-bottom:22px;text-shadow:0 0 26px rgba(255,180,110,.35);}
+  #fin .fb{font-size:14px;line-height:2.5;letter-spacing:2.4px;color:rgba(236,216,192,.72);max-width:520px;}
+  #mask{position:fixed;inset:0;background:#0d0b0c;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    z-index:20;opacity:1;transition:opacity 1.1s ease;padding:0 30px;text-align:center;}
+  #mask .mt{font-size:23px;letter-spacing:8px;color:rgba(255,229,196,.92);margin-bottom:26px;}
+  #mask .mp{font-size:13.5px;line-height:2.4;letter-spacing:1.8px;color:rgba(224,206,184,.6);max-width:460px;margin-bottom:34px;}
+  #bStart{-webkit-appearance:none;appearance:none;border:1px solid rgba(238,206,158,.4);background:transparent;
+    color:rgba(255,226,188,.88);font-family:inherit;font-size:15px;letter-spacing:7px;padding:11px 34px;border-radius:26px;cursor:pointer;
+    transition:background .4s ease,border-color .4s ease;}
+  #bStart:hover{background:rgba(238,206,158,.1);border-color:rgba(238,206,158,.7);}
+  @media (max-width:480px){
+    #mask .mt{font-size:20px;letter-spacing:6px;}
+    #mask .mp{font-size:12.5px;line-height:2.25;}
+    #fin .ft{font-size:22px;letter-spacing:7px;}
+    #fin .fb{font-size:12.5px;line-height:2.3;}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="warmv"></div>
+<div id="vig"></div>
+<div id="dim"></div>
+<div id="fin"><div class="ft">都开了</div><div class="fb" id="finTxt"></div></div>
+<div id="hud">
+  <button id="bMute" class="hb">音</button>
+  <button id="bAgain" class="hb">重来</button>
+</div>
+<div id="mask">
+  <div class="mt">拧 · 你拧松的那几圈</div>
+  <div class="mp">
+    台面上有五只罐子，盖得很紧。<br>
+    在盖子上画圈，就是拧。<br>
+    拧不动，可以把布垫上去，或者拿水壶浇点温水。<br>
+    拧滑了没关系 —— 松掉的那几圈，不会白拧。
+  </div>
+  <button id="bStart">开 始</button>
+</div>
+<script>
+(function(){
+'use strict';
+
+/* ============ 全局（跨 handler 共享，必须顶层声明） ============ */
+let cv=null, ctx=null, W=0, H=0, DPR=1, S=null;
+let mx=0, my=0, downX=0, downY=0, lastDownT=0, movedFar=false, drag=null, hoverI=-1;
+let AC=null, master=null, nzSrc=null, nzG=null, nzF=null, droneG=null;
+let muted=false, started=false, running=false;
+let last=0, twistRate=0;
+const TAU=Math.PI*2;
+
+const JARS=[
+  {name:'腌梅',  col:'#a8465f', col2:'#7d2f45', fill:0.62, tight:10.0, grain:'berry'},
+  {name:'蜂蜜',  col:'#d29429', col2:'#a06d16', fill:0.70, tight:14.5, grain:'liquid'},
+  {name:'橘子酱',col:'#cf6f22', col2:'#9c4d13', fill:0.55, tight:11.5, grain:'jam'},
+  {name:'咸菜',  col:'#6d8748', col2:'#4c6130', fill:0.66, tight:20.0, grain:'leaf'},
+  {name:'黄桃',  col:'#d99a86', col2:'#b26f5c', fill:0.58, tight:16.0, grain:'chunk'}
+];
+
+/* ============ 小工具 ============ */
+function rnd(a,b){ return a+Math.random()*(b-a); }
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function ease(t){ return t<0?0:(t>1?1:(1-Math.pow(1-t,3))); }
+function easeIO(t){ t=clamp(t,0,1); return t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2; }
+function norm(a){ while(a>Math.PI)a-=TAU; while(a<-Math.PI)a+=TAU; return a; }
+function hex(c){
+  if(c.charAt(0)!=='#') return [200,200,200];
+  if(c.length===4) return [parseInt(c[1]+c[1],16),parseInt(c[2]+c[2],16),parseInt(c[3]+c[3],16)];
+  return [parseInt(c.substr(1,2),16),parseInt(c.substr(3,2),16),parseInt(c.substr(5,2),16)];
+}
+function rgba(c,a){ const p=hex(c); return 'rgba('+p[0]+','+p[1]+','+p[2]+','+a+')'; }
+function mixc(a,b,t){
+  const p=hex(a), q=hex(b);
+  return 'rgb('+Math.round(lerp(p[0],q[0],t))+','+Math.round(lerp(p[1],q[1],t))+','+Math.round(lerp(p[2],q[2],t))+')';
+}
+
+/* ============ 音频（WebAudio 合成，零外部依赖） ============ */
+function initAudio(){
+  if(AC) return;
+  try{
+    const ACC = window.AudioContext || window.webkitAudioContext;
+    if(!ACC) return;
+    AC = new ACC();
+    master = AC.createGain(); master.gain.value=0.85; master.connect(AC.destination);
+    // 极低频环境（厨房夜里的安静）
+    droneG = AC.createGain(); droneG.gain.value=0.028; droneG.connect(master);
+    [55,82.5].forEach(function(f,k){
+      const o=AC.createOscillator(); o.type='sine'; o.frequency.value=f;
+      const g=AC.createGain(); g.gain.value=k?0.42:1.0;
+      o.connect(g); g.connect(droneG); o.start();
+    });
+    // 拧动的持续摩擦声
+    const len = Math.floor(AC.sampleRate*2);
+    const buf = AC.createBuffer(1, len, AC.sampleRate);
+    const d0 = buf.getChannelData(0);
+    for(let i=0;i<len;i++) d0[i]=Math.random()*2-1;
+    nzSrc = AC.createBufferSource(); nzSrc.buffer=buf; nzSrc.loop=true;
+    nzF = AC.createBiquadFilter(); nzF.type='bandpass'; nzF.frequency.value=760; nzF.Q.value=5.5;
+    nzG = AC.createGain(); nzG.gain.value=0;
+    nzSrc.connect(nzF); nzF.connect(nzG); nzG.connect(master);
+    nzSrc.start();
+  }catch(e){ AC=null; }
+}
+function tone(freq, dur, type, vol, slideTo, delay){
+  if(!AC||muted) return;
+  try{
+    const t0 = AC.currentTime + (delay||0);
+    const o = AC.createOscillator(); o.type = type||'sine';
+    o.frequency.setValueAtTime(freq, t0);
+    if(slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(24,slideTo), t0+dur*0.9);
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.1, t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+    o.connect(g); g.connect(master); o.start(t0); o.stop(t0+dur+0.05);
+  }catch(e){}
+}
+function noiseBurst(dur, f, q, vol){
+  if(!AC||muted) return;
+  try{
+    const t0=AC.currentTime;
+    const len=Math.max(64,Math.floor(AC.sampleRate*dur));
+    const b=AC.createBuffer(1,len,AC.sampleRate);
+    const d=b.getChannelData(0);
+    for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*(1-i/len);
+    const s=AC.createBufferSource(); s.buffer=b;
+    const bf=AC.createBiquadFilter(); bf.type='bandpass'; bf.frequency.value=f; bf.Q.value=q||3;
+    const g=AC.createGain();
+    g.gain.setValueAtTime(vol||0.08,t0);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    s.connect(bf); bf.connect(g); g.connect(master); s.start(t0);
+  }catch(e){}
+}
+function sSlip(){ noiseBurst(0.16, 1500, 2.2, 0.075); tone(300,0.12,'triangle',0.045,160); }
+function sPop(auto){
+  tone(auto?150:132, 0.20, 'sine', 0.16, auto?330:300);
+  noiseBurst(0.09, auto?1900:1400, 2.6, 0.055);
+  tone(auto?880:0, 0.9, 'sine', auto?0.05:0, auto?1320:0, 0.06);
+}
+function sWater(){ noiseBurst(0.22, 640, 1.4, 0.035); }
+function sCloth(){ noiseBurst(0.20, 380, 1.1, 0.05); }
+function sChime(f,v){ tone(f,1.5,'sine',v||0.05,f*1.5); }
+
+/* ============ 布局：每帧现算，绝不缓存像素坐标 ============ */
+let LAY={ jars:[], shelves:[], cloth:{x:0,y:0,r:0}, kettle:{x:0,y:0,r:0}, toolY:0, s:40 };
+function geo(){
+  const pad = Math.min(W,H)*0.045;
+  let cols;
+  if(W>=1000) cols=5;
+  else if(W>=760) cols=(W>=H?4:3);
+  else if(W>=470) cols=3;
+  else cols=2;
+  const rows = Math.ceil(5/cols);
+  const toolH = clamp(H*0.19, 92, 156);
+  const gTop = H*0.085;
+  const gBot = H - toolH - pad*0.4;
+  const gW = W - pad*2, gH = Math.max(60, gBot-gTop);
+  const cellW = gW/cols, cellH = gH/rows;
+  const s = Math.min(cellW*0.90, cellH*0.82);
+  LAY.s = s;
+  LAY.jars.length=0; LAY.shelves.length=0;
+  for(let r=0;r<rows;r++){
+    const cnt = Math.min(cols, 5-r*cols);
+    const rowW = cnt*cellW;
+    const x0 = W/2 - rowW/2 + cellW/2;
+    const baseY = gTop + cellH*(r+1) - cellH*0.11;
+    LAY.shelves.push({y:baseY, x0:W/2-rowW/2-cellW*0.14, x1:W/2+rowW/2+cellW*0.14});
+    for(let c=0;c<cnt;c++){
+      const i = r*cols+c;
+      LAY.jars[i] = { x: x0 + c*cellW, base: baseY, w: s*0.455, h: s*0.585, s: s };
+    }
+  }
+  LAY.toolY = H - toolH*0.46;
+  LAY.shelfBot = H - toolH*0.02;
+  const tr = clamp(s*0.30, 26, 54);
+  LAY.cloth.r = tr; LAY.kettle.r = tr*1.06;
+  if(S){
+    LAY.cloth.x = S.cloth.nx*W; LAY.cloth.y = S.cloth.ny*H;
+    LAY.kettle.x = S.kettle.nx*W; LAY.kettle.y = S.kettle.ny*H;
+  }
+}
+function jarGeo(i){
+  const g = LAY.jars[i];
+  if(!g) return {x:W*0.5, base:H*0.5, w:40, h:52, s:80};
+  return g;
+}
+function lidCenter(i){
+  const g = jarGeo(i), j = S.jars[i];
+  const lh = g.w*0.30;
+  const cy = g.base - g.h - lh*0.52;
+  if(j && j.open){
+    const t = ease(j.openT);
+    const tx = g.x + g.w*0.86, ty = g.base - lh*0.30;
+    const sx = g.x, sy = cy;
+    const arc = Math.sin(t*Math.PI)*g.s*0.22;
+    return { x: lerp(sx,tx,t), y: lerp(sy,ty,t)-arc, lw:g.w*0.88, lh:lh };
+  }
+  return { x:g.x, y:cy - (j?j.lift:0), lw:g.w*0.88, lh:lh };
+}
+
+/* ============ 初始化 ============ */
+function init(){
+  S = {
+    t:0, idle:0, opened:0, warmG:0, hintT:0, usedTool:false,
+    jars:[], motes:[], drips:[], steam:[], rings:[], lint:[],
+    cloth:{ nx:0.30, ny:0.885, held:false, jar:-1, sway:0 },
+    kettle:{ nx:0.71, ny:0.875, held:false, tilt:0, pourT:0, target:-1, homeNX:0.71, homeNY:0.875 },
+    fin:0, finT:0, finShown:false, breeze:0, breezeT:0, lastOpenName:'', labelT:0
+  };
+  for(let i=0;i<5;i++){
+    S.jars.push({
+      i:i, loose:0, rot:rnd(-0.4,0.4), slip:0, backAmt:0, shake:0, warm:0,
+      open:false, openT:0, auto:false, rest:0, lift:0, hum:0, slipFlash:0,
+      layRot:rnd(-0.5,0.5), glow:0, wob:rnd(0,TAU), tight:JARS[i].tight
+    });
+  }
+  S.cloth.nx = 0.30; S.cloth.ny = 0.885;
+  S.kettle.nx = 0.71; S.kettle.ny = 0.875;
+  const fin=document.getElementById('fin');
+  const warmv=document.getElementById('warmv');
+  const dim=document.getElementById('dim');
+  // CSS 长过渡瞬清零，避免重来时残留
+  [fin,warmv,dim].forEach(function(el){
+    if(!el) return;
+    const old = el.style.transition;
+    el.style.transition='none'; el.style.opacity='0';
+    void el.offsetWidth;
+    setTimeout(function(){ el.style.transition = old || ''; }, 40);
+  });
+  const ft=document.getElementById('finTxt'); if(ft) ft.innerHTML='';
+  drag=null; hoverI=-1; twistRate=0;
+}
+
+/* ============ 命中判定：只取实体核心，不吞周围空白 ============ */
+function hitJar(px,py){
+  let best=-1, bd=1e9;
+  for(let i=0;i<5;i++){
+    const g=jarGeo(i), j=S.jars[i];
+    if(j.open) continue;
+    const cx=g.x, cy=g.base-g.h*0.72;
+    const rx=g.w*0.62, ry=g.h*0.78;
+    const dx=(px-cx)/rx, dy=(py-cy)/ry;
+    const d=dx*dx+dy*dy;
+    if(d<1 && d<bd){ bd=d; best=i; }
+  }
+  return best;
+}
+function nearJarForTool(px,py){
+  let best=-1, bd=1e9;
+  for(let i=0;i<5;i++){
+    const g=jarGeo(i);
+    const cx=g.x, cy=g.base-g.h*0.86;
+    const d=Math.hypot(px-cx,(py-cy)*0.78);
+    if(d < g.s*0.62 && d<bd){ bd=d; best=i; }
+  }
+  return best;
+}
+function hitTool(px,py){
+  const c=LAY.cloth, k=LAY.kettle;
+  if(Math.hypot(px-k.x,py-k.y) < k.r*1.15) return 'kettle';
+  let cx=c.x, cy=c.y;
+  if(S.cloth.jar>=0){ const lc=lidCenter(S.cloth.jar); cx=lc.x; cy=lc.y-lc.lh*0.2; }
+  if(Math.hypot(px-cx,py-cy) < c.r*1.15) return 'cloth';
+  return null;
+}
+
+/* ============ 交互 ============ */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  mx = (e.clientX-r.left);
+  my = (e.clientY-r.top);
+}
+function onDown(e){
+  if(!running) return;
+  pos(e);
+  const now = (typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+  if(now-lastDownT < 70) return;
+  lastDownT = now; downX=mx; downY=my; movedFar=false;
+  const tool = hitTool(mx,my);
+  if(tool==='kettle'){
+    drag={type:'kettle'}; S.kettle.held=true; S.idle=0; sCloth();
+    return;
+  }
+  if(tool==='cloth'){
+    drag={type:'cloth'}; S.cloth.held=true; S.cloth.jar=-1; S.idle=0; sCloth();
+    return;
+  }
+  const i = hitJar(mx,my);
+  if(i>=0){
+    const lc = lidCenter(i);
+    drag={ type:'twist', i:i, lastA: Math.atan2(my-lc.y, mx-lc.x) };
+    S.jars[i].rest=0; S.idle=0;
+  }
+}
+function onMove(e){
+  pos(e);
+  if(!running) return;
+  if(Math.hypot(mx-downX,my-downY)>8) movedFar=true;
+  if(!drag){
+    hoverI = hitJar(mx,my);
+    return;
+  }
+  if(drag.type==='twist'){
+    const i=drag.i, j=S.jars[i];
+    if(j.open){ drag=null; return; }
+    const lc=lidCenter(i);
+    const dx=mx-lc.x, dy=my-lc.y;
+    const r=Math.hypot(dx,dy);
+    const a=Math.atan2(dy,dx);
+    if(r > lc.lw*0.16){
+      const d = norm(a - drag.lastA);
+      if(Math.abs(d) < 1.1) applyTwist(i, d);
+    }
+    drag.lastA = a;
+  }else if(drag.type==='cloth'){
+    S.cloth.nx = clamp(mx/W, 0.04, 0.96);
+    S.cloth.ny = clamp(my/H, 0.06, 0.97);
+    S.idle=0;
+  }else if(drag.type==='kettle'){
+    S.kettle.nx = clamp(mx/W, 0.05, 0.95);
+    S.kettle.ny = clamp(my/H, 0.06, 0.96);
+    S.idle=0;
+  }
+}
+function onUp(){
+  if(!drag) return;
+  if(drag.type==='cloth'){
+    S.cloth.held=false;
+    const i = nearJarForTool(S.cloth.nx*W, S.cloth.ny*H);
+    if(i>=0 && !S.jars[i].open){ S.cloth.jar=i; S.usedTool=true; sCloth(); }
+    else { S.cloth.jar=-1; }
+  }
+  if(drag.type==='kettle'){
+    S.kettle.held=false; S.kettle.target=-1;
+  }
+  drag=null;
+}
+function applyTwist(i, d){
+  const j=S.jars[i];
+  if(j.open) return;
+  const ad=Math.abs(d);
+  if(ad<0.0006) return;
+  j.rot += d;
+  j.hum = Math.min(1, j.hum + ad*2.4);
+  twistRate = Math.min(1, twistRate + ad*1.6);
+  const clothOn = (S.cloth.jar===i)?1:0;
+  const eff = 0.30 + clothOn*0.30 + j.warm*0.42;
+  j.loose = Math.min(1, j.loose + ad*eff/j.tight);
+  j.slip += ad*(1.05 - clothOn*0.45 - j.warm*0.50);
+  j.rest = 0; S.idle = 0;
+  if(j.slip > 2.2 + j.loose*2.2){
+    j.slip = 0;
+    j.backAmt = rnd(0.34,0.58);
+    j.shake = 0.75;
+    j.slipFlash = 1;
+    sSlip();
+  }
+  if(j.loose>=1 && !j.open) openJar(i,false);
+}
+function openJar(i, auto){
+  const j=S.jars[i];
+  if(j.open) return;
+  j.open=true; j.openT=0; j.auto=!!auto; j.loose=1; j.glow=1;
+  j.layRot = rnd(-0.55,0.55);
+  S.opened++;
+  if(S.cloth.jar===i) S.cloth.jar=-1;
+  S.lastOpenName = JARS[i].name; S.labelT = 1;
+  const g=jarGeo(i), lc=lidCenter(i);
+  const n = auto?20:15;
+  for(let k=0;k<n;k++) pushMote(g.x+rnd(-g.w*0.2,g.w*0.2), lc.y, JARS[i].col, auto?1.2:1.0);
+  S.rings.push({x:g.x, y:lc.y, r:g.w*0.3, a:1, col:JARS[i].col});
+  if(S.rings.length>10) S.rings.shift();
+  sPop(auto);
+  const warmv=document.getElementById('warmv');
+  if(warmv) warmv.style.opacity = String(0.16 + S.opened*0.13);
+}
+function pushMote(x,y,col,mul){
+  if(S.motes.length>170) return;
+  S.motes.push({ x:x, y:y, vx:rnd(-16,16), vy:rnd(-52,-20)*(mul||1),
+    r:rnd(1.1,3.0), a:rnd(0.55,0.95), col:col, life:rnd(3.2,6.4), age:0, w:rnd(0,TAU) });
+}
+
+/* ============ 更新 ============ */
+function update(dt){
+  if(!S) return;
+  dt = Math.min(dt, 1/24);
+  S.t += dt;
+  S.idle += dt;
+  S.labelT = Math.max(0, S.labelT - dt*0.30);
+  twistRate = Math.max(0, twistRate - dt*2.2);
+
+  // 水壶：拖到罐口上方就倒
+  const K=S.kettle;
+  if(K.held){
+    const kx=K.nx*W, ky=K.ny*H;
+    const i = nearJarForTool(kx, ky);
+    K.target = i;
+    if(i>=0 && !S.jars[i].open){
+      K.tilt = Math.min(1, K.tilt + dt*3.4);
+      K.pourT += dt;
+      const j=S.jars[i];
+      j.warm = Math.min(1, j.warm + dt*0.85);
+      S.usedTool = true;
+      S.idle = 0;
+      const lc=lidCenter(i);
+      if(S.drips.length<70){
+        for(let k=0;k<2;k++){
+          S.drips.push({ x:kx+rnd(-3,3)+LAY.kettle.r*0.72, y:ky+LAY.kettle.r*0.30,
+            tx:lc.x+rnd(-lc.lw*0.28,lc.lw*0.28), ty:lc.y, p:0, sp:rnd(1.7,2.6) });
+        }
+      }
+      if(S.steam.length<46 && Math.random()<0.55){
+        S.steam.push({ x:lc.x+rnd(-lc.lw*0.3,lc.lw*0.3), y:lc.y-2, vy:rnd(-26,-14),
+          r:rnd(3,8), a:rnd(0.10,0.22), age:0, life:rnd(1.6,3.0), w:rnd(0,TAU) });
+      }
+      if(Math.random()<dt*4.2) sWater();
+    } else {
+      K.tilt = Math.max(0, K.tilt - dt*3.0);
+    }
+  }else{
+    K.tilt = Math.max(0, K.tilt - dt*2.4);
+    K.target=-1;
+    // 松手后缓缓归位
+    K.nx += (K.homeNX - K.nx)*Math.min(1, dt*1.6);
+    K.ny += (K.homeNY - K.ny)*Math.min(1, dt*1.6);
+  }
+
+  // 布：没搭在罐上就慢慢回台面
+  const C=S.cloth;
+  C.sway = Math.sin(S.t*1.1)*0.5+0.5;
+  if(!C.held && C.jar<0){
+    C.nx += (0.30 - C.nx)*Math.min(1, dt*1.4);
+    C.ny += (0.885 - C.ny)*Math.min(1, dt*1.4);
+  }
+
+  // 罐子
+  let allOpen = true;
+  for(let i=0;i<5;i++){
+    const j=S.jars[i];
+    j.hum = Math.max(0, j.hum - dt*2.6);
+    j.shake = Math.max(0, j.shake - dt*2.8);
+    j.slipFlash = Math.max(0, j.slipFlash - dt*1.8);
+    j.warm = Math.max(0, j.warm - dt*0.055);
+    j.wob += dt*0.6;
+    if(j.backAmt>0){
+      const d=Math.min(j.backAmt, dt*5.0);
+      j.rot -= d; j.backAmt -= d;
+    }
+    if(!j.open){
+      allOpen = false;
+      j.rest += dt;
+      // 快开时盖子自己微微顶起来
+      const want = j.loose>0.62 ? (j.loose-0.62)/0.38 * LAY.s*0.030 : 0;
+      j.lift += (want - j.lift)*Math.min(1, dt*3.0);
+      // 拧松到位之后，停下来一会儿它自己开
+      if(j.loose>0.86 && j.rest>6.0){
+        openJar(i, true);   // 自动路径：绝不清 idle
+      }
+    }else{
+      j.openT = Math.min(1, j.openT + dt*0.78);
+      j.glow = Math.max(0, j.glow - dt*0.35);
+      j.lift = 0;
+      if(j.openT<1 && Math.random()<dt*7 && S.motes.length<170){
+        const g=jarGeo(i);
+        pushMote(g.x+rnd(-g.w*0.22,g.w*0.22), g.base-g.h-2, JARS[i].col, 0.7);
+      }
+    }
+  }
+
+  // 全局暖度：开得越多，台面越暖
+  const wantWarm = S.opened/5;
+  S.warmG += (wantWarm - S.warmG)*Math.min(1, dt*0.6);
+
+  // 提示：一直硬拧、没碰过工具，就让布和水壶轻轻呼吸
+  if(!S.usedTool && S.t>14) S.hintT = Math.min(1, S.hintT + dt*0.5);
+  else S.hintT = Math.max(0, S.hintT - dt*0.8);
+
+  // 罐口飘出的光
+  for(let k=S.motes.length-1;k>=0;k--){
+    const m=S.motes[k];
+    m.age+=dt;
+    if(m.age>m.life){ S.motes.splice(k,1); continue; }
+    m.w += dt*1.4;
+    m.x += (m.vx + Math.sin(m.w)*9 + S.breeze*26)*dt;
+    m.y += m.vy*dt;
+    m.vy += 5*dt;
+    m.vy *= (1-dt*0.42);
+  }
+  for(let k=S.drips.length-1;k>=0;k--){
+    const d=S.drips[k];
+    d.p += dt*d.sp;
+    if(d.p>=1) S.drips.splice(k,1);
+  }
+  for(let k=S.steam.length-1;k>=0;k--){
+    const s=S.steam[k];
+    s.age+=dt;
+    if(s.age>s.life){ S.steam.splice(k,1); continue; }
+    s.w+=dt*1.6;
+    s.x += (Math.sin(s.w)*11 + S.breeze*34)*dt;
+    s.y += s.vy*dt;
+    s.r += dt*4.5;
+  }
+  for(let k=S.rings.length-1;k>=0;k--){
+    const r=S.rings[k];
+    r.r += dt*LAY.s*0.55; r.a -= dt*0.85;
+    if(r.a<=0) S.rings.splice(k,1);
+  }
+  for(let k=S.lint.length-1;k>=0;k--){
+    const p=S.lint[k];
+    p.age+=dt;
+    if(p.age>p.life){ S.lint.splice(k,1); continue; }
+    p.x += (p.vx + S.breeze*30)*dt; p.y += p.vy*dt;
+  }
+
+  // 闲置彩蛋：穿堂风把蒸汽吹歪一下
+  if(S.breezeT>0){
+    S.breezeT -= dt;
+    S.breeze = Math.sin((1-S.breezeT/3.4)*Math.PI)*1.0;
+    if(S.breezeT<=0){ S.breeze=0; S.idle=0; }
+  }else if(S.idle>16){
+    S.breezeT = 3.4;
+    S.idle = 0;
+    for(let k=0;k<10;k++){
+      if(S.lint.length>34) break;
+      S.lint.push({ x:rnd(-20,W*0.2), y:rnd(H*0.2,H*0.8), vx:rnd(28,70), vy:rnd(-8,10),
+        r:rnd(0.6,1.6), a:rnd(0.10,0.26), age:0, life:rnd(4,7) });
+    }
+    sChime(392, 0.022);
+  }
+
+  // 终章
+  if(allOpen){
+    S.fin += dt;
+    if(!S.finShown && S.fin>2.2){
+      S.finShown = true;
+      showFin();
+    }
+  }
+
+  // 摩擦声
+  if(nzG && AC){
+    const tgt = muted?0:Math.min(0.055, twistRate*0.085);
+    nzG.gain.value += (tgt - nzG.gain.value)*Math.min(1, dt*10);
+    if(nzF){
+      let lo=0;
+      if(drag && drag.type==='twist') lo = S.jars[drag.i].loose;
+      nzF.frequency.value = 640 + lo*520;
+    }
+  }
+}
+function showFin(){
+  const el=document.getElementById('fin');
+  const tx=document.getElementById('finTxt');
+  const dim=document.getElementById('dim');
+  let auto=0;
+  for(let i=0;i<5;i++) if(S.jars[i].auto) auto++;
+  const hand = 5-auto;
+  let mid;
+  if(auto===0) mid = '五只，都是你自己拧开的。';
+  else if(hand===0) mid = '五只，都是你拧松之后，自己开的。';
+  else mid = '其中 '+hand+' 只是你拧开的，<br>另外 '+auto+' 只，是你拧松之后自己开的。';
+  if(tx) tx.innerHTML = '五只罐子。<br>'+mid+'<br><br>拧不开不是你没劲。盖子紧，是它的事。<br>你拧松的那几圈，也算数。';
+  if(el) el.style.opacity='1';
+  if(dim) dim.style.opacity='0.34';
+  sChime(523.25,0.05); sChime(659.25,0.04);
+}
+
+/* ============ 绘制 ============ */
+function hsh(a,b){ const x=Math.sin(a*127.1+b*311.7)*43758.5453; return x-Math.floor(x); }
+function rrPath(x,y,w,h,rt,rb){
+  ctx.beginPath();
+  ctx.moveTo(x+rt, y);
+  ctx.lineTo(x+w-rt, y);
+  ctx.quadraticCurveTo(x+w, y, x+w, y+rt);
+  ctx.lineTo(x+w, y+h-rb);
+  ctx.quadraticCurveTo(x+w, y+h, x+w-rb, y+h);
+  ctx.lineTo(x+rb, y+h);
+  ctx.quadraticCurveTo(x, y+h, x, y+h-rb);
+  ctx.lineTo(x, y+rt);
+  ctx.quadraticCurveTo(x, y, x+rt, y);
+  ctx.closePath();
+}
+
+function draw(){
+  // 硬清屏
+  ctx.fillStyle = mixc('#100d0e','#1b1311', S ? S.warmG*0.6 : 0);
+  ctx.fillRect(0,0,W,H);
+  if(!S) return;
+  drawRoom();
+  for(let i=0;i<5;i++) drawJarBody(i);
+  drawTools();
+  drawParticles();
+  drawLabels();
+}
+
+function drawRoom(){
+  const wm = S.warmG;
+  // 墙
+  const g0 = ctx.createLinearGradient(0,0,0,H);
+  g0.addColorStop(0, mixc('#161214','#251a15', wm));
+  g0.addColorStop(0.62, mixc('#100d0f','#1c1411', wm));
+  g0.addColorStop(1, mixc('#0b090a','#140f0d', wm));
+  ctx.fillStyle=g0; ctx.fillRect(0,0,W,H);
+  // 吊灯
+  const lx=W*0.5, ly=H*0.028, lr=Math.min(W,H)*0.055;
+  ctx.strokeStyle='rgba(150,132,112,.30)'; ctx.lineWidth=1.2;
+  ctx.beginPath(); ctx.moveTo(lx, -4); ctx.lineTo(lx, ly); ctx.stroke();
+  const cone = ctx.createRadialGradient(lx, ly+lr*0.4, lr*0.2, lx, ly+lr*0.4, Math.min(W,H)*0.62);
+  cone.addColorStop(0, 'rgba(255,206,142,'+(0.16+wm*0.12)+')');
+  cone.addColorStop(0.45,'rgba(255,186,116,'+(0.04+wm*0.03)+')');
+  cone.addColorStop(1, 'rgba(255,170,90,0)');
+  ctx.fillStyle=cone;
+  ctx.beginPath();
+  ctx.moveTo(lx-lr*0.9, ly+lr*0.5);
+  ctx.lineTo(lx+lr*0.9, ly+lr*0.5);
+  ctx.lineTo(lx+Math.min(W*0.62,W), H);
+  ctx.lineTo(lx-Math.min(W*0.62,W), H);
+  ctx.closePath(); ctx.fill();
+  // 灯罩
+  ctx.fillStyle = mixc('#2e2723','#3d3128', wm);
+  ctx.beginPath(); ctx.ellipse(lx, ly+lr*0.5, lr, lr*0.52, 0, Math.PI, TAU); ctx.fill();
+  ctx.fillStyle='rgba(255,214,152,'+(0.55+wm*0.35)+')';
+  ctx.beginPath(); ctx.ellipse(lx, ly+lr*0.5, lr*0.42, lr*0.16, 0, 0, TAU); ctx.fill();
+  // 搁板
+  for(let k=0;k<LAY.shelves.length;k++){
+    const s=LAY.shelves[k];
+    const gg=ctx.createLinearGradient(s.x0,0,s.x1,0);
+    gg.addColorStop(0,'rgba(120,98,76,0)');
+    gg.addColorStop(0.14, mixc('#3a3029','#4a382a', wm));
+    gg.addColorStop(0.86, mixc('#3a3029','#4a382a', wm));
+    gg.addColorStop(1,'rgba(120,98,76,0)');
+    ctx.fillStyle=gg;
+    ctx.fillRect(s.x0, s.y, s.x1-s.x0, Math.max(3, LAY.s*0.045));
+    ctx.fillStyle='rgba(0,0,0,.22)';
+    ctx.fillRect(s.x0, s.y+Math.max(3,LAY.s*0.045), s.x1-s.x0, Math.max(2, LAY.s*0.026));
+  }
+  // 底部操作台
+  const by = LAY.shelfBot;
+  const gb=ctx.createLinearGradient(0,by-LAY.s*0.10,0,H);
+  gb.addColorStop(0, mixc('#2c2521','#3d2e23', wm));
+  gb.addColorStop(1, mixc('#1a1513','#241a15', wm));
+  ctx.fillStyle=gb;
+  ctx.fillRect(0, by-LAY.s*0.10, W, H-(by-LAY.s*0.10));
+  ctx.fillStyle='rgba(255,214,164,'+(0.05+wm*0.06)+')';
+  ctx.fillRect(0, by-LAY.s*0.10, W, 1.4);
+  // 台面边缘下沿
+  ctx.fillStyle='rgba(0,0,0,.18)';
+  ctx.fillRect(0, by, W, Math.max(2, LAY.s*0.026));
+}
+
+function drawJarBody(i){
+  const g=jarGeo(i), j=S.jars[i], J=JARS[i];
+  const wm=S.warmG;
+  const sh = j.shake>0 ? Math.sin(S.t*46)*j.shake*2.2 : 0;
+  const x=g.x+sh, base=g.base, w=g.w, h=g.h, top=base-h;
+  // 投影
+  ctx.fillStyle='rgba(0,0,0,.38)';
+  ctx.beginPath(); ctx.ellipse(x, base+2, w*0.66, w*0.15, 0,0,TAU); ctx.fill();
+  // 玻璃罐身（亮一点，像灯照着的玻璃）
+  rrPath(x-w/2, top, w, h, w*0.20, w*0.14);
+  ctx.fillStyle = mixc('#343a3c','#453f36', wm*0.85);
+  ctx.fill();
+  // 边缘玻璃反光
+  ctx.save();
+  rrPath(x-w/2, top, w, h, w*0.20, w*0.14);
+  ctx.clip();
+  const glassShine = ctx.createLinearGradient(x-w*0.35, top, x+w*0.45, base);
+  glassShine.addColorStop(0, 'rgba(255,248,236,.05)');
+  glassShine.addColorStop(0.45, 'rgba(255,244,224,.08)');
+  glassShine.addColorStop(0.65, 'rgba(255,244,224,.03)');
+  glassShine.addColorStop(1, 'rgba(255,244,224,.00)');
+  ctx.fillStyle=glassShine; ctx.fillRect(x-w/2, top, w, h);
+  ctx.restore();
+  ctx.save();
+  rrPath(x-w/2, top, w, h, w*0.20, w*0.14);
+  ctx.clip();
+  // 内容物
+  const fh = h*J.fill;
+  const gr = ctx.createLinearGradient(0, base-fh, 0, base);
+  gr.addColorStop(0, rgba(J.col, 0.95));
+  gr.addColorStop(0.55, rgba(J.col, 1));
+  gr.addColorStop(1, rgba(J.col2, 1));
+  ctx.fillStyle=gr;
+  ctx.fillRect(x-w/2, base-fh, w, fh);
+  // 内容纹理（确定性，不逐帧跳动）
+  const n = J.grain==='liquid'?4:9;
+  for(let k=0;k<n;k++){
+    const px = x - w*0.38 + hsh(i*7+k, 3.1)*w*0.76;
+    const py = base - fh*0.10 - hsh(k, i*2.7)*fh*0.80;
+    const rr = w*(0.035+hsh(k+5,i)*0.055);
+    ctx.fillStyle = 'rgba(255,255,255,'+(J.grain==='liquid'?0.05:0.10)+')';
+    ctx.beginPath();
+    if(J.grain==='leaf'){
+      ctx.ellipse(px,py, rr*1.5, rr*0.55, hsh(k,i)*3.1, 0, TAU);
+    }else{
+      ctx.ellipse(px,py, rr, rr*0.86, 0,0,TAU);
+    }
+    ctx.fill();
+    ctx.fillStyle = rgba(J.col2, 0.30);
+    ctx.beginPath(); ctx.ellipse(px+rr*0.2,py+rr*0.3, rr*0.7, rr*0.55,0,0,TAU); ctx.fill();
+  }
+  // 液面
+  if(J.grain==='liquid'||J.grain==='jam'){
+    ctx.fillStyle='rgba(255,255,255,.11)';
+    ctx.fillRect(x-w/2, base-fh, w, Math.max(1.5,w*0.035));
+  }
+  // 玻璃高光
+  ctx.fillStyle='rgba(255,244,222,.18)';
+  ctx.fillRect(x-w*0.38, top+h*0.04, w*0.13, h*0.86);
+  ctx.fillStyle='rgba(255,242,220,.09)';
+  ctx.fillRect(x+w*0.24, top+h*0.08, w*0.07, h*0.72);
+  ctx.fillStyle='rgba(255,248,235,.07)';
+  ctx.beginPath(); ctx.ellipse(x+w*0.24, top+h*0.18, w*0.055, h*0.10, 0.2, 0, TAU); ctx.fill();
+  // 暖光扫过
+  if(j.warm>0.02){
+    ctx.fillStyle='rgba(255,190,120,'+(j.warm*0.16)+')';
+    ctx.fillRect(x-w/2, top, w, h);
+  }
+  ctx.restore();
+  // 罐口/瓶颈
+  const lh = w*0.30;
+  const neckY = top;
+  ctx.fillStyle = mixc('#2f3336','#3d372f', wm*0.85);
+  rrPath(x-w*0.46, neckY-lh*0.30, w*0.92, lh*0.42, w*0.08, w*0.02);
+  ctx.fill();
+  if(j.open){
+    // 打开后露出罐口
+    const t=ease(j.openT);
+    ctx.fillStyle = mixc('#141110','#22160f', wm);
+    ctx.beginPath(); ctx.ellipse(x, neckY-lh*0.24, w*0.40, w*0.135, 0,0,TAU); ctx.fill();
+    ctx.fillStyle = rgba(J.col, 0.34+j.glow*0.4);
+    ctx.beginPath(); ctx.ellipse(x, neckY-lh*0.22, w*0.33, w*0.108, 0,0,TAU); ctx.fill();
+    if(j.glow>0.01){
+      const gg=ctx.createRadialGradient(x, neckY-lh*0.3, 1, x, neckY-lh*0.3, w*1.15);
+      gg.addColorStop(0, rgba(J.col, 0.30*j.glow));
+      gg.addColorStop(1, rgba(J.col, 0));
+      ctx.fillStyle=gg;
+      ctx.beginPath(); ctx.arc(x, neckY-lh*0.3, w*1.15, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    void t;
+  }
+  // 悬停微亮
+  if(hoverI===i && !j.open && !drag){
+    ctx.strokeStyle='rgba(255,226,180,.16)'; ctx.lineWidth=1.4;
+    rrPath(x-w/2-2, top-2, w+4, h+4, w*0.21, w*0.15); ctx.stroke();
+  }
+  drawLid(i);
+}
+
+function drawLid(i){
+  const g=jarGeo(i), j=S.jars[i], J=JARS[i], wm=S.warmG;
+  const lc=lidCenter(i);
+  const sh = j.shake>0 ? Math.sin(S.t*46)*j.shake*2.2 : 0;
+  const lw=lc.lw, lh=lc.lh;
+  const cx=lc.x+(j.open?0:sh), cy=lc.y;
+  const laid = j.open ? ease(j.openT) : 0;
+  ctx.save();
+  ctx.translate(cx, cy);
+  if(laid>0) ctx.rotate(j.layRot*laid);
+  const flatten = 1 - laid*0.55;      // 躺下后更扁
+  const rx=lw/2, ryTop=lw*0.168;
+  const side = lh*0.66*flatten;
+  const metal0 = mixc('#8a8275','#c6a271', 0.25+wm*0.5+j.warm*0.25);
+  const metal1 = mixc('#4e4841','#6d5539', 0.25+wm*0.5);
+  // 侧面
+  const mg = ctx.createLinearGradient(-rx,0,rx,0);
+  mg.addColorStop(0, metal1);
+  mg.addColorStop(0.34, metal0);
+  mg.addColorStop(0.62, metal0);
+  mg.addColorStop(1, metal1);
+  ctx.fillStyle=mg;
+  rrPath(-rx, -ryTop*0.2, rx*2, side+ryTop*0.2, rx*0.06, rx*0.10);
+  ctx.fill();
+  // 滚花（旋转可见）
+  for(let k=0;k<24;k++){
+    const a=j.rot + k*TAU/24;
+    const sn=Math.sin(a);
+    if(sn<=0.02) continue;
+    const px=Math.cos(a)*rx;
+    ctx.strokeStyle='rgba(30,24,18,'+(0.06+sn*0.20)+')';
+    ctx.lineWidth=Math.max(0.8, rx*0.030);
+    ctx.beginPath(); ctx.moveTo(px, -ryTop*0.05); ctx.lineTo(px, side*0.94); ctx.stroke();
+  }
+  // 顶面
+  const tg = ctx.createLinearGradient(-rx,-ryTop,rx,ryTop);
+  tg.addColorStop(0, mixc('#6f685c','#9c7f56', 0.3+wm*0.4));
+  tg.addColorStop(0.42, mixc('#a29885','#d9b47e', 0.3+wm*0.45+j.warm*0.2));
+  tg.addColorStop(1, mixc('#5e574d','#84693f', 0.3+wm*0.4));
+  ctx.fillStyle=tg;
+  ctx.beginPath(); ctx.ellipse(0, -ryTop*0.2, rx, ryTop, 0,0,TAU); ctx.fill();
+  // 顶面同心圈
+  ctx.strokeStyle='rgba(255,236,200,.10)'; ctx.lineWidth=Math.max(0.7,rx*0.026);
+  ctx.beginPath(); ctx.ellipse(0,-ryTop*0.2, rx*0.66, ryTop*0.66, 0,0,TAU); ctx.stroke();
+  // 不对称标记：一眼看出在转
+  const mkx=Math.cos(j.rot)*rx*0.52, mky=-ryTop*0.2+Math.sin(j.rot)*ryTop*0.52;
+  ctx.fillStyle='rgba(40,32,24,.42)';
+  ctx.beginPath(); ctx.ellipse(mkx, mky, rx*0.085, ryTop*0.20, 0,0,TAU); ctx.fill();
+  ctx.fillStyle='rgba(255,232,190,.20)';
+  ctx.beginPath(); ctx.ellipse(mkx, mky-ryTop*0.10, rx*0.06, ryTop*0.11, 0,0,TAU); ctx.fill();
+  // 快开了：一圈松动的暖芒
+  if(!j.open && j.loose>0.55){
+    const a=(j.loose-0.55)/0.45;
+    ctx.strokeStyle='rgba(255,206,140,'+(a*0.30*(0.65+0.35*Math.sin(S.t*2.4+j.wob)))+')';
+    ctx.lineWidth=Math.max(1,rx*0.05);
+    ctx.beginPath(); ctx.ellipse(0, side*0.55, rx*1.02, ryTop*1.05, 0,0,TAU); ctx.stroke();
+  }
+  if(j.slipFlash>0.01){
+    ctx.strokeStyle='rgba(226,214,196,'+(j.slipFlash*0.26)+')';
+    ctx.lineWidth=Math.max(1,rx*0.06);
+    ctx.beginPath(); ctx.ellipse(0, side*0.4, rx*1.10, ryTop*1.2, 0,0,TAU); ctx.stroke();
+  }
+  ctx.restore();
+  // 布搭在这只盖子上
+  if(S.cloth.jar===i && !S.cloth.held) drawCloth(cx, cy-lh*0.16, LAY.cloth.r, true);
+  void J;
+}
+
+function drawCloth(x,y,r,onLid){
+  const wm=S.warmG;
+  const br = S.hintT>0.01 && !onLid ? (0.6+0.4*Math.sin(S.t*2.2)) : 0;
+  ctx.save();
+  ctx.translate(x,y);
+  const sw = onLid ? r*1.06 : r;
+  ctx.rotate(onLid?0.10:(-0.06+Math.sin(S.t*0.7)*0.02));
+  if(br>0){
+    ctx.fillStyle='rgba(255,214,160,'+(br*0.13)+')';
+    ctx.beginPath(); ctx.arc(0,0, sw*1.75, 0, TAU); ctx.fill();
+  }
+  const base = mixc('#5e6a64','#7d7a5f', wm*0.6);
+  const dark = mixc('#3d4642','#544f3c', wm*0.6);
+  ctx.beginPath();
+  ctx.moveTo(-sw, -sw*0.72);
+  ctx.quadraticCurveTo(0, -sw*0.90, sw, -sw*0.70);
+  ctx.quadraticCurveTo(sw*1.06, 0, sw*0.88, sw*0.70);
+  ctx.quadraticCurveTo(0, sw*0.94, -sw*0.90, sw*0.66);
+  ctx.quadraticCurveTo(-sw*1.05, 0, -sw, -sw*0.72);
+  ctx.closePath();
+  const cg=ctx.createLinearGradient(-sw,-sw,sw,sw);
+  cg.addColorStop(0, base); cg.addColorStop(1, dark);
+  ctx.fillStyle=cg; ctx.fill();
+  // 格纹
+  ctx.save(); ctx.clip();
+  ctx.strokeStyle='rgba(232,226,206,.13)'; ctx.lineWidth=Math.max(0.8,sw*0.055);
+  for(let k=-3;k<=3;k++){
+    ctx.beginPath(); ctx.moveTo(k*sw*0.34, -sw); ctx.lineTo(k*sw*0.34, sw); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-sw, k*sw*0.34); ctx.lineTo(sw, k*sw*0.34); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.strokeStyle='rgba(20,18,16,.22)'; ctx.lineWidth=1;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawKettle(x,y,r,tilt){
+  const wm=S.warmG;
+  const br = S.hintT>0.01 ? (0.6+0.4*Math.sin(S.t*2.2+1.2)) : 0;
+  ctx.save();
+  ctx.translate(x,y);
+  if(br>0){
+    ctx.fillStyle='rgba(255,214,160,'+(br*0.13)+')';
+    ctx.beginPath(); ctx.arc(0,0, r*1.85, 0, TAU); ctx.fill();
+  }
+  ctx.rotate(-tilt*0.62);
+  const m0 = mixc('#7a7268','#b08e5f', 0.25+wm*0.5);
+  const m1 = mixc('#413b35','#5c4630', 0.25+wm*0.5);
+  // 把手
+  ctx.strokeStyle=m1; ctx.lineWidth=Math.max(2, r*0.14);
+  ctx.beginPath(); ctx.arc(0, -r*0.72, r*0.62, Math.PI*1.08, Math.PI*1.92); ctx.stroke();
+  // 壶嘴
+  ctx.fillStyle=m1;
+  ctx.beginPath();
+  ctx.moveTo(r*0.42, -r*0.10);
+  ctx.quadraticCurveTo(r*1.05, -r*0.34, r*1.18, -r*0.58);
+  ctx.lineTo(r*1.34, -r*0.44);
+  ctx.quadraticCurveTo(r*1.12, -r*0.06, r*0.56, r*0.26);
+  ctx.closePath(); ctx.fill();
+  // 壶身
+  const kg=ctx.createLinearGradient(-r,-r*0.6,r,r*0.6);
+  kg.addColorStop(0, m1); kg.addColorStop(0.4, m0); kg.addColorStop(1, m1);
+  ctx.fillStyle=kg;
+  ctx.beginPath(); ctx.ellipse(0, 0, r*0.86, r*0.72, 0,0,TAU); ctx.fill();
+  ctx.fillStyle='rgba(255,236,204,.14)';
+  ctx.beginPath(); ctx.ellipse(-r*0.30, -r*0.20, r*0.20, r*0.30, -0.4,0,TAU); ctx.fill();
+  // 盖钮
+  ctx.fillStyle=m0;
+  ctx.beginPath(); ctx.ellipse(0, -r*0.66, r*0.30, r*0.13, 0,0,TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, -r*0.78, r*0.10, r*0.08, 0,0,TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawTools(){
+  const C=S.cloth, K=S.kettle;
+  if(!(C.jar>=0 && !C.held)) drawCloth(C.nx*W, C.ny*H, LAY.cloth.r, false);
+  drawKettle(K.nx*W, K.ny*H, LAY.kettle.r, K.tilt);
+}
+
+function drawParticles(){
+  // 水流
+  if(S.drips.length){
+    ctx.lineCap='round';
+    for(let k=0;k<S.drips.length;k++){
+      const d=S.drips[k];
+      const p=d.p, x=lerp(d.x,d.tx,p), y=lerp(d.y,d.ty,p*p*0.7+p*0.3);
+      ctx.strokeStyle='rgba(214,232,236,.16)';
+      ctx.lineWidth=3.2;
+      ctx.beginPath(); ctx.moveTo(x, y-6); ctx.lineTo(x, y+3); ctx.stroke();
+      ctx.strokeStyle='rgba(240,250,252,.42)';
+      ctx.lineWidth=1.2;
+      ctx.beginPath(); ctx.moveTo(x, y-5); ctx.lineTo(x, y+2); ctx.stroke();
+    }
+  }
+  // 蒸汽
+  for(let k=0;k<S.steam.length;k++){
+    const s=S.steam[k];
+    const a=s.a*(1-s.age/s.life);
+    ctx.fillStyle='rgba(226,222,214,'+(a*0.55)+')';
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
+  }
+  // 开盖涟漪
+  for(let k=0;k<S.rings.length;k++){
+    const r=S.rings[k];
+    ctx.strokeStyle=rgba(r.col, r.a*0.35);
+    ctx.lineWidth=1.6;
+    ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r, r.r*0.34, 0,0,TAU); ctx.stroke();
+  }
+  // 罐口飘出的光
+  for(let k=0;k<S.motes.length;k++){
+    const m=S.motes[k];
+    const lifeA = 1 - m.age/m.life;
+    const a = m.a*lifeA*lifeA;
+    const gg=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,m.r*4.2);
+    gg.addColorStop(0, rgba(m.col, a*0.75));
+    gg.addColorStop(0.4, rgba(m.col, a*0.22));
+    gg.addColorStop(1, rgba(m.col, 0));
+    ctx.fillStyle=gg;
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.r*4.2, 0, TAU); ctx.fill();
+    ctx.fillStyle='rgba(255,244,226,'+(a*0.55)+')';
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.r*0.62, 0, TAU); ctx.fill();
+  }
+  // 穿堂风里的浮尘
+  for(let k=0;k<S.lint.length;k++){
+    const p=S.lint[k];
+    const a=p.a*(1-p.age/p.life);
+    ctx.fillStyle='rgba(255,236,206,'+a+')';
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,TAU); ctx.fill();
+  }
+}
+
+function drawLabels(){
+  for(let i=0;i<5;i++){
+    const j=S.jars[i];
+    if(!j.open || j.glow<=0.02) continue;
+    const g=jarGeo(i);
+    const a=Math.min(1, j.glow*1.6);
+    ctx.save();
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font = Math.max(10, Math.round(LAY.s*0.105))+'px "Songti SC","Noto Serif SC",serif';
+    ctx.fillStyle='rgba(240,222,196,'+(a*0.60)+')';
+    ctx.fillText(JARS[i].name, g.x, g.base + LAY.s*0.14);
+    ctx.restore();
+  }
+}
+
+/* ============ 启动 ============ */
+function resize(){
+  W = cv.clientWidth || window.innerWidth || 320;
+  H = cv.clientHeight || window.innerHeight || 480;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.max(1, Math.round(W*DPR));
+  cv.height = Math.max(1, Math.round(H*DPR));
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  geo();
+}
+function loop(ts){
+  raf = requestAnimationFrame(loop);
+  if(!last) last = ts;
+  let dt = (ts-last)/1000;
+  last = ts;
+  if(!(dt>0)) dt = 1/60;
+  if(dt>0.25) dt = 0.25;
+  geo();
+  if(running) update(dt);
+  draw();
+}
+let raf=0;
+
+function boot(){
+  cv = document.getElementById('cv');
+  ctx = cv.getContext('2d');
+  init();
+  resize();
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function(){ setTimeout(resize, 220); });
+  cv.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  const bStart=document.getElementById('bStart');
+  const mask=document.getElementById('mask');
+  if(bStart) bStart.addEventListener('pointerdown', function(){
+    initAudio();
+    if(AC && AC.state==='suspended' && AC.resume) AC.resume();
+    if(mask){
+      mask.style.opacity='0';
+      mask.style.pointerEvents='none';   // 与淡出同步，别让遮罩吃点击
+      setTimeout(function(){ mask.style.display='none'; }, 1200);
+    }
+    started=true; running=true;
+  });
+  const bAgain=document.getElementById('bAgain');
+  if(bAgain) bAgain.addEventListener('pointerdown', function(e){
+    e.stopPropagation();
+    init(); geo(); running=true;
+  });
+  const bMute=document.getElementById('bMute');
+  if(bMute) bMute.addEventListener('pointerdown', function(e){
+    e.stopPropagation();
+    muted=!muted;
+    bMute.className = muted?'hb off':'hb';
+    bMute.textContent = muted?'静':'音';
+    if(droneG) droneG.gain.value = muted?0:0.028;
+    if(master) master.gain.value = muted?0:0.85;
+  });
+  requestAnimationFrame(loop);
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+
+/* 测试探针（S 用 getter，restart 后仍指向新对象） */
+window.__G = {
+  get S(){ return S; },
+  get LAY(){ return LAY; },
+  get running(){ return running; },
+  set running(v){ running=v; },
+  get drag(){ return drag; },
+  set drag(v){ drag=v; },
+  update:update, draw:draw, init:init, geo:geo, resize:resize,
+  openJar:openJar, applyTwist:applyTwist, lidCenter:lidCenter,
+  hitJar:hitJar, nearJarForTool:nearJarForTool, jarGeo:jarGeo,
+  showFin:showFin, onDown:onDown, onMove:onMove, onUp:onUp,
+  JARS:JARS,
+  set muted(v){ muted=v; }, get muted(){ return muted; },
+  get W(){return W;}, get H(){return H;}
+};
+})();
+</script>
+</body>
+</html>

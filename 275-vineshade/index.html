@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0E1428">
+<title>藤守 · 一墙青绿</title>
+<style>
+  :root{
+    --ink:#E8EDF7; --dim:#9AA3C0; --line:rgba(255,255,255,.10);
+    --green:#9CC26F; --green-d:#5C7E45; --petal:#F7EFD8; --amber:#F0D68C;
+    --panel:rgba(20,26,48,.72); --panel2:rgba(14,19,38,.86);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{
+    background:radial-gradient(120% 80% at 50% 0%,#1A2340 0%,#0C1122 60%,#080C18 100%);
+    color:var(--ink);
+    font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    overflow:hidden;overscroll-behavior:none;
+  }
+  #app{
+    position:relative;width:100%;max-width:520px;height:100%;
+    display:flex;flex-direction:column;padding:8px 10px 10px;gap:8px;
+  }
+
+  /* —— 顶部 HUD —— */
+  #hud{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+  .chip{
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:5px 9px;font-size:12px;line-height:1.2;backdrop-filter:blur(8px);
+    display:flex;align-items:baseline;gap:5px;white-space:nowrap;
+  }
+  .chip b{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+  .chip span{color:var(--dim);font-size:11px}
+  #hud .chip:first-child{flex:0 0 auto}
+  #scoreChip{margin-left:auto}
+  #scoreChip b{color:var(--amber)}
+  #dewChip b{color:var(--green)}
+  #comboChip{opacity:0;transition:opacity .18s}
+  #comboChip.on{opacity:1}
+  #comboChip b{color:var(--petal)}
+
+  /* —— 积灰条 —— */
+  #ashWrap{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:0 2px}
+  #ashWrap .lb{font-size:11px;color:var(--dim);flex:0 0 auto}
+  #ashDots{display:flex;gap:4px;flex:1}
+  .dot{
+    flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,.09);
+    transition:background .3s, box-shadow .3s;
+  }
+  .dot.on{background:#6E6685;box-shadow:0 0 7px rgba(140,132,164,.6)}
+
+  /* —— 舞台 —— */
+  #stage{position:relative;flex:1 1 auto;min-height:0}
+  canvas{display:block;width:100%;height:100%;border-radius:12px;touch-action:none}
+
+  /* —— 底部苗盘 —— */
+  #tray{
+    flex:0 0 auto;background:var(--panel);border:1px solid var(--line);
+    border-radius:14px;padding:7px 10px;backdrop-filter:blur(8px);
+    display:flex;align-items:center;gap:10px;
+  }
+  #tray .lb{font-size:11px;color:var(--dim);flex:0 0 auto;line-height:1.3}
+  #seeds{display:flex;gap:6px;flex:1}
+  .seed{
+    width:32px;height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+    font-size:12px;font-weight:700;border:1px solid rgba(255,255,255,.12);
+    position:relative;flex:0 0 auto;
+  }
+  .seed.next{transform:scale(1.14);border-color:rgba(200,225,150,.5);box-shadow:0 0 10px rgba(156,194,111,.22)}
+  .seed i{position:absolute;bottom:1px;right:3px;font-size:9px;font-style:normal;opacity:.6}
+  #tip{font-size:11px;color:var(--dim);flex:0 0 auto;text-align:right;line-height:1.35;max-width:44%}
+
+  /* —— 遮罩 —— */
+  .ov{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;padding:26px 22px;text-align:center;
+    background:var(--panel2);backdrop-filter:blur(14px);
+    border-radius:12px;z-index:5;
+    opacity:0;pointer-events:none;transition:opacity .35s;
+  }
+  .ov.show{opacity:1;pointer-events:auto}
+  .ov h1{margin:0;font-size:25px;font-weight:700;letter-spacing:.06em}
+  .ov h1 em{font-style:normal;color:var(--green)}
+  .ov p{margin:0;font-size:13px;line-height:1.85;color:var(--dim);max-width:19em}
+  .ov p b{color:var(--ink);font-weight:600}
+  .ov .keys{
+    font-size:11.5px;line-height:2;color:var(--dim);
+    background:rgba(255,255,255,.04);border:1px solid var(--line);
+    border-radius:11px;padding:9px 13px;text-align:left;
+  }
+  .ov .keys b{color:var(--green);font-weight:600}
+  .btn{
+    margin-top:2px;border:0;cursor:pointer;font:inherit;font-size:15px;font-weight:600;
+    color:#10200F;background:linear-gradient(180deg,#B4D486,#87AE5E);
+    padding:11px 30px;border-radius:999px;letter-spacing:.08em;
+    box-shadow:0 6px 20px rgba(135,174,94,.28);
+    transition:transform .12s, box-shadow .2s;
+  }
+  .btn:hover{transform:translateY(-1px);box-shadow:0 9px 26px rgba(135,174,94,.36)}
+  .btn:active{transform:translateY(1px)}
+  .btn.ghost{
+    background:transparent;color:var(--dim);border:1px solid var(--line);
+    box-shadow:none;font-size:13px;padding:9px 22px;
+  }
+  #ovOver .grid{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;
+    font-size:13px;margin:2px 0 4px;
+  }
+  #ovOver .grid div{display:flex;justify-content:space-between;gap:12px}
+  #ovOver .grid span{color:var(--dim)}
+  #ovOver .grid b{font-variant-numeric:tabular-nums}
+  #ovOver .core{font-size:12px;color:#7F8AA8;font-style:italic;line-height:1.9;max-width:20em}
+  #best{font-size:11.5px;color:#6F7899;letter-spacing:.04em}
+  #ovOver h2{margin:0;font-size:19px;font-weight:600}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="hud">
+    <div class="chip"><span>第</span><b id="waveN">1</b><span>夜</span></div>
+    <div class="chip" id="comboChip"><b id="comboN">0</b><span>连</span></div>
+    <div class="chip" id="scoreChip"><span>分</span><b id="scoreN">0</b></div>
+    <div class="chip" id="dewChip"><span>露</span><b id="dewN">5</b></div>
+  </div>
+
+  <div id="ashWrap">
+    <span class="lb">院子积灰</span>
+    <div id="ashDots"></div>
+  </div>
+
+  <div id="stage">
+    <canvas id="cv"></canvas>
+
+    <div class="ov show" id="ovStart">
+      <h1>藤守 · <em>一墙青绿</em></h1>
+      <p>夜里会飘来<b>灰雾</b>。你在老墙上<b>种藤</b>，
+         把两株<b>同级</b>的藤合成一株更大的——藤越大，罩住的范围越宽，替你把灰拦下来。</p>
+      <div class="keys">
+        · 点<b>空地</b>＝种一株（要挨着土或已有的藤）<br>
+        · 点<b>一株藤</b>再点<b>另一株同级藤</b>＝合成升阶<br>
+        · 藤自己也会慢慢<b>抽芽</b>，别让它乱长<br>
+        · 桌面可用方向键＋空格，Esc 取消选择
+      </div>
+      <button class="btn" id="btnStart">种下第一株</button>
+      <div id="best"></div>
+    </div>
+
+    <div class="ov" id="ovOver">
+      <h2 id="overTitle">天亮了</h2>
+      <p id="overSub"></p>
+      <div class="grid">
+        <div><span>分数</span><b id="rScore">0</b></div>
+        <div><span>撑过</span><b id="rWave">0</b></div>
+        <div><span>净化</span><b id="rBloom">0</b></div>
+        <div><span>合成</span><b id="rMerge">0</b></div>
+        <div><span>最长连</span><b id="rCombo">0</b></div>
+        <div><span>爬满</span><b id="rCover">0%</b></div>
+      </div>
+      <div class="core" id="overCore"></div>
+      <button class="btn" id="btnAgain">再来一夜</button>
+      <div id="best2"></div>
+    </div>
+  </div>
+
+  <div id="tray">
+    <span class="lb">即将<br>出土</span>
+    <div id="seeds"></div>
+    <div id="tip">点空地种藤 · 点两株同级合成</div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+
+  // —— 五声音阶轻音（WebAudio，无外部资源）——
+  var AC = null, master = null;
+  var PENT = [261.63, 293.66, 329.63, 392.00, 440.00];
+  function audioInit(){
+    if (AC) { if (AC.state === "suspended") AC.resume(); return; }
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    AC = new C();
+    master = AC.createGain();
+    master.gain.value = 0.5;
+    master.connect(AC.destination);
+  }
+  function tone(freq, dur, type, vol, delay){
+    if (!AC) return;
+    var t0 = AC.currentTime + (delay || 0);
+    var o = AC.createOscillator(), gn = AC.createGain();
+    o.type = type || "sine";
+    o.frequency.setValueAtTime(freq, t0);
+    gn.gain.setValueAtTime(0, t0);
+    gn.gain.linearRampToValueAtTime(vol == null ? 0.12 : vol, t0 + 0.012);
+    gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(gn); gn.connect(master);
+    o.start(t0); o.stop(t0 + dur + 0.03);
+  }
+  function chord(list, dur, vol){ for (var i=0;i<list.length;i++) tone(list[i], dur, "sine", vol, i*0.07); }
+
+  var sfx = {
+    place: function(lv){ tone(PENT[Math.min(4,lv-1)]*0.5, 0.22, "sine", 0.07); },
+    merge: function(lv){
+      var f = PENT[Math.min(4,lv-1)] * 2;
+      tone(f, 0.4, "triangle", 0.11);
+      tone(f*1.5, 0.3, "sine", 0.055, 0.05);
+    },
+    bloom: function(n){
+      var f = PENT[n % 5] * 2;
+      tone(f, 0.5, "sine", 0.10);
+      tone(f*2, 0.34, "sine", 0.045, 0.03);
+    },
+    bite: function(){ tone(150, 0.09, "sine", 0.05); },
+    leak: function(){ tone(96, 0.5, "sine", 0.13); tone(72, 0.7, "sine", 0.07, 0.04); },
+    wave: function(){ chord([PENT[0]*2, PENT[2]*2, PENT[4]*2], 0.5, 0.055); },
+    over: function(){ chord([PENT[4], PENT[2], PENT[0]], 0.9, 0.075); },
+    invalid: function(){ tone(120, 0.07, "sine", 0.04); }
+  };
+
+  // —— 游戏实例 ——
+  var game = VineGame.createGame({ seed: (Date.now() & 0x7fffffff) });
+  var api = game;
+  var S = api.state;
+  var cv = $("cv");
+  var renderer = VineRender.createRenderer(cv, api);
+
+  // —— 记录 ——
+  var BEST_KEY = "vineshade_best_v1";
+  function loadBest(){
+    try { return JSON.parse(localStorage.getItem(BEST_KEY)) || null; } catch(e){ return null; }
+  }
+  function saveBest(b){ try { localStorage.setItem(BEST_KEY, JSON.stringify(b)); } catch(e){} }
+  function bestLine(){
+    var b = loadBest();
+    if (!b) return "";
+    return "最好成绩 · " + b.score + " 分 · 第 " + b.wave + " 夜 · 爬满 " + Math.round(b.cover*100) + "%";
+  }
+
+  // —— HUD ——
+  var ashDots = [];
+  (function(){
+    var wrap = $("ashDots");
+    for (var i=0;i<api.ASH_MAX;i++){
+      var d = document.createElement("div");
+      d.className = "dot";
+      wrap.appendChild(d);
+      ashDots.push(d);
+    }
+  })();
+
+  var seedEls = [];
+  (function(){
+    var wrap = $("seeds");
+    for (var i=0;i<3;i++){
+      var d = document.createElement("div");
+      d.className = "seed" + (i===0?" next":"");
+      wrap.appendChild(d);
+      seedEls.push(d);
+    }
+  })();
+
+  var cache = {};
+  function setText(id, v){ if (cache[id] !== v){ cache[id] = v; $(id).textContent = v; } }
+  function syncHud(){
+    setText("waveN", Math.max(1, S.wave));
+    setText("scoreN", S.score);
+    setText("dewN", S.dew);
+    setText("comboN", S.combo);
+    $("comboChip").classList.toggle("on", S.combo >= 2);
+    for (var i=0;i<ashDots.length;i++) ashDots[i].classList.toggle("on", i < S.ash);
+    for (var j=0;j<seedEls.length;j++){
+      var lv = S.queue[j];
+      var pal = VineRender.VINE[lv] || VineRender.VINE[1];
+      var el = seedEls[j];
+      if (el._lv !== lv){
+        el._lv = lv;
+        el.style.background = "linear-gradient(160deg," + pal.leaf + "," + pal.dark + ")";
+        el.style.color = "#16240F";
+        el.innerHTML = "Lv" + lv + "<i>·</i>";
+      }
+    }
+  }
+
+  // —— 输入 ——
+  var cursor = { r: api.ROWS-1, c: 3 };
+  function doTap(r, c){
+    var before = S.events.length;
+    api.tapCell(r, c);
+    for (var i=before;i<S.events.length;i++){
+      var e = S.events[i];
+      if (e.type === "place") sfx.place(e.lv);
+      else if (e.type === "merge") sfx.merge(e.lv);
+      else if (e.type === "invalid") sfx.invalid();
+    }
+  }
+  function ptr(e){
+    var rect = cv.getBoundingClientRect();
+    // hitTest 吃的是 CSS 逻辑坐标（渲染层内部已按 dpr 缩放），这里不要乘 dpr
+    var x = e.clientX - rect.left;
+    var y = e.clientY - rect.top;
+    var hit = renderer.hitTest(x, y);
+    if (hit && S.phase === "playing") { cursor.r = hit.r; cursor.c = hit.c; doTap(hit.r, hit.c); }
+  }
+  cv.addEventListener("pointerdown", function(e){ e.preventDefault(); audioInit(); ptr(e); });
+
+  window.addEventListener("keydown", function(e){
+    if (e.key === "Escape") { api.clearSel(); return; }
+    if (S.phase !== "playing") {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); startGame(); }
+      return;
+    }
+    var k = e.key;
+    if (k === "ArrowUp") { cursor.r = Math.max(0, cursor.r-1); e.preventDefault(); }
+    else if (k === "ArrowDown") { cursor.r = Math.min(api.ROWS-1, cursor.r+1); e.preventDefault(); }
+    else if (k === "ArrowLeft") { cursor.c = Math.max(0, cursor.c-1); e.preventDefault(); }
+    else if (k === "ArrowRight") { cursor.c = Math.min(api.COLS-1, cursor.c+1); e.preventDefault(); }
+    else if (k === " " || k === "Enter") { e.preventDefault(); audioInit(); doTap(cursor.r, cursor.c); }
+  });
+
+  // —— 流程 ——
+  function startGame(){
+    audioInit();
+    api.reset();
+    S = api.state;
+    api.start();
+    cache = {};
+    $("ovStart").classList.remove("show");
+    $("ovOver").classList.remove("show");
+    syncHud();
+  }
+  $("btnStart").addEventListener("click", startGame);
+  $("btnAgain").addEventListener("click", startGame);
+
+  var CORES = [
+    "两株小的挨在一起，就成了大一点的。",
+    "它不拦风，只是慢慢长满。",
+    "墙不是一天绿起来的，你也一样。",
+    "守住的那些，后来都开了花。"
+  ];
+
+  function gameOver(){
+    var st = api.stats();
+    var b = loadBest();
+    if (!b || st.score > b.score){
+      b = { score: st.score, wave: st.wave, cover: st.cover, combo: st.bestCombo };
+      saveBest(b);
+      $("best2").textContent = "★ 新纪录";
+    } else {
+      $("best2").textContent = bestLine();
+    }
+    $("rScore").textContent = st.score;
+    $("rWave").textContent = st.wave + " 夜";
+    $("rBloom").textContent = st.bloomed;
+    $("rMerge").textContent = st.merged;
+    $("rCombo").textContent = st.bestCombo;
+    $("rCover").textContent = Math.round(st.cover*100) + "%";
+    var sub;
+    if (st.wave >= 12) sub = "你守了整整 " + st.wave + " 夜，墙快绿透了。";
+    else if (st.cover > 0.5) sub = "灰落满了院子，但墙已经绿了一大半。";
+    else sub = "第 " + st.wave + " 夜，灰落进了院子。藤还在。";
+    $("overSub").textContent = sub;
+    $("overCore").textContent = CORES[st.bloomed % CORES.length];
+    $("ovOver").classList.add("show");
+    sfx.over();
+  }
+
+  // —— 主循环 ——
+  var last = 0, running = false;
+  function frame(ts){
+    if (!running) return;
+    if (!last) last = ts;
+    var dt = Math.min(0.05, (ts - last) / 1000);
+    last = ts;
+
+    if (S.phase === "playing"){
+      var n0 = S.events.length;
+      api.tick(dt);
+      for (var i=n0;i<S.events.length;i++){
+        var e = S.events[i];
+        if (e.type === "bloom") sfx.bloom(e.combo || 0);
+        else if (e.type === "bite") sfx.bite();
+        else if (e.type === "leak") sfx.leak();
+        else if (e.type === "wave") sfx.wave();
+        else if (e.type === "over") gameOver();
+      }
+    }
+    renderer.draw(dt, S);
+    syncHud();
+    requestAnimationFrame(frame);
+  }
+
+  function resize(){
+    renderer.layout();
+  }
+  window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", function(){ setTimeout(resize, 180); });
+  if (window.ResizeObserver) new ResizeObserver(resize).observe($("stage"));
+
+  // 首次布局
+  $("best").textContent = bestLine();
+  resize();
+  running = true;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

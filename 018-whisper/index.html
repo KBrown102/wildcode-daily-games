@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>低语 · 安放</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b1020;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#cfc9bd;}
+  #c{display:block;touch-action:none;}
+  .hint{position:fixed;left:0;right:0;top:24px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.42;pointer-events:none;transition:opacity 1.4s;z-index:4;padding:0 16px;}
+  .counter{position:fixed;left:16px;top:20px;font-size:12px;letter-spacing:1px;
+    color:#9a948a;opacity:.6;z-index:4;}
+  .reset{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);
+    background:rgba(20,22,28,.5);color:#9a948a;border:1px solid rgba(184,178,166,.18);
+    border-radius:999px;padding:7px 18px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(6px);z-index:5;}
+  .reset:hover{border-color:rgba(184,178,166,.45);}
+  .mute{position:fixed;right:16px;top:16px;width:42px;height:42px;border-radius:50%;
+    background:rgba(20,22,28,.5);border:1px solid rgba(184,178,166,.2);color:#b8b2a6;
+    font-size:15px;cursor:pointer;backdrop-filter:blur(6px);z-index:5;transition:.25s;}
+  .mute:hover{border-color:rgba(184,178,166,.45);}
+  .mute.on{border-color:rgba(255,205,140,.8);color:#ffd9a8;
+    box-shadow:0 0 14px rgba(255,200,130,.3);}
+  .word{position:fixed;left:50%;bottom:54px;transform:translateX(-50%);
+    width:min(280px,72vw);background:rgba(14,18,30,.42);color:#d8d2c6;
+    border:1px solid rgba(184,178,166,.16);border-radius:999px;
+    padding:8px 16px;font-size:12.5px;letter-spacing:1px;text-align:center;
+    outline:none;backdrop-filter:blur(6px);z-index:5;transition:.25s;}
+  .word:focus{border-color:rgba(255,205,140,.45);background:rgba(14,18,30,.6);}
+  .word::placeholder{color:#6f6a60;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="counter" id="counter">今夜你安放的心事 · 0</div>
+<div class="hint" id="hint">轻点这方静水，把心里话轻轻放下；不评判，也不说出去。</div>
+<input class="word" id="word" maxlength="24" placeholder="说一个词也好，或只是落下一点光（可留空）">
+<button class="reset" id="reset">抚平重来</button>
+<button class="mute" id="mute" title="环境声">♪ 静</button>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const counterEl=document.getElementById('counter');
+  const muteBtn=document.getElementById('mute');
+  const wordInput=document.getElementById('word');
+
+  let W,H,dpr;
+  const motes=[], ripples=[];
+  let count=0;
+  let down=false, lastRelease=0;
+  let warm=0;          // 0..1 水面渐暖
+  let heronSeen=false, heronAlpha=0;
+  let stars=[];
+
+  function rgba(r,g,b,a){
+    r=Math.max(0,Math.min(255,r|0)); g=Math.max(0,Math.min(255,g|0)); b=Math.max(0,Math.min(255,b|0));
+    return 'rgba('+r+','+g+','+b+','+a+')';
+  }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function easeOut(t){ return 1-Math.pow(1-t,2); }
+
+  /* ---------- 音频 ---------- */
+  let actx=null, ambient=null, ambientGain=null, muted=true;
+  function audio(){
+    if(actx) return actx;
+    try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; }
+    return actx;
+  }
+  const PENT=[523.25,587.33,659.25,783.99,880.0]; // C5 D5 E5 G5 A5
+  function chime(){
+    if(muted) return; const a=audio(); if(!a||a.state!=='running') return;
+    const t=a.currentTime;
+    const o=a.createOscillator(), g=a.createGain();
+    o.type='sine'; o.frequency.value=PENT[(Math.random()*PENT.length)|0];
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.09,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.1);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t+1.2);
+  }
+  function startAmbient(){
+    const a=audio(); if(!a||a.state!=='running') return;
+    if(ambient) return;
+    const buf=a.createBuffer(1, a.sampleRate*2, a.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*0.5;
+    const src=a.createBufferSource(); src.buffer=buf; src.loop=true;
+    const bp=a.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=520; bp.Q.value=0.6;
+    const g=a.createGain(); g.gain.value=0.0;
+    src.connect(bp).connect(g).connect(a.destination); src.start();
+    ambient=src; ambientGain=g;
+    g.gain.linearRampToValueAtTime(0.05, a.currentTime+1.2);
+  }
+  function stopAmbient(){
+    if(!ambient||!ambientGain) return;
+    const a=audio(); ambientGain.gain.linearRampToValueAtTime(0.0001, a.currentTime+0.6);
+    const s=ambient; setTimeout(function(){ try{s.stop();}catch(e){} },700);
+    ambient=null; ambientGain=null;
+  }
+
+  /* ---------- 布局 ---------- */
+  function layout(){
+    dpr=Math.min(2, window.devicePixelRatio||1);
+    W=cv.width=Math.floor(innerWidth*dpr); H=cv.height=Math.floor(innerHeight*dpr);
+    cv.style.width=innerWidth+'px'; cv.style.height=innerHeight+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    buildStars();
+  }
+  function waterY(){ return Math.round(H*0.62); }
+  function buildStars(){
+    stars=[];
+    const n=Math.max(18, Math.round((W*H)/26000));
+    for(let i=0;i<n;i++){
+      stars.push({x:Math.random()*W, y:Math.random()*waterY()*0.92,
+        p:Math.random()*Math.PI*2, s:Math.random()*1.2+0.3});
+    }
+  }
+
+  /* ---------- 安放心事 ---------- */
+  function release(x,y){
+    const wy=waterY();
+    const restY=Math.min(H-22, wy + 18 + Math.random()*42);
+    const word=wordInput ? (wordInput.value||'').trim().slice(0,24) : '';
+    motes.push({
+      x:x, startY:y, restY:restY, t:0, dur:1.4+Math.random()*0.6,
+      phase:Math.random()*Math.PI*2, word:word, r:3.5+Math.random()*3, landed:false
+    });
+    count++;
+    counterEl.textContent='今夜你安放的心事 · '+count;
+    chime();
+    if(count===1) setHint('它收下了，不评判，也不说出去。');
+    else if(count===8) setHint('有谁悄悄落来了，陪你听着。');
+    else setHint('……（继续，或只是看着）');
+  }
+
+  function updateMotes(dt){
+    for(const m of motes){
+      if(m.t>=1) continue;
+      m.t+=dt/m.dur;
+      if(m.t>=1){ m.t=1; if(!m.landed){ m.landed=true;
+        ripples.push({x:m.x,y:m.restY,r:4,max:38+Math.random()*22,a:0.5}); } }
+    }
+  }
+  function updateRipples(dt){
+    for(let i=ripples.length-1;i>=0;i--){
+      const r=ripples[i]; r.r+=dt*32; r.a-=dt*0.5;
+      if(r.a<=0) ripples.splice(i,1);
+    }
+  }
+  function updateArc(dt){
+    warm+=(Math.min(1,count/14)-warm)*Math.min(1,dt*0.6);
+    if(count>=8) heronSeen=true;
+    if(heronSeen && heronAlpha<1) heronAlpha=Math.min(1,heronAlpha+dt*0.07);
+  }
+
+  /* ---------- 绘制 ---------- */
+  function drawStars(now){
+    for(const s of stars){
+      const tw=0.35+0.6*Math.abs(Math.sin(now*0.0008+s.p));
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.s,0,Math.PI*2);
+      ctx.fillStyle=rgba(220,225,240, tw*0.7); ctx.fill();
+    }
+  }
+  function drawBanks(wy){
+    const lg=ctx.createLinearGradient(0,wy,46,wy);
+    lg.addColorStop(0, rgba(0,0,0,0.30)); lg.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=lg; ctx.fillRect(0,wy,46,H-wy);
+    const rg=ctx.createLinearGradient(W,wy,W-46,wy);
+    rg.addColorStop(0, rgba(0,0,0,0.30)); rg.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=rg; ctx.fillRect(W-46,wy,46,H-wy);
+    // 几缕芦苇
+    ctx.strokeStyle=rgba(10,18,24,0.55); ctx.lineWidth=2; ctx.lineCap='round';
+    const rx=W*0.05;
+    for(let i=0;i<4;i++){
+      const bx=rx+i*9, by=wy+6+i*4, len=34+i*10;
+      ctx.beginPath(); ctx.moveTo(bx,by);
+      ctx.quadraticCurveTo(bx+5,by-len*0.6,bx-3,by-len); ctx.stroke();
+    }
+  }
+  function drawHeron(wy, al, now){
+    const x=W*0.13, base=wy+(H-wy)*0.42, sway=Math.sin(now*0.0006)*1.5;
+    ctx.save(); ctx.globalAlpha=al;
+    ctx.beginPath(); ctx.ellipse(x, base+10, 34, 13, 0, 0, Math.PI*2);
+    ctx.fillStyle=rgba(18,24,32,0.92); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, base-14, 22, 15, -0.2, 0, Math.PI*2);
+    ctx.fillStyle=rgba(34,42,52,0.95); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x+10, base-20);
+    ctx.quadraticCurveTo(x+34, base-44, x+30+sway, base-64);
+    ctx.lineWidth=7; ctx.strokeStyle=rgba(34,42,52,0.95); ctx.lineCap='round'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x+30+sway, base-66, 7, 0, Math.PI*2);
+    ctx.fillStyle=rgba(42,50,60,0.95); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x+36+sway, base-66); ctx.lineTo(x+52+sway, base-62);
+    ctx.lineWidth=3; ctx.strokeStyle=rgba(70,62,42,0.9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, base-2); ctx.lineTo(x+1, base+8);
+    ctx.lineWidth=2; ctx.strokeStyle=rgba(18,24,32,0.9); ctx.stroke();
+    ctx.restore();
+  }
+
+  function draw(now){
+    const wy=waterY();
+    // 夜空
+    const sr=lerp(11,20,warm), sg=lerp(16,22,warm), sb=lerp(32,42,warm);
+    const sky=ctx.createLinearGradient(0,0,0,wy);
+    sky.addColorStop(0, rgba(sr,sg,sb,1));
+    sky.addColorStop(1, rgba(sr*0.8,sg*0.85,sb,1));
+    ctx.fillStyle=sky; ctx.fillRect(0,0,W,wy);
+    // 月辉与月
+    const mx=W*0.78, my=H*0.18, mr=Math.max(38,W*0.05);
+    const mg=ctx.createRadialGradient(mx,my,0,mx,my,mr*3);
+    mg.addColorStop(0, rgba(245,240,225,0.5));
+    mg.addColorStop(0.18, rgba(220,225,235,0.22));
+    mg.addColorStop(1, rgba(220,225,235,0));
+    ctx.fillStyle=mg; ctx.fillRect(0,0,W,wy);
+    ctx.beginPath(); ctx.arc(mx,my,mr*0.5,0,Math.PI*2);
+    ctx.fillStyle=rgba(248,246,238,0.9); ctx.fill();
+    drawStars(now);
+    // 水面
+    const wr=lerp(12,30,warm), wg=lerp(20,32,warm), wb=lerp(34,48,warm);
+    const wg2=ctx.createLinearGradient(0,wy,0,H);
+    wg2.addColorStop(0, rgba(wr,wg,wb,1));
+    wg2.addColorStop(1, rgba(wr*0.7,wg*0.7,wb*0.8,1));
+    ctx.fillStyle=wg2; ctx.fillRect(0,wy,W,H-wy);
+    // 水中月影
+    const refl=ctx.createLinearGradient(0,wy,0,Math.min(H,wy+mr*3));
+    refl.addColorStop(0, rgba(240,238,228,0.12+0.26*warm));
+    refl.addColorStop(1, rgba(240,238,228,0));
+    ctx.fillStyle=refl; ctx.fillRect(mx-mr*0.4,wy,mr*0.8,H-wy);
+    drawBanks(wy);
+    if(heronAlpha>0) drawHeron(wy, heronAlpha, now);
+    // 涟漪
+    for(const r of ripples){
+      ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,Math.PI*2);
+      ctx.strokeStyle=rgba(180,200,210,r.a*0.5); ctx.lineWidth=1.2; ctx.stroke();
+    }
+    // 安放的光（心事）
+    for(const m of motes){
+      let y;
+      if(m.t<1){ const e=easeOut(m.t); y=m.startY+(m.restY-m.startY)*e - Math.sin(m.t*Math.PI)*22; }
+      else { y=m.restY + Math.sin(now*0.0012+m.phase)*2.2; }
+      const a = m.t<1 ? Math.min(1,m.t*2) : 0.92;
+      const gr=m.r*4.2;
+      const gg=ctx.createRadialGradient(m.x,y,0,m.x,y,gr);
+      gg.addColorStop(0, rgba(255,225,170,0.85*a));
+      gg.addColorStop(0.4, rgba(255,200,130,0.32*a));
+      gg.addColorStop(1, rgba(255,190,120,0));
+      ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(m.x,y,gr,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(m.x,y,m.r,0,Math.PI*2);
+      ctx.fillStyle=rgba(255,245,222,a); ctx.fill();
+      if(m.word){
+        ctx.font='12px system-ui,sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillStyle=rgba(235,225,205,0.32*a);
+        ctx.fillText(m.word, m.x, y-m.r-12);
+      }
+    }
+  }
+
+  let lastT=performance.now();
+  function frame(now){
+    const dt=Math.min(0.05,(now-lastT)/1000); lastT=now;
+    updateMotes(dt); updateRipples(dt); updateArc(dt);
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- 交互 ---------- */
+  function pos(e){ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; }
+  cv.addEventListener('pointerdown',function(e){
+    e.preventDefault();
+    if(audio() && actx.state==='suspended') actx.resume();
+    down=true; const p=pos(e); release(p.x,p.y); lastRelease=performance.now();
+  });
+  cv.addEventListener('pointermove',function(e){
+    if(!down) return;
+    const now=performance.now();
+    if(now-lastRelease>140){ const p=pos(e); release(p.x,p.y); lastRelease=now; }
+  });
+  cv.addEventListener('pointerup',function(){ down=false; });
+  cv.addEventListener('pointerleave',function(){ down=false; });
+  cv.addEventListener('pointercancel',function(){ down=false; });
+
+  muteBtn.addEventListener('click',function(){
+    muted=!muted;
+    muteBtn.textContent = muted ? '♪ 静' : '♪ 声';
+    muteBtn.classList.toggle('on', !muted);
+    if(!muted){ if(audio()&&actx.state==='suspended') actx.resume(); startAmbient(); }
+    else stopAmbient();
+  });
+
+  document.getElementById('reset').addEventListener('click',function(){
+    motes.length=0; ripples.length=0; count=0;
+    warm=0; heronSeen=false; heronAlpha=0;
+    counterEl.textContent='今夜你安放的心事 · 0';
+    setHint('水又静了。说与不说，都好。');
+  });
+
+  function setHint(t){
+    hint.textContent=t; hint.style.opacity=0.42;
+    clearTimeout(setHint._t);
+    setHint._t=setTimeout(function(){ hint.style.opacity=0; },4200);
+  }
+
+  /* ---------- 启动 ---------- */
+  addEventListener('resize',layout);
+  layout();
+  counterEl.textContent='今夜你安放的心事 · 0';
+  setHint('轻点这方静水，把心里话轻轻放下；不评判，也不说出去。');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body></html>

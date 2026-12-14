@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>安处 · Settle In</title>
+<style>
+  :root{
+    --paper:#F2EEE4; --panel:#E7E1D4; --panelEdge:#D6CFBE;
+    --ink:#54525C; --inkSoft:#B9B2A4; --warm:#C4553B;
+    --text:#3A3842; --text2:#7C7782;
+    --glass:rgba(255,255,255,.55); --glassBd:rgba(120,110,95,.22);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);
+    font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--text); -webkit-user-select:none; user-select:none; touch-action:none;}
+  #stage{position:fixed;inset:0;}
+  #cv{position:absolute;inset:0;display:block;touch-action:none;}
+
+  /* ---- HUD ---- */
+  .hud{position:fixed;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;
+    padding:14px 16px;pointer-events:none;z-index:5;}
+  .hud .grp{display:flex;gap:8px;align-items:center;pointer-events:auto;}
+  .pill{background:var(--glass);border:1px solid var(--glassBd);border-radius:14px;
+    padding:8px 14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    font-size:14px;line-height:1.1;box-shadow:0 4px 18px rgba(90,80,60,.08);}
+  .pill .nm{font-weight:600;letter-spacing:.5px;}
+  .pill .sub{font-size:12px;color:var(--text2);margin-top:2px;}
+  .btn{pointer-events:auto;background:var(--glass);border:1px solid var(--glassBd);border-radius:14px;
+    width:42px;height:42px;display:flex;align-items:center;justify-content:center;cursor:pointer;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:18px;color:var(--text);
+    box-shadow:0 4px 18px rgba(90,80,60,.08);transition:transform .12s ease,background .12s ease;}
+  .btn:active{transform:scale(.92);background:rgba(255,255,255,.8);}
+  #hint{position:fixed;left:0;right:0;bottom:18px;text-align:center;font-size:13px;color:var(--text2);
+    pointer-events:none;z-index:5;letter-spacing:.5px;}
+
+  /* ---- overlays ---- */
+  .ov{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;
+    background:rgba(242,238,228,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:24px;}
+  .ov.show{display:flex;animation:fade .35s ease;}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .card{background:var(--paper);border:1px solid var(--panelEdge);border-radius:22px;
+    padding:26px 26px 30px;max-width:560px;width:100%;box-shadow:0 24px 70px rgba(80,70,50,.18);
+    max-height:88vh;overflow:auto;}
+  .card h1{margin:0 0 4px;font-size:24px;letter-spacing:1px;}
+  .card .tag{font-size:12px;color:var(--warm);letter-spacing:2px;margin-bottom:14px;text-transform:uppercase;}
+  .card p{margin:8px 0;font-size:14px;line-height:1.7;color:var(--text);}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;}
+  .act{flex:1;min-width:120px;text-align:center;padding:13px 10px;border-radius:14px;cursor:pointer;
+    font-size:15px;font-weight:600;border:1px solid var(--glassBd);background:var(--glass);
+    transition:transform .12s ease,background .12s ease;}
+  .act.primary{background:var(--warm);color:#fff;border-color:var(--warm);}
+  .act:active{transform:scale(.96);}
+  .whisper{font-size:16px;line-height:1.9;color:var(--text);margin:14px 0 4px;font-style:normal;
+    border-left:3px solid var(--warm);padding-left:14px;}
+
+  /* level grid */
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:18px;}
+  .cell{aspect-ratio:1/1;border-radius:16px;border:1px solid var(--panelEdge);background:var(--panel);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;
+    position:relative;transition:transform .12s ease,box-shadow .12s ease;}
+  .cell:active{transform:scale(.95);}
+  .cell .no{font-size:20px;font-weight:700;color:var(--ink);}
+  .cell .nm{font-size:11px;color:var(--text2);margin-top:3px;}
+  .cell .st{font-size:11px;color:var(--warm);margin-top:2px;height:14px;}
+  .cell.locked{opacity:.45;cursor:default;filter:grayscale(.4);}
+  .cell.locked .no::after{content:"🔒";font-size:13px;margin-left:4px;}
+  .cell.done{box-shadow:inset 0 0 0 2px rgba(196,85,59,.5);}
+
+  /* book overlay grid */
+  #bookOv .grid{grid-template-columns:repeat(4,1fr);}
+  .stars{color:var(--warm);letter-spacing:2px;}
+  .muted{color:var(--text2);}
+  html.autoshot .ov{display:none!important;}
+  html.autoshot #hint{display:none!important;}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<div class="hud" id="hud">
+  <div class="grp">
+    <div class="pill"><div class="nm" id="roomName">安处</div><div class="sub" id="roomProg">把散落的东西，安放回它该在的地方</div></div>
+  </div>
+  <div class="grp">
+    <div class="btn" id="btnBook" title="角落图鉴">▦</div>
+    <div class="btn" id="btnReplay" title="重摆这一处">↺</div>
+    <div class="btn" id="btnMute" title="静音">♪</div>
+    <div class="btn" id="btnMenu" title="选处">☰</div>
+  </div>
+</div>
+<div id="hint">拖动物件，放进它形状的轮廓里 · 放错只会轻轻弹回，不必着急</div>
+
+<!-- menu / level select -->
+<div class="ov" id="menuOv">
+  <div class="card">
+    <div class="tag">SETTLE IN</div>
+    <h1>安处</h1>
+    <p>搬进一间空房。书桌、窗台、花架、床头……把散落的日常物件，一件件放回它该在的位置。<br/>
+       东西归了位，空房就有了生活的形状——这是只属于你的、一间慢慢安顿下来的家。</p>
+    <p class="muted" style="font-size:13px">零时限 · 零惩罚 · 放错轻轻弹回 · 12 处角落等你安顿</p>
+    <div class="grid" id="levelGrid"></div>
+  </div>
+</div>
+
+<!-- done -->
+<div class="ov" id="doneOv">
+  <div class="card">
+    <div class="tag" id="doneTag">一处安顿</div>
+    <h1 id="doneTitle">安处 · 玄关</h1>
+    <div class="whisper" id="doneWhisper"></div>
+    <p id="doneStar" class="stars"></p>
+    <p class="muted" id="doneStat" style="font-size:13px"></p>
+    <div class="row">
+      <div class="act" id="doneReplay">再摆一次</div>
+      <div class="act" id="doneBook">角落图鉴</div>
+      <div class="act primary" id="doneNext">下一处 →</div>
+    </div>
+  </div>
+</div>
+
+<!-- book -->
+<div class="ov" id="bookOv">
+  <div class="card">
+    <div class="tag">ROOMS</div>
+    <h1>角落图鉴</h1>
+    <p class="muted" id="bookProg" style="font-size:13px"></p>
+    <div class="grid" id="bookGrid"></div>
+    <div class="row"><div class="act primary" id="bookClose">收起</div></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ====================== config ======================
+  const PAL = {
+    paper:'#F2EEE4', panel:'#E7E1D4', panelEdge:'#D6CFBE',
+    ink:'#54525C', inkSoft:'#B9B2A4', warm:'#C4553B',
+    text:'#3A3842', text2:'#7C7782'
+  };
+  const DPR_CAP = 2.6;
+  const SNAP = 0.085;           // normalized snap radius (of min(W,H))
+  const AUTO = /[?&]auto=1/.test(location.search);
+
+  // shape types
+  const T = {
+    key:'钥匙', book:'书', cup:'杯', mug:'马克杯', bottle:'瓶', pot:'花盆', plant:'绿植',
+    bowl:'碗', frame:'相框', clock:'钟', letter:'信', crane:'纸鹤', lamp:'灯', pillow:'枕',
+    candle:'烛', shoe:'鞋', hat:'帽', cat:'猫'
+  };
+  // 12 rooms. items = ordered list of shape types; warm = the 朱柿暖点 item (must be in items).
+  const LEVELS = [
+    { name:'玄关', warm:'letter', items:['key','shoe','hat','letter'],
+      whisper:'把钥匙挂回原处，出门就不慌了。' },
+    { name:'书桌', warm:'lamp', items:['book','cup','clock','lamp'],
+      whisper:'摊开的书，是今天还愿意想的事。' },
+    { name:'书架', warm:'crane', items:['book','book','book','book','crane'],
+      whisper:'它们不说话，但都在。' },
+    { name:'窗台', warm:'candle', items:['plant','bottle','frame','candle'],
+      whisper:'留一盆绿，替我看外面的天。' },
+    { name:'花架', warm:'crane', items:['plant','plant','pot','crane'],
+      whisper:'养活几株，像养活一点耐心。' },
+    { name:'厨房', warm:'letter', items:['bowl','pot','bottle','cup','letter'],
+      whisper:'碗筷归了位，日子就有碗筷的样子。' },
+    { name:'床头', warm:'lamp', items:['lamp','book','clock','pillow'],
+      whisper:'一盏灯亮着，就不算一个人。' },
+    { name:'梳妆台', warm:'letter', items:['frame','bottle','candle','letter'],
+      whisper:'镜子里的我，比昨天慢一点。' },
+    { name:'茶几', warm:'crane', items:['cup','bowl','book','crane'],
+      whisper:'一杯茶凉了，也还是茶。' },
+    { name:'阳台', warm:'letter', items:['plant','frame','shoe','letter'],
+      whisper:'风穿过，衣服轻轻晃。' },
+    { name:'书房', warm:'lamp', items:['book','book','book','book','book','lamp'],
+      whisper:'写几个字，把心安放下来。' },
+    { name:'新居', warm:'candle', items:['key','book','plant','cup','lamp','crane','letter','frame','bowl','candle'],
+      whisper:'把一件件东西安放好，这里就成了「我的地方」。' }
+  ];
+
+  // ====================== save ======================
+  const SAVE_KEY = 'settle_in_v1';
+  let save = { unlocked:0, best:{}, rooms:{} };
+  function loadSave(){
+    try{ const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if(s&&typeof s==='object'){ save = Object.assign(save,s);} }catch(e){}
+    if(typeof save.unlocked!=='number') save.unlocked=0;
+    if(!save.best) save.best={}; if(!save.rooms) save.rooms={};
+  }
+  function persist(){ try{ localStorage.setItem(SAVE_KEY, JSON.stringify(save)); }catch(e){} }
+
+  // ====================== audio ======================
+  let actx=null, master=null, muted=false;
+  const PENTA=[0,2,4,7,9,12,14,16]; // pentatonic + octave
+  function baseFreq(){ return 261.63; } // C4
+  function ensureAudio(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value = muted?0:0.5; master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function note(semi, when, dur, gain, type){
+    if(!actx) return;
+    const t = actx.currentTime + (when||0);
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type||'sine';
+    o.frequency.value = baseFreq()*Math.pow(2, semi/12);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain||0.25, t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+0.02);
+  }
+  function chordPlace(i){ if(!actx) return; const s = PENTA[i % PENTA.length]; note(s,0,0.5,0.22,'sine'); note(s+12,0,0.4,0.10,'triangle'); }
+  function chordMiss(){ if(!actx) return; note(-5,0,0.22,0.12,'sine'); }
+  function chordDone(){
+    if(!actx) return;
+    const seq=[0,4,7,12,16];
+    seq.forEach((s,k)=> note(s, k*0.09, 0.7, 0.22, 'sine'));
+    note(7,0.45,0.9,0.10,'triangle');
+  }
+  function setMuted(m){ muted=m; if(master) master.gain.value = m?0:0.5; persistMute(); }
+  function persistMute(){ try{ localStorage.setItem('settle_in_mute', muted?'1':'0'); }catch(e){} }
+  (function(){ try{ muted = localStorage.getItem('settle_in_mute')==='1'; }catch(e){} })();
+
+  // ====================== canvas / layout ======================
+  const stage=document.getElementById('stage'), cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+  let W=0,H=0,dpr=1, roomRect={}, trayRect={}, slots=[], items=[], warmSlot=-1;
+  let levelIndex=0, phase='menu'; // menu | play | done
+  let placedCount=0, misplaced=0, drag=null;
+  let particles=[], warmGlow=0, settlePulse=0, tNow=0;
+
+  function resize(){
+    const w = stage.clientWidth||window.innerWidth, h = stage.clientHeight||window.innerHeight;
+    W=w; H=h; dpr=Math.min(DPR_CAP, (window.devicePixelRatio||1));
+    cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    if(phase!=='menu') reflow();
+  }
+  // compute room rect, tray rect, and slot/home grid positions for current level
+  function computeGeo(){
+    const n = LEVELS[levelIndex].items.length;
+    const padX = Math.max(20, W*0.07);
+    const roomW = Math.min(W - padX*2, 760);
+    const roomH = Math.min(H*0.60, 520);
+    roomRect = {x:(W-roomW)/2, y:H*0.085, w:roomW, h:roomH};
+    const trayY = H*0.70, trayH = Math.min(H*0.24, 240);
+    const trayW = Math.min(W - padX*2, 860);
+    trayRect = {x:(W-trayW)/2, y:trayY, w:trayW, h:trayH};
+    const sp = slotPositions(n);
+    // preserve occ from current items keyed by index (slot i <-> item i)
+    slots = sp.map((p,i)=>({ type:LEVELS[levelIndex].items[i], nx:p.nx, ny:p.ny,
+      occ: (items[i] && items[i].placed)?true:false }));
+    warmSlot = LEVELS[levelIndex].items.indexOf(LEVELS[levelIndex].warm);
+  }
+  function slotPositions(n){
+    const cols = Math.min(n, n<=4?Math.ceil(n/2): (n<=6?3:4));
+    const rows = Math.ceil(n/cols);
+    const gx = roomRect.w/(cols+1), gy = roomRect.h/(rows+1);
+    const arr=[];
+    for(let i=0;i<n;i++){ const c=i%cols, r=Math.floor(i/cols);
+      arr.push({ nx:(roomRect.x+gx*(c+1))/W, ny:(roomRect.y+gy*(r+1))/H }); }
+    return arr;
+  }
+  function trayHomes(n){
+    const cols = Math.min(n,5), rows = Math.ceil(n/cols);
+    const tgx = trayRect.w/(cols+1), tgy = trayRect.h/(rows+1);
+    const arr=[];
+    for(let i=0;i<n;i++){ const c=i%cols, r=Math.floor(i/cols);
+      arr.push({ x:(trayRect.x+tgx*(c+1))/W, y:(trayRect.y+tgy*(r+1))/H }); }
+    return arr;
+  }
+  // fresh start of a level: all items unplaced at tray homes
+  function initItems(){
+    const n = LEVELS[levelIndex].items.length;
+    const th = trayHomes(n);
+    items = LEVELS[levelIndex].items.map((type,i)=>({
+      type, warm:(type===LEVELS[levelIndex].warm),
+      hx:th[i].x, hy:th[i].y, nx:th[i].x, ny:th[i].y,
+      placed:false, scale:1, hint:0 }));
+    slots.forEach(s=>s.occ=false);
+    placedCount=0;
+  }
+  // resize: recompute geometry, preserve each item's placed/home position
+  function reflow(){
+    computeGeo();
+    if(phase==='menu') return;
+    const th = trayHomes(LEVELS[levelIndex].items.length);
+    items.forEach((it,i)=>{ const s=slots[i];
+      if(it.placed){ it.nx=s.nx; it.ny=s.ny; }
+      else { it.hx=th[i].x; it.hy=th[i].y; if(!(drag&&drag.it===it)){ it.nx=th[i].x; it.ny=th[i].y; } }
+    });
+  }
+
+  // ====================== shape drawing ======================
+  function shapePath(ctx, type, s){
+    ctx.beginPath();
+    switch(type){
+      case 'book':
+        roundRect(ctx,-s*0.55,-s*0.78,s*1.1,s*1.56,s*0.12); break;
+      case 'cup':
+        ctx.moveTo(-s*0.5,s*0.6); ctx.lineTo(-s*0.32,-s*0.55); ctx.quadraticCurveTo(0,-s*0.72,s*0.32,-s*0.55);
+        ctx.lineTo(s*0.5,s*0.6); ctx.closePath(); break;
+      case 'mug':
+        ctx.moveTo(-s*0.5,s*0.6); ctx.lineTo(-s*0.34,-s*0.55); ctx.quadraticCurveTo(0,-s*0.7,s*0.34,-s*0.55);
+        ctx.lineTo(s*0.5,s*0.6); ctx.closePath(); break;
+      case 'bottle':
+        ctx.moveTo(-s*0.28,-s*0.78); ctx.lineTo(-s*0.28,-s*0.2); ctx.lineTo(-s*0.5,-s*0.05);
+        ctx.lineTo(-s*0.5,s*0.7); ctx.lineTo(s*0.5,s*0.7); ctx.lineTo(s*0.5,-s*0.05);
+        ctx.lineTo(s*0.28,-s*0.2); ctx.lineTo(s*0.28,-s*0.78); ctx.closePath(); break;
+      case 'pot':
+        ctx.moveTo(-s*0.5,s*0.72); ctx.lineTo(-s*0.38,-s*0.3); ctx.lineTo(s*0.38,-s*0.3); ctx.lineTo(s*0.5,s*0.72); ctx.closePath(); break;
+      case 'plant':
+        ctx.moveTo(-s*0.4,s*0.78); ctx.lineTo(-s*0.3,-s*0.1); ctx.lineTo(s*0.3,-s*0.1); ctx.lineTo(s*0.4,s*0.78); ctx.closePath(); break;
+      case 'bowl':
+        ctx.moveTo(-s*0.78,s*0.1); ctx.quadraticCurveTo(0,s*0.95,s*0.78,s*0.1);
+        ctx.quadraticCurveTo(0,s*0.32,-s*0.78,s*0.1); break;
+      case 'frame':
+        roundRect(ctx,-s*0.72,-s*0.6,s*1.44,s*1.2,s*0.08); break;
+      case 'clock':
+        ctx.arc(0,0,s*0.78,0,Math.PI*2); break;
+      case 'letter':
+        roundRect(ctx,-s*0.78,-s*0.56,s*1.56,s*1.12,s*0.08); break;
+      case 'crane':
+        ctx.moveTo(-s*0.7,s*0.4); ctx.lineTo(s*0.1,-s*0.5); ctx.lineTo(s*0.7,s*0.4); ctx.closePath(); break;
+      case 'lamp':
+        ctx.moveTo(-s*0.5,s*0.7); ctx.lineTo(s*0.5,s*0.7); ctx.lineTo(s*0.32,-s*0.45);
+        ctx.lineTo(-s*0.32,-s*0.45); ctx.closePath(); break;
+      case 'pillow':
+        roundRect(ctx,-s*0.78,-s*0.6,s*1.56,s*1.2,s*0.34); break;
+      case 'candle':
+        roundRect(ctx,-s*0.3,-s*0.4,s*0.6,s*1.05,s*0.1); break;
+      case 'shoe':
+        ctx.moveTo(-s*0.7,s*0.5); ctx.lineTo(-s*0.7,-s*0.1); ctx.quadraticCurveTo(-s*0.2,-s*0.55,s*0.4,-s*0.5);
+        ctx.lineTo(s*0.7,-s*0.2); ctx.lineTo(s*0.7,s*0.5); ctx.closePath(); break;
+      case 'hat':
+        ctx.moveTo(-s*0.7,s*0.3); ctx.quadraticCurveTo(0,-s*0.5,s*0.7,s*0.3); ctx.closePath();
+        roundRect(ctx,-s*0.4,s*0.3,s*0.8,s*0.28,s*0.1); break;
+      case 'key':
+        ctx.arc(-s*0.45,0,s*0.34,0,Math.PI*2); break;
+      case 'cat':
+        ctx.arc(0,s*0.1,s*0.62,0,Math.PI*2); break;
+      default:
+        ctx.arc(0,0,s*0.6,0,Math.PI*2);
+    }
+  }
+  function roundRect(ctx,x,y,w,h,r){
+    r=Math.min(r,w/2,h/2);
+    ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+  function drawShape(type, x, y, s, color, alpha, who){
+    ctx.save(); ctx.globalAlpha=alpha; ctx.translate(x,y);
+    shapePath(ctx, type, s);
+    ctx.fillStyle=color; ctx.fill();
+    // inner detail strokes
+    ctx.globalAlpha=alpha*0.5; ctx.strokeStyle=color; ctx.lineWidth=Math.max(1,s*0.07); ctx.lineJoin='round';
+    if(type==='book'){ ctx.beginPath(); ctx.moveTo(-s*0.5,-s*0.78); ctx.lineTo(-s*0.5,s*0.78); ctx.stroke(); }
+    else if(type==='letter'){ ctx.beginPath(); ctx.moveTo(-s*0.78,-s*0.56); ctx.lineTo(0,0); ctx.lineTo(s*0.78,-s*0.56); ctx.stroke(); }
+    else if(type==='mug'||type==='cup'){ ctx.beginPath(); ctx.arc(s*0.5,0,s*0.28,-Math.PI*0.55,Math.PI*0.55); ctx.stroke(); }
+    else if(type==='clock'){ ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0,-s*0.5); ctx.moveTo(0,0); ctx.lineTo(s*0.35,s*0.2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0,0,s*0.78,0,Math.PI*2); ctx.stroke(); }
+    else if(type==='frame'){ ctx.beginPath(); roundRect(ctx,-s*0.5,-s*0.4,s*1.0,s*0.8,s*0.05); ctx.stroke(); }
+    else if(type==='bottle'){ ctx.beginPath(); ctx.moveTo(0,-s*0.78); ctx.lineTo(0,s*0.7); ctx.stroke(); }
+    else if(type==='crane'){ ctx.beginPath(); ctx.moveTo(-s*0.7,s*0.4); ctx.lineTo(s*0.1,-s*0.5); ctx.stroke(); }
+    else if(type==='plant'){ ctx.beginPath(); ctx.moveTo(0,-s*0.1); ctx.quadraticCurveTo(-s*0.3,-s*0.55,0,-s*0.8); ctx.moveTo(0,-s*0.1); ctx.quadraticCurveTo(s*0.3,-s*0.55,0,-s*0.8); ctx.stroke(); }
+    else if(type==='candle'){ ctx.beginPath(); ctx.moveTo(0,-s*0.4); ctx.quadraticCurveTo(-s*0.18,-s*0.7,0,-s*0.85); ctx.quadraticCurveTo(s*0.18,-s*0.7,0,-s*0.4); ctx.stroke(); }
+    else if(type==='lamp'){ ctx.beginPath(); ctx.moveTo(-s*0.5,s*0.7); ctx.lineTo(s*0.5,s*0.7); ctx.stroke(); }
+    else if(type==='cat'){ ctx.beginPath(); ctx.moveTo(-s*0.62,-s*0.2); ctx.lineTo(-s*0.42,-s*0.55); ctx.lineTo(-s*0.22,-s*0.2); ctx.moveTo(s*0.62,-s*0.2); ctx.lineTo(s*0.42,-s*0.55); ctx.lineTo(s*0.22,-s*0.2); ctx.stroke(); }
+    ctx.restore();
+  }
+
+  // ====================== render ======================
+  function render(){
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,W,H);
+    // background paper with subtle vignette
+    ctx.fillStyle=PAL.paper; ctx.fillRect(0,0,W,H);
+    const warmth = countRooms()/LEVELS.length;
+    // warm tint grows with progress
+    if(warmth>0){
+      ctx.save(); ctx.globalAlpha = warmth*0.10;
+      const g=ctx.createRadialGradient(W/2,H*0.4,0,W/2,H*0.4,Math.max(W,H)*0.7);
+      g.addColorStop(0,'#E9C9A6'); g.addColorStop(1,'rgba(233,201,166,0)');
+      ctx.fillStyle=g; ctx.fillRect(0,0,W,H); ctx.restore();
+    }
+    // room panel
+    drawPanel();
+    // tray divider line
+    ctx.save(); ctx.globalAlpha=0.35; ctx.strokeStyle=PAL.panelEdge; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(trayRect.x, trayRect.y - 14); ctx.lineTo(trayRect.x+trayRect.w, trayRect.y - 14); ctx.stroke();
+    ctx.globalAlpha=0.5; ctx.fillStyle=PAL.text2; ctx.font='12px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('散落在此', trayRect.x+trayRect.w/2, trayRect.y - 22); ctx.restore();
+
+    // slots
+    for(let i=0;i<slots.length;i++){
+      const s=slots[i], x=s.nx*W, y=s.ny*H, sz=itemSize();
+      const isWarm=(i===warmSlot);
+      ctx.save(); ctx.translate(x,y);
+      shapePath(ctx, s.type, sz);
+      ctx.globalAlpha = s.occ?0.0:0.5; ctx.setLineDash([sz*0.18,sz*0.16]); ctx.lineWidth=Math.max(1.5,sz*0.05);
+      ctx.strokeStyle = isWarm? PAL.warm : PAL.inkSoft; ctx.stroke();
+      ctx.setLineDash([]);
+      if(!s.occ){ ctx.globalAlpha=0.30; ctx.font=(sz*0.34)+'px sans-serif'; ctx.fillStyle=PAL.text2; ctx.textAlign='center'; ctx.fillText(T[s.type]||'',0,sz*1.35); }
+      ctx.restore();
+    }
+    // items
+    for(let i=0;i<items.length;i++){
+      const it=items[i]; const x=it.nx*W, y=it.ny*H, sz=itemSize()*it.scale;
+      const col = it.warm? PAL.warm : PAL.ink;
+      if(it!==(drag&&drag.it)) drawShape(it.type, x, y, sz, col, 1);
+      // settle pulse ring on placed warm
+      if(it.placed && it.warm && settlePulse>0){
+        ctx.save(); ctx.globalAlpha=settlePulse*0.5; ctx.strokeStyle=PAL.warm; ctx.lineWidth=2;
+        ctx.beginPath(); ctx.arc(x,y,sz*(1.4+ (1-settlePulse)*0.8),0,Math.PI*2); ctx.stroke(); ctx.restore();
+      }
+    }
+    // warm glow when room done
+    if(phase==='done' && warmSlot>=0){
+      const s=slots[warmSlot], x=s.nx*W, y=s.ny*H, sz=itemSize()*1.6;
+      ctx.save(); ctx.globalAlpha=warmGlow*0.5; const g=ctx.createRadialGradient(x,y,0,x,y,sz*2.2);
+      g.addColorStop(0,'rgba(196,85,59,0.9)'); g.addColorStop(1,'rgba(196,85,59,0)');
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,sz*2.2,0,Math.PI*2); ctx.fill(); ctx.restore();
+    }
+    // dragged item on top
+    if(drag){ const it=drag.it, x=it.nx*W, y=it.ny*H, sz=itemSize()*1.12;
+      drawShape(it.type, x, y, sz, it.warm?PAL.warm:PAL.ink, 1);
+      // shadow
+      ctx.save(); ctx.globalAlpha=0.12; ctx.fillStyle='#000'; ctx.beginPath(); ctx.ellipse(x,y+sz*0.9,sz*0.8,sz*0.22,0,0,Math.PI*2); ctx.fill(); ctx.restore();
+    }
+    // particles
+    for(const p of particles){
+      ctx.save(); ctx.globalAlpha=p.a; ctx.fillStyle=p.warm?PAL.warm:'#D9B98F';
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); ctx.restore();
+    }
+  }
+  function itemSize(){ return Math.min(W,H)* (W<560?0.052:0.062); }
+  function drawPanel(){
+    const r=roomRect;
+    ctx.save();
+    ctx.shadowColor='rgba(90,80,60,0.10)'; ctx.shadowBlur=40; ctx.shadowOffsetY=18;
+    ctx.fillStyle=PAL.panel; roundRect(ctx,r.x,r.y,r.w,r.h,Math.min(28,r.w*0.04)); ctx.fill();
+    ctx.restore();
+    ctx.save(); ctx.strokeStyle=PAL.panelEdge; ctx.lineWidth=1.5; roundRect(ctx,r.x,r.y,r.w,r.h,Math.min(28,r.w*0.04)); ctx.stroke(); ctx.restore();
+    // a soft floor line + couple of shelf hints
+    ctx.save(); ctx.globalAlpha=0.25; ctx.strokeStyle=PAL.panelEdge; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(r.x+18,r.y+r.h*0.62); ctx.lineTo(r.x+r.w-18,r.y+r.h*0.62); ctx.stroke();
+    ctx.restore();
+    // label
+    ctx.save(); ctx.globalAlpha=0.6; ctx.fillStyle=PAL.text2; ctx.font='13px sans-serif'; ctx.textAlign='left';
+    ctx.fillText(LEVELS[levelIndex].name, r.x+18, r.y+24); ctx.restore();
+  }
+
+  // ====================== interaction ======================
+  function ptFromEvent(e){
+    const rect=cv.getBoundingClientRect();
+    const cx=(e.touches?e.touches[0].clientX:e.clientX)-rect.left;
+    const cy=(e.touches?e.touches[0].clientY:e.clientY)-rect.top;
+    return {x:cx,y:cy,nx:cx/W,ny:cy/H};
+  }
+  function pickItem(nx,ny){
+    const sz=itemSize(); let best=null,bd=1e9;
+    for(let i=items.length-1;i>=0;i--){
+      const it=items[i]; const dx=(it.nx-nx)*W, dy=(it.ny-ny)*H; const d=Math.hypot(dx,dy);
+      if(d < sz*1.3 && d<bd){ bd=d; best=it; }
+    }
+    return best;
+  }
+  function onDown(e){
+    if(phase!=='play') return;
+    ensureAudio(); if(actx&&actx.state==='suspended') actx.resume();
+    const p=ptFromEvent(e); const it=pickItem(p.nx,p.ny);
+    if(it){ if(it.placed){ // un-place
+        const idx=items.indexOf(it); if(slots[idx]) slots[idx].occ=false; placedCount--; it.placed=false; }
+      drag={it, ox:it.nx-p.nx, oy:it.ny-p.ny};
+      it.scale=1.12; cv.setPointerCapture && e.pointerId!=null && cv.setPointerCapture(e.pointerId);
+    }
+  }
+  function onMove(e){ if(!drag) return; const p=ptFromEvent(e);
+    drag.it.nx=Math.max(0.04,Math.min(0.96,p.nx+drag.ox));
+    drag.it.ny=Math.max(0.06,Math.min(0.96,p.ny+drag.oy));
+  }
+  function onUp(e){
+    if(!drag) return; const it=drag.it; drag=null; it.scale=1;
+    const sz=itemSize(); const snapPx=Math.min(W,H)*SNAP;
+    let target=-1, td=1e9;
+    for(let i=0;i<slots.length;i++){ const s=slots[i]; if(s.occ) continue; if(s.type!==it.type) continue;
+      const d=Math.hypot((s.nx-it.nx)*W,(s.ny-it.ny)*H); if(d<snapPx && d<td){ td=d; target=i; } }
+    if(target>=0){ // place
+      const s=slots[target]; s.occ=true; it.placed=true; it.nx=s.nx; it.ny=s.ny; it.hint=1;
+      placedCount++; ensureAudio(); chordPlace(placedCount);
+      spawnSettle(s.nx*W,s.ny*H,it.warm);
+      if(it.warm) settlePulse=1;
+      if(placedCount>=slots.length) finishRoom();
+    } else {
+      // return home (charging-bao safety: no penalty)
+      it.nx=it.hx; it.ny=it.hy; misplaced++; chordMiss();
+    }
+  }
+
+  cv.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  cv.addEventListener('touchstart', e=>e.preventDefault(), {passive:false});
+
+  function spawnSettle(x,y,warm){ for(let i=0;i<10;i++){ const a=Math.random()*Math.PI*2, sp=20+Math.random()*40;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-10,r:1.5+Math.random()*2.5,a:0.9,warm}); } }
+  function spawnDone(x,y){ for(let i=0;i<28;i++){ const a=Math.random()*Math.PI*2, sp=30+Math.random()*70;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-20,r:2+Math.random()*3,a:1,warm:Math.random()<0.5}); } }
+
+  // ====================== flow ======================
+  function startLevel(idx){
+    levelIndex=idx; phase='play'; placedCount=0; misplaced=0; particles=[]; warmGlow=0; settlePulse=0;
+    computeGeo(); initItems();
+    document.getElementById('roomName').textContent='安处 · '+LEVELS[idx].name;
+    document.getElementById('roomProg').textContent='已安顿 '+placedCount+' / '+slots.length;
+    hideAll();
+  }
+  function finishRoom(){
+    phase='done'; ensureAudio(); chordDone();
+    const s=slots[warmSlot]; spawnDone(s.nx*W,s.ny*H);
+    // save progress
+    const prevBest = save.best[levelIndex];
+    const stars = misplaced===0?3:(misplaced<=2?2:1);
+    if(prevBest===undefined || misplaced<prevBest){ save.best[levelIndex]=misplaced; }
+    save.rooms[levelIndex]=true;
+    if(levelIndex+1>save.unlocked && levelIndex+1<LEVELS.length) save.unlocked=levelIndex+1;
+    else if(levelIndex===LEVELS.length-1) save.unlocked=LEVELS.length-1;
+    persist();
+    // done card
+    document.getElementById('doneTitle').textContent='安处 · '+LEVELS[levelIndex].name;
+    document.getElementById('doneWhisper').textContent=LEVELS[levelIndex].whisper;
+    document.getElementById('doneStar').innerHTML='<span class="stars">'+ '★'.repeat(stars)+'☆'.repeat(3-stars)+'</span>  ·  '+['','零失误','整洁','安顿'][stars];
+    document.getElementById('doneStat').textContent='摆放 '+slots.length+' 件 · 误放 '+misplaced+' 次 · 历史最佳 '+(save.best[levelIndex])+' 次误放';
+    document.getElementById('doneTag').textContent = (levelIndex===LEVELS.length-1)?'新居落成':'一处安顿';
+    const next=document.getElementById('doneNext');
+    next.textContent = (levelIndex===LEVELS.length-1)?'回到选处 →':'下一处 →';
+    show('doneOv');
+  }
+  function countRooms(){ let c=0; for(const k in save.rooms) if(save.rooms[k]) c++; return c; }
+
+  // ====================== overlays ======================
+  function show(id){ document.getElementById(id).classList.add('show'); }
+  function hide(id){ document.getElementById(id).classList.remove('show'); }
+  function hideAll(){ ['menuOv','doneOv','bookOv'].forEach(hide); }
+  function buildMenu(){
+    const g=document.getElementById('levelGrid'); g.innerHTML='';
+    LEVELS.forEach((lv,i)=>{
+      const c=document.createElement('div'); c.className='cell'+(i>save.unlocked?' locked':'')+(save.rooms[i]?' done':'');
+      const stars = save.best[i]!==undefined ? (save.best[i]===0?3:(save.best[i]<=2?2:1)) : 0;
+      c.innerHTML='<div class="no">'+(i+1)+'</div><div class="nm">'+lv.name+'</div>'+
+        '<div class="st">'+(stars?'★'.repeat(stars):'')+'</div>';
+      if(i<=save.unlocked) c.onclick=()=>{ ensureAudio(); startLevel(i); };
+      g.appendChild(c);
+    });
+  }
+  function buildBook(){
+    const g=document.getElementById('bookGrid'); g.innerHTML='';
+    LEVELS.forEach((lv,i)=>{
+      const c=document.createElement('div'); c.className='cell'+(save.rooms[i]?' done':'');
+      const stars = save.best[i]!==undefined ? (save.best[i]===0?3:(save.best[i]<=2?2:1)) : 0;
+      c.innerHTML='<div class="no">'+(save.rooms[i]?(i+1):'·')+'</div><div class="nm">'+lv.name+'</div>'+
+        '<div class="st">'+(save.rooms[i]?'★'.repeat(stars):'待安顿')+'</div>';
+      g.appendChild(c);
+    });
+    document.getElementById('bookProg').textContent='已安顿 '+countRooms()+' / '+LEVELS.length+' 处角落 · 让空房慢慢有了生活的形状';
+  }
+
+  document.getElementById('btnMenu').onclick=()=>{ buildMenu(); show('menuOv'); };
+  document.getElementById('btnBook').onclick=()=>{ buildBook(); show('bookOv'); };
+  document.getElementById('btnReplay').onclick=()=>{ if(phase!=='menu') startLevel(levelIndex); };
+  document.getElementById('btnMute').onclick=()=>{ ensureAudio(); setMuted(!muted);
+    document.getElementById('btnMute').textContent = muted?'♪̶':'♪'; };
+  document.getElementById('bookClose').onclick=()=>hide('bookOv');
+  document.getElementById('doneReplay').onclick=()=>startLevel(levelIndex);
+  document.getElementById('doneBook').onclick=()=>{ buildBook(); show('bookOv'); };
+  document.getElementById('doneNext').onclick=()=>{
+    if(levelIndex<LEVELS.length-1) startLevel(levelIndex+1); else { buildMenu(); show('menuOv'); }
+  };
+
+  // ====================== loop ======================
+  let last=0;
+  function frame(t){
+    const dt=Math.min(0.05,(t-last)/1000||0); last=t; tNow=t;
+    // animate settle pulses / particles / warm glow
+    if(phase==='done') warmGlow=Math.min(1, warmGlow+dt*1.4);
+    if(settlePulse>0) settlePulse=Math.max(0, settlePulse-dt*1.6);
+    for(const it of items){ if(it.hint>0) it.hint=Math.max(0,it.hint-dt*1.5); }
+    for(let i=particles.length-1;i>=0;i--){ const p=particles[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=40*dt; p.a-=dt*0.9;
+      if(p.a<=0) particles.splice(i,1); }
+    // ease placed items to slot (smooth)
+    for(let i=0;i<items.length;i++){ const it=items[i]; if(it.placed){ const s=slots[i];
+      it.nx += (s.nx-it.nx)*Math.min(1,dt*14); it.ny += (s.ny-it.ny)*Math.min(1,dt*14); } }
+    if(phase!=='menu'){ document.getElementById('roomProg').textContent='已安顿 '+placedCount+' / '+slots.length; }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // ====================== boot ======================
+  loadSave(); resize();
+  window.addEventListener('resize', resize);
+  document.getElementById('btnMute').textContent = muted?'♪̶':'♪';
+  if(AUTO){ // auto-shot: start a pretty level, place all, hide overlays
+    document.documentElement.classList.add('autoshot');
+    startLevel(1);
+    items.forEach((it,i)=>{ if(slots[i]){ slots[i].occ=true; it.placed=true; it.nx=slots[i].nx; it.ny=slots[i].ny; } });
+    placedCount=slots.length;
+    phase='done'; warmGlow=1;
+  } else {
+    buildMenu(); show('menuOv');
+  }
+  requestAnimationFrame(frame);
+
+  // ====================== test hooks ======================
+  window.__SETTLE = {
+    start:function(i){ startLevel(i|0); return {level:levelIndex,slots:slots.length,phase}; },
+    state:function(){ return {phase, level:levelIndex, placed:placedCount, total:slots.length, misplaced, items:items.map(it=>({type:it.type,warm:it.warm,placed:it.placed})), warmSlot}; },
+    items:function(){ return items.map(it=>({type:it.type,nx:it.nx,ny:it.ny,placed:it.placed,warm:it.warm})); },
+    slots:function(){ return slots.map(s=>({type:s.type,nx:s.nx,ny:s.ny,occ:s.occ})); },
+    // programmatically place item i into slot j (or auto-match if j omitted)
+    place:function(i,j){ ensureAudio();
+      const it=items[i]; if(!it) return false;
+      if(j===undefined){ j=slots.findIndex(s=>!s.occ && s.type===it.type); }
+      if(j<0||!slots[j]||slots[j].occ||slots[j].type!==it.type) return false;
+      if(it.placed){ const k=items.indexOf(it); if(slots[k]) slots[k].occ=false; placedCount--; }
+      const s=slots[j]; s.occ=true; it.placed=true; it.nx=s.nx; it.ny=s.ny;
+      placedCount++; if(placedCount>=slots.length) finishRoom(); return true; },
+    placeAll:function(){ let g=0; for(let i=0;i<items.length;i++){ if(!items[i].placed){ if(this.place(i)) g++; } } return g; },
+    reset:function(){ startLevel(levelIndex); },
+    save:function(){ return JSON.parse(JSON.stringify(save)); }
+  };
+})();
+</script>
+</body>
+</html>

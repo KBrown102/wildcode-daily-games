@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>流光推台 · 推石成光</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #0b0b14; overflow: hidden; }
+  * { -webkit-tap-highlight-color: transparent; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  var canvas = document.getElementById('stage');
+  var game = GlowPusherGame.createGame();
+  var render = GlowPusherRender.createRender(canvas);
+
+  // ---------- 音频（WebAudio 五声音阶） ----------
+  var actx = null, master = null, ambient = null, muted = false;
+  function ensureAudio() {
+    if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC();
+      master = actx.createGain();
+      master.gain.value = muted ? 0 : 0.9;
+      master.connect(actx.destination);
+    } catch (e) { actx = null; }
+  }
+  function note(freq, dur, type, vol) {
+    if (!actx || muted) return;
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'triangle';
+    o.frequency.value = freq;
+    var t = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol || 0.18, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (dur || 0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + (dur || 0.5) + 0.03);
+  }
+  function startAmbient() {
+    if (!actx || ambient) return;
+    // 极轻暖垫：两个微失谐正弦过低通，缓慢起伏
+    ambient = actx.createGain();
+    ambient.gain.value = 0.0;
+    var lp = actx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 600;
+    ambient.connect(lp); lp.connect(master);
+    [130.81, 196.00].forEach(function (f, i) {
+      var o = actx.createOscillator();
+      o.type = 'sine'; o.frequency.value = f * (i ? 1.003 : 1);
+      o.connect(ambient); o.start();
+    });
+    ambient.gain.linearRampToValueAtTime(0.05, actx.currentTime + 3);
+  }
+  function playCollect(pitch, mult) {
+    note(pitch, 0.62, 'triangle', 0.20);
+    note(pitch * 2, 0.4, 'sine', 0.05);
+  }
+  function playDrop() { note(170, 0.09, 'sine', 0.06); }
+  function playPush() { note(90, 0.14, 'sine', 0.05); }
+  function playLevel() {
+    var arp = GlowPusherGame.PITCHES;
+    for (var i = 0; i < 4; i++) (function (k) {
+      setTimeout(function () { note(arp[k + 1], 0.5, 'triangle', 0.16); }, k * 90);
+    })(i);
+  }
+
+  // ---------- 输入 ----------
+  function beginIfMenu() {
+    if (game.state.phase === 'menu') {
+      ensureAudio(); startAmbient();
+      game.start();
+    }
+  }
+  function colFromEvent(e) {
+    var rect = canvas.getBoundingClientRect();
+    var px = (e.clientX != null ? e.clientX : (e.touches && e.touches[0] ? e.touches[0].clientX : 0)) - rect.left;
+    return render.pointerToCol(px, game.state);
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    ensureAudio();
+    var rect = canvas.getBoundingClientRect();
+    var px = e.clientX - rect.left, py = e.clientY - rect.top;
+    // 右上角静音区
+    if (py < 60 && px > canvas.clientWidth * 0.62) { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.9; return; }
+    if (game.state.phase === 'menu') { beginIfMenu(); return; }
+    var col = render.pointerToCol(px, game.state);
+    var r = game.drop(col);
+    if (r.ok) playDrop();
+  });
+  window.addEventListener('keydown', function (e) {
+    if (game.state.phase === 'menu') {
+      if (e.key === ' ' || e.key === 'Enter' || /^[1-7]$/.test(e.key)) { e.preventDefault(); beginIfMenu(); }
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { game.moveCursor(-1); e.preventDefault(); }
+    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { game.moveCursor(1); e.preventDefault(); }
+    else if (e.key === ' ' || e.key === 'Enter') { var r = game.drop(game.state.cursor); if (r.ok) playDrop(); e.preventDefault(); }
+    else if (/^[1-7]$/.test(e.key)) { var c = parseInt(e.key, 10) - 1; var rr = game.drop(c); if (rr.ok) playDrop(); e.preventDefault(); }
+    else if (e.key === 'm' || e.key === 'M') { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.9; }
+    else if (e.key === 'r' || e.key === 'R') { game.start(); }
+  });
+  window.addEventListener('resize', function () { render.resize(); });
+
+  // ---------- 主循环 ----------
+  var lastT = 0;
+  function frame(t) {
+    var dt = lastT ? (t - lastT) : 16;
+    lastT = t;
+    if (dt > 100) dt = 100; if (dt < 0) dt = 0;
+    var res = game.tick(dt);
+    var snap = game.snapshot();
+    for (var i = 0; i < res.events.length; i++) {
+      var ev = res.events[i];
+      if (ev.type === 'collect') { render.onCollect(ev, snap); playCollect(ev.pitch, ev.mult); }
+      else if (ev.type === 'level') { render.onLevel(); playLevel(); }
+    }
+    render.sync(snap);
+    render.update(dt, snap);
+    render.draw(snap);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // 测试钩子（无头冒烟用）
+  window.__GLOWPUSHER = { game: game, render: render, GlowPusherGame: GlowPusherGame };
+})();
+</script>
+</body>
+</html>

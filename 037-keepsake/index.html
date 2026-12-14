@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>念 · 寄远</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;overflow:hidden;background:#12142c;}
+  body{font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;}
+  #c{display:block;touch-action:none;cursor:default;}
+  .hud{position:fixed;top:18px;left:20px;color:rgba(232,224,210,.72);
+    font-size:13px;letter-spacing:2px;font-weight:300;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.5);}
+  .hint{position:fixed;top:20px;left:50%;transform:translateX(-50%);
+    color:rgba(232,224,210,.5);font-size:12.5px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;transition:opacity 1.2s ease;text-shadow:0 1px 8px rgba(0,0,0,.5);
+    max-width:90vw;line-height:1.7;}
+  .poem{position:fixed;bottom:48px;left:50%;transform:translateX(-50%);
+    color:rgba(255,228,190,.92);font-size:15px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;opacity:0;transition:opacity 1.8s ease;
+    text-shadow:0 2px 16px rgba(0,0,0,.55);max-width:86vw;line-height:1.8;}
+  .snd{position:fixed;right:18px;top:18px;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+    color:rgba(232,224,210,.7);font-size:12px;letter-spacing:2px;font-weight:300;
+    padding:7px 13px;border-radius:999px;cursor:pointer;backdrop-filter:blur(4px);
+    transition:background .3s,color .3s,border-color .3s;user-select:none;}
+  .snd:hover{background:rgba(255,255,255,.12);}
+  .snd.on{background:rgba(255,210,150,.16);border-color:rgba(255,210,150,.4);color:rgba(255,228,190,.95);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud" id="hud">抱住的思念 · 0</div>
+<div class="hint" id="hint">夜河上漂来许多温柔的光点，都是关于那个人的片段。轻轻点一下，把它抱在身边——不必联系，也不必放下。</div>
+<div class="poem" id="poem">想念不是软弱；<br>你可以一边好好活着，一边，轻轻地想一个人。</div>
+<div class="snd" id="snd">♪ 声</div>
+<script>
+(function(){
+  'use strict';
+  var cv = document.getElementById('c');
+  var ctx = cv.getContext('2d');
+  var hud = document.getElementById('hud');
+  var hint = document.getElementById('hint');
+  var poem = document.getElementById('poem');
+  var sndBtn = document.getElementById('snd');
+
+  var W=0, H=0, DPR=1;
+  function rgba(r,g,b,a){ return 'rgba('+r+','+g+','+b+','+a+')'; }
+  var TAU = Math.PI*2;
+
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function lerp3(c1,c2,t){ return [Math.round(lerp(c1[0],c2[0],t)),Math.round(lerp(c1[1],c2[1],t)),Math.round(lerp(c1[2],c2[2],t))]; }
+
+  function layout(){
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    buildStars();
+    buildMemories();
+  }
+  window.addEventListener('resize', layout);
+
+  // ---- 背景星 ----
+  var stars=[];
+  function buildStars(){
+    stars=[];
+    var n = Math.floor((W*H)/18000);
+    for(var i=0;i<n;i++){
+      stars.push({ x:Math.random()*W, y:Math.random()*H*0.88,
+        r:0.5+Math.random()*1.1, ph:Math.random()*TAU, sp:0.4+Math.random()*0.9 });
+    }
+  }
+
+  // ---- 记忆光点：关于那个人的片段，从夜河上缓缓漂过 ----
+  var FRAGS=[
+    "那年的路灯还亮着","你笑起来的样子","一起走的那段路","你说过的晚安",
+    "冬天里的那杯热茶","海边的风","你随口哼的歌","并肩坐着不说话",
+    "你回头看我的那眼","电话里你的声音","你递来的那把伞","你留的半块糖"
+  ];
+  var BOAT=[
+    "早点睡。","路上慢点。","我等你。","记得吃饭。","到家说一声。","天冷，加衣。"
+  ];
+  var memories=[];
+  function newMemory(x){
+    return {
+      x:x, y:H*0.16+Math.random()*H*0.66,
+      vx:10+Math.random()*16,
+      bob:Math.random()*TAU, bobSp:0.4+Math.random()*0.7,
+      r:1.6+Math.random()*1.8,
+      ph:Math.random()*TAU, tw:0.5+Math.random()*0.9,
+      frag:FRAGS[(Math.random()*FRAGS.length)|0]
+    };
+  }
+  function buildMemories(){
+    memories=[];
+    var n=Math.max(9, Math.floor(W*H/88000));
+    for(var i=0;i<n;i++){ memories.push(newMemory(Math.random()*W)); }
+  }
+
+  // ---- 抱住的纪念：被你接住后，聚到心口的一圈暖光 ----
+  var keeps=[];
+  var ripples=[];
+  var floats=[];
+  var boats=[];
+  var warm=0, catchCount=0, hintFaded=false, lastChime=-10, boatTimer=6;
+
+  function selfPos(){ return { x:W*0.5, y:H*0.54 }; }
+
+  // ---- 你的注意力（指针处的柔光） ----
+  var att={ x:0, y:0, present:false };
+
+  function fadeHint(){ if(hintFaded) return; hintFaded=true; hint.style.opacity='0'; }
+  function pos(e){ var r=cv.getBoundingClientRect(); return { x:e.clientX-r.left, y:e.clientY-r.top }; }
+
+  function catchAt(x,y){
+    var best=-1, bd=42;
+    for(var i=0;i<memories.length;i++){
+      var m=memories[i];
+      var d=Math.hypot(m.x-x, m.y-y);
+      if(d<bd){ bd=d; best=i; }
+    }
+    if(best<0) return false;
+    var m=memories[best];
+    memories.splice(best,1);
+    var ang = catchCount*2.39996323;            // 黄金角分布，绕成一圈
+    keeps.push({ ang:ang, rad:48+Math.min(catchCount,14)*3.0,
+      x:m.x, y:m.y, bright:0, frag:m.frag, life:0 });
+    ripples.push({ x:m.x, y:m.y, r:6, max:46, warm:true, life:0 });
+    floats.push({ x:m.x, y:m.y, txt:m.frag, life:0, max:2.6 });
+    catchCount++;
+    warm=Math.min(1, catchCount/10);
+    if(soundOn) playChime(catchCount);
+    return true;
+  }
+
+  function down(e){
+    initAudio();
+    var p=pos(e);
+    att.x=p.x; att.y=p.y; att.present=true;
+    fadeHint();
+    var hit = catchAt(p.x,p.y);
+    if(!hit){ ripples.push({ x:p.x, y:p.y, r:5, max:30, warm:false, life:0 }); }
+  }
+  function move(e){ var p=pos(e); att.x=p.x; att.y=p.y; att.present=true; }
+  function up(e){}
+  cv.addEventListener('pointerdown', down);
+  cv.addEventListener('pointermove', move);
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+
+  // ---- 声音（懒加载，默认静音） ----
+  var actx=null, ambSrc=null, ambGain=null, soundOn=false;
+  var PENTA=[523.25,587.33,659.25,783.99,880.00];
+  function initAudio(){
+    if(actx) return;
+    try { actx = new (window.AudioContext||window.webkitAudioContext)(); } catch(e){ actx=null; }
+  }
+  function startAmb(){
+    if(!actx || ambSrc) return;
+    var len = Math.floor(actx.sampleRate*2);
+    var buf = actx.createBuffer(1,len,actx.sampleRate);
+    var ch = buf.getChannelData(0);
+    for(var i=0;i<len;i++) ch[i]=Math.random()*2-1;
+    ambSrc = actx.createBufferSource(); ambSrc.buffer=buf; ambSrc.loop=true;
+    var bp = actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=520; bp.Q.value=0.7;
+    ambGain = actx.createGain(); ambGain.gain.value=0.016;
+    ambSrc.connect(bp); bp.connect(ambGain); ambGain.connect(actx.destination);
+    ambSrc.start();
+  }
+  function stopAmb(){
+    if(ambSrc){ try{ambSrc.stop();}catch(e){} try{ambSrc.disconnect();}catch(e){} ambSrc=null; }
+  }
+  function playChime(n){
+    if(!actx) return;
+    var now = actx.currentTime;
+    if(now - lastChime < 0.09) return;
+    lastChime = now;
+    var f = PENTA[(n-1)%PENTA.length];
+    var o=actx.createOscillator(); o.type='sine'; o.frequency.value=f;
+    var o2=actx.createOscillator(); o2.type='triangle'; o2.frequency.value=f*2.0;
+    var g=actx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.05, now+0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+1.2);
+    var g2=actx.createGain(); g2.gain.value=0.18;
+    var lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2400;
+    o.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(actx.destination);
+    o.start(now); o.stop(now+1.25); o2.start(now); o2.stop(now+0.6);
+  }
+  sndBtn.addEventListener('click', function(){
+    initAudio();
+    soundOn = !soundOn;
+    if(soundOn){
+      if(actx && actx.state==='suspended') actx.resume();
+      startAmb();
+      sndBtn.textContent='♪ 声·开'; sndBtn.classList.add('on');
+    } else {
+      stopAmb();
+      sndBtn.textContent='♪ 声'; sndBtn.classList.remove('on');
+    }
+  });
+
+  // ---- 更新 ----
+  function update(dt, t){
+    // 记忆漂过
+    for(var i=memories.length-1;i>=0;i--){
+      var m=memories[i];
+      m.x += m.vx*dt;
+      m.bob += m.bobSp*dt;
+      if(m.x > W+24){ memories[i]=newMemory(-24); }
+    }
+    // 纪念聚拢到心口、慢慢亮起
+    var sp=selfPos();
+    for(var k=0;k<keeps.length;k++){
+      var o=keeps[k];
+      o.life+=dt;
+      var tx=sp.x+Math.cos(o.ang)*o.rad, ty=sp.y+Math.sin(o.ang)*o.rad;
+      o.x += (tx-o.x)*Math.min(1,dt*2.2);
+      o.y += (ty-o.y)*Math.min(1,dt*2.2);
+      o.bright=Math.min(1, o.bright+dt*0.6);
+    }
+    // 涟漪
+    for(var r=ripples.length-1;r>=0;r--){
+      var rp=ripples[r]; rp.life+=dt;
+      rp.r = lerp(6, rp.max, Math.min(1, rp.life*1.6));
+      if(rp.life>1.1) ripples.splice(r,1);
+    }
+    // 浮起的话
+    for(var f=floats.length-1;f>=0;f--){
+      var fl=floats[f]; fl.life+=dt; fl.y -= 13*dt;
+      if(fl.life>fl.max) floats.splice(f,1);
+    }
+    // 纸船：暖意够深，载着旧话轻轻掠过
+    boatTimer-=dt;
+    if(warm>0.3 && boatTimer<=0 && boats.length<1){
+      boats.push({ x:-50, y:H*0.70+Math.random()*H*0.12, ph:Math.random()*TAU,
+        txt:BOAT[(Math.random()*BOAT.length)|0], life:0 });
+      boatTimer=11+Math.random()*7;
+    }
+    for(var b=boats.length-1;b>=0;b--){
+      var bt=boats[b]; bt.life+=dt; bt.x += 26*dt; bt.ph+=dt*1.2;
+      if(bt.x > W+60) boats.splice(b,1);
+    }
+  }
+
+  // ---- 绘制 ----
+  var COLD=[[18,22,46],[26,28,54],[38,32,56],[52,40,50]];
+  var WARM=[[40,32,52],[58,40,58],[78,48,56],[98,64,54]];
+  function drawBg(){
+    var top=lerp3(COLD[0],WARM[0],warm), mid=lerp3(COLD[1],WARM[1],warm);
+    var lo=lerp3(COLD[2],WARM[2],warm), bot=lerp3(COLD[3],WARM[3],warm);
+    var g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, rgba(top[0],top[1],top[2],1));
+    g.addColorStop(0.55, rgba(mid[0],mid[1],mid[2],1));
+    g.addColorStop(0.82, rgba(lo[0],lo[1],lo[2],1));
+    g.addColorStop(1, rgba(bot[0],bot[1],bot[2],1));
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  }
+  function drawStars(t){
+    for(var i=0;i<stars.length;i++){
+      var s=stars[i];
+      var a=0.16+0.34*(0.5+0.5*Math.sin(t*0.0006*s.sp+s.ph));
+      ctx.fillStyle=rgba(220,228,250, a*0.6);
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,TAU); ctx.fill();
+    }
+  }
+  function drawMoon(){
+    var mx=W*0.84, my=H*0.15, mr=Math.min(W,H)*0.038;
+    var g=ctx.createRadialGradient(mx,my,mr*0.3, mx,my,mr*2.6);
+    g.addColorStop(0, rgba(255,238,205,0.40));
+    g.addColorStop(0.32, rgba(245,225,190,0.16));
+    g.addColorStop(1, rgba(245,225,190,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(mx,my,mr*2.6,0,TAU); ctx.fill();
+    ctx.fillStyle=rgba(250,242,222,0.78);
+    ctx.beginPath(); ctx.arc(mx,my,mr,0,TAU); ctx.fill();
+  }
+  // 夜河：极淡的横向光带，缓缓流动
+  function drawRiver(t){
+    var sy=H*0.5, band=H*0.5;
+    var g=ctx.createLinearGradient(0,sy-band, 0,sy+band);
+    g.addColorStop(0, rgba(150,170,220,0));
+    g.addColorStop(0.5, rgba(150,170,220, 0.03+0.03*warm));
+    g.addColorStop(1, rgba(150,170,220,0));
+    ctx.fillStyle=g; ctx.fillRect(0,sy-band,W,band*2);
+  }
+  function drawMemories(t){
+    for(var i=0;i<memories.length;i++){
+      var m=memories[i];
+      var yy=m.y+Math.sin(m.bob)*5;
+      var tw=0.5+0.5*Math.sin(t*0.001*m.tw+m.ph);
+      var a=0.18+0.22*tw;
+      var g=ctx.createRadialGradient(m.x,yy,0.5, m.x,yy, m.r*3.4);
+      g.addColorStop(0, rgba(200,214,240, a));
+      g.addColorStop(1, rgba(200,214,240,0));
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(m.x,yy,m.r*3.4,0,TAU); ctx.fill();
+      ctx.fillStyle=rgba(224,232,248, a*1.3);
+      ctx.beginPath(); ctx.arc(m.x,yy,m.r,0,TAU); ctx.fill();
+    }
+  }
+  function drawKeeps(t){
+    if(keeps.length<1) return;
+    // 先画彼此之间的光丝（花环）
+    var sw=0.05+0.12*warm;
+    ctx.strokeStyle=rgba(255,210,150, sw);
+    ctx.lineWidth=1.0;
+    for(var k=0;k<keeps.length;k++){
+      var a=keeps[k], b=keeps[(k+1)%keeps.length];
+      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+      // 连向心口的细丝
+      var sp=selfPos();
+      ctx.strokeStyle=rgba(255,205,150, sw*0.5);
+      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(sp.x,sp.y); ctx.stroke();
+      ctx.strokeStyle=rgba(255,210,150, sw);
+    }
+    // 心口的暖核
+    var sp2=selfPos();
+    var cg=ctx.createRadialGradient(sp2.x,sp2.y,2, sp2.x,sp2.y, 26+10*warm);
+    cg.addColorStop(0, rgba(255,224,180, 0.30+0.30*warm));
+    cg.addColorStop(1, rgba(255,200,150,0));
+    ctx.fillStyle=cg; ctx.beginPath(); ctx.arc(sp2.x,sp2.y,26+10*warm,0,TAU); ctx.fill();
+    // 纪念光点
+    for(var j=0;j<keeps.length;j++){
+      var o=keeps[j];
+      var pulse=1+0.06*Math.sin(t*0.002+j);
+      var g2=ctx.createRadialGradient(o.x,o.y,0.5, o.x,o.y, 9*pulse);
+      g2.addColorStop(0, rgba(255,236,196, 0.55+0.4*o.bright));
+      g2.addColorStop(0.5, rgba(255,206,140, 0.45*o.bright+0.1));
+      g2.addColorStop(1, rgba(255,190,120,0));
+      ctx.fillStyle=g2; ctx.beginPath(); ctx.arc(o.x,o.y,9*pulse,0,TAU); ctx.fill();
+      ctx.fillStyle=rgba(255,244,224, (0.5+0.5*o.bright)*0.9);
+      ctx.beginPath(); ctx.arc(o.x,o.y,2.0,0,TAU); ctx.fill();
+    }
+  }
+  function drawRipples(){
+    for(var i=0;i<ripples.length;i++){
+      var rp=ripples[i];
+      var a=(1-Math.min(1,rp.life/1.1))*0.5;
+      ctx.strokeStyle = rp.warm ? rgba(255,214,160,a) : rgba(200,214,240,a*0.7);
+      ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(rp.x,rp.y,rp.r,0,TAU); ctx.stroke();
+    }
+  }
+  function drawFloats(){
+    ctx.textAlign='center';
+    for(var i=0;i<floats.length;i++){
+      var fl=floats[i];
+      var a=(1-Math.min(1,fl.life/fl.max))*0.46;
+      ctx.fillStyle=rgba(255,232,200,a);
+      ctx.font='13px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText(fl.txt, fl.x, fl.y);
+    }
+  }
+  function drawBoats(t){
+    for(var i=0;i<boats.length;i++){
+      var bt=boats[i];
+      var a=Math.min(1, Math.min(bt.x+50, W+60-bt.x)/60) * 0.7;
+      var yy=bt.y+Math.sin(bt.ph)*4;
+      // 纸船：两道折线
+      ctx.strokeStyle=rgba(255,226,190, a);
+      ctx.lineWidth=1.6;
+      ctx.beginPath();
+      ctx.moveTo(bt.x-14, yy);
+      ctx.lineTo(bt.x, yy-9);
+      ctx.lineTo(bt.x+14, yy);
+      ctx.lineTo(bt.x, yy+6);
+      ctx.closePath(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(bt.x-9, yy-3); ctx.lineTo(bt.x+9, yy-3); ctx.stroke();
+      // 旧话
+      ctx.fillStyle=rgba(255,232,205, a*0.85);
+      ctx.font='12.5px system-ui,"PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.textAlign='center';
+      ctx.fillText(bt.txt, bt.x, yy-16);
+    }
+  }
+  function drawAtt(){
+    if(!att.present) return;
+    var g=ctx.createRadialGradient(att.x,att.y,1, att.x,att.y, 22);
+    g.addColorStop(0, rgba(255,236,205,0.16));
+    g.addColorStop(1, rgba(255,236,205,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(att.x,att.y,22,0,TAU); ctx.fill();
+    ctx.strokeStyle=rgba(255,236,205,0.22); ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.arc(att.x,att.y,7,0,TAU); ctx.stroke();
+  }
+
+  // ---- 主循环 ----
+  var lastT = (typeof performance!=='undefined'?performance.now():Date.now());
+  function frame(now){
+    var dt = Math.min(0.05, (now-lastT)/1000); lastT=now;
+    update(dt, now);
+
+    drawBg();
+    drawStars(now);
+    drawMoon();
+    drawRiver(now);
+    drawMemories(now);
+    drawKeeps(now);
+    drawRipples();
+    drawBoats(now);
+    drawFloats();
+    drawAtt();
+
+    hud.textContent = '抱住的思念 · ' + catchCount;
+
+    var po = Math.max(0, Math.min(1, (warm-0.82)/0.18));
+    poem.style.opacity = po.toFixed(3);
+
+    requestAnimationFrame(frame);
+  }
+
+  layout();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

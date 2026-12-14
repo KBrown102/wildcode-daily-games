@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>方块消行 · 262</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: #0c1020;
+    color: #e8ecf5;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", Segoe UI, system-ui, sans-serif;
+    overflow: hidden;
+    user-select: none; -webkit-user-select: none;
+  }
+  #wrap {
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 8px;
+    padding: env(safe-area-inset-top) 8px env(safe-area-inset-bottom);
+  }
+  #hud {
+    display: flex; align-items: stretch; gap: 8px;
+    width: 100%; max-width: 460px;
+  }
+  .pill {
+    flex: 1;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px;
+    padding: 6px 10px; text-align: center;
+  }
+  .pill .k { font-size: 11px; opacity: 0.6; letter-spacing: 1px; }
+  .pill .v { font-size: 19px; font-weight: 700; line-height: 1.15; }
+  .pill.combo .v { color: #ffd93d; }
+  #mute {
+    flex: 0 0 42px;
+    cursor: pointer;
+    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    font-size: 18px;
+  }
+  #stage { position: relative; width: 100%; max-width: 460px; }
+  canvas { display: block; width: 100%; touch-action: none; border-radius: 16px; }
+
+  #overlay {
+    position: absolute; inset: 0;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(8,11,22,0.72); backdrop-filter: blur(6px);
+    border-radius: 16px; text-align: center; padding: 24px;
+  }
+  #overlay.show { display: flex; }
+  #overlay h1 { font-size: 26px; margin-bottom: 6px; }
+  #overlay p { opacity: 0.8; margin-bottom: 4px; font-size: 15px; }
+  #overlay .big { font-size: 40px; font-weight: 800; color: #ffd93d; margin: 8px 0; }
+  #again {
+    margin-top: 18px; cursor: pointer;
+    background: linear-gradient(135deg,#4d96ff,#c77dff);
+    border: none; color: #fff; font-weight: 700; font-size: 17px;
+    padding: 13px 30px; border-radius: 14px;
+  }
+  #hint {
+    width: 100%; max-width: 460px; text-align: center;
+    font-size: 12px; opacity: 0.5;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div class="pill"><div class="k">分数</div><div class="v" id="score">0</div></div>
+    <div class="pill"><div class="k">最佳</div><div class="v" id="best">0</div></div>
+    <div class="pill"><div class="k">等级</div><div class="v" id="level">1</div></div>
+    <div class="pill combo"><div class="k">连击</div><div class="v" id="combo">0</div></div>
+    <div id="mute">🔊</div>
+  </div>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="overlay">
+      <div>
+        <h1>无处可放啦</h1>
+        <p>这一局得分</p>
+        <div class="big" id="final">0</div>
+        <p id="bestline">最佳 0</p>
+        <button id="again">再来一局</button>
+      </div>
+    </div>
+  </div>
+  <div id="hint">拖放方块 · 填满整行或整列即消除</div>
+</div>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function(){
+  'use strict';
+  const cv = document.getElementById('cv');
+  const R = window.BlockRender;
+  R.init(cv);
+  const game = window.GameLib.createGame({ storage: window.localStorage, bestKey: 'blockline_best' });
+
+  // ---- 画布尺寸 ----
+  function fit(){
+    const maxW = Math.min(window.innerWidth - 16, 460);
+    const cssW = Math.max(280, maxW);
+    const cssH = Math.round(cssW * 1.4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    R.resize(cssW, cssH, dpr);
+  }
+  fit();
+  window.addEventListener('resize', fit);
+
+  // ---- 音频 ----
+  const Audio = (function(){
+    let ctx = null, muted = false;
+    function ensure(){
+      if (!ctx){
+        try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){ ctx = null; }
+      }
+      if (ctx && ctx.state === 'suspended'){ try { ctx.resume(); } catch(e){} }
+    }
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0]; // 五声 (C D E G A)
+    function beep(freq, dur, type, vol){
+      if (muted || !ctx) return;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(vol || 0.18, ctx.currentTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (dur || 0.15));
+      o.connect(g); g.connect(ctx.destination);
+      o.start(); o.stop(ctx.currentTime + (dur || 0.15) + 0.02);
+    }
+    return {
+      ensure,
+      place(){ beep(scale[0], 0.12, 'triangle', 0.14); },
+      clear(comboN){ const i = Math.min(comboN, scale.length-1); beep(scale[i], 0.18, 'sine', 0.2); setTimeout(()=>beep(scale[Math.min(i+1,scale.length-1)]*1.5, 0.16, 'sine', 0.16), 60); },
+      invalid(){ beep(160, 0.12, 'sawtooth', 0.08); },
+      over(){ beep(330,0.2,'sine',0.18); setTimeout(()=>beep(247,0.25,'sine',0.18),120); setTimeout(()=>beep(196,0.4,'sine',0.18),260); },
+      toggle(){ muted = !muted; return muted; },
+      get muted(){ return muted; }
+    };
+  })();
+
+  document.getElementById('mute').addEventListener('click', function(){
+    const m = Audio.toggle();
+    this.textContent = m ? '🔇' : '🔊';
+  });
+
+  // ---- 交互状态 ----
+  let dragTray = -1, dragging = false, moved = false;
+  let grabR = 0, grabC = 0;
+  let selected = -1;             // tap-to-place 选中的托盘格
+  let ghost = null;              // {shapeIdx,colorIdx,anchorR,anchorC,valid}
+  let effects = [];              // 消除特效
+
+  function pos(e){
+    const rect = cv.getBoundingClientRect();
+    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+    return { x: t.clientX - rect.left, y: t.clientY - rect.top, type: (e.pointerType || 'mouse') };
+  }
+
+  function effPointer(p){
+    // 触摸时把有效指针上移，避免手指遮挡
+    let ey = p.y;
+    if (p.type === 'touch') ey = p.y - R.L.cell * 1.8;
+    return { x: p.x, y: ey };
+  }
+
+  function recomputeGhost(p){
+    const t = game.getTray()[dragTray];
+    if (!t) { ghost = null; return; }
+    const ep = effPointer(p);
+    const a = R.anchorFromPoint(window.GameLib.SHAPES[t.shapeIdx], grabR, grabC, ep.x, ep.y);
+    ghost = { shapeIdx: t.shapeIdx, colorIdx: t.color, anchorR: a.r, anchorC: a.c,
+              valid: game.canPlace(t.shapeIdx, a.r, a.c) };
+  }
+
+  function onDown(e){
+    Audio.ensure();
+    if (game.isOver()) return;
+    const p = pos(e);
+    const ti = R.trayAtPoint(p.x, p.y);
+    if (ti >= 0 && game.getTray()[ti]){
+      dragTray = ti; dragging = true; moved = false; selected = ti;
+      const o = R.trayPieceOrigin(ti, window.GameLib.SHAPES[game.getTray()[ti].shapeIdx]);
+      grabC = Math.max(0, Math.min(4, Math.floor((p.x - o.x) / R.L.cell)));
+      grabR = Math.max(0, Math.min(4, Math.floor((p.y - o.y) / R.L.cell)));
+      recomputeGhost(p);
+      e.preventDefault();
+      return;
+    }
+    // 已选中状态下点棋盘 = 直接落子（tap-to-place）
+    if (selected >= 0 && game.getTray()[selected] && R.cellAtPoint(p.x, p.y)){
+      const t = game.getTray()[selected];
+      const cell = R.cellAtPoint(p.x, p.y);
+      tryPlace(selected, cell.r, cell.c, 0, 0);
+      e.preventDefault();
+    }
+  }
+
+  function onMove(e){
+    if (!dragging) return;
+    moved = true;
+    const p = pos(e);
+    recomputeGhost(p);
+    e.preventDefault();
+  }
+
+  function onUp(e){
+    if (!dragging){ return; }
+    const p = pos(e);
+    if (moved){
+      const t = game.getTray()[dragTray];
+      if (t){
+        const ep = effPointer(p);
+        const a = R.anchorFromPoint(window.GameLib.SHAPES[t.shapeIdx], grabR, grabC, ep.x, ep.y);
+        if (game.canPlace(t.shapeIdx, a.r, a.c)){
+          doPlace(dragTray, a.r, a.c);
+        } else {
+          Audio.invalid();
+          selected = dragTray; // 保留选中，可改点别处
+        }
+      }
+      ghost = null; dragging = false; dragTray = -1;
+    } else {
+      // 仅是点选托盘：进入 tap-to-place 模式
+      dragging = false; dragTray = -1; ghost = null;
+    }
+    e.preventDefault();
+  }
+
+  function tryPlace(trayIdx, r, c, gr, gc){
+    const t = game.getTray()[trayIdx];
+    if (!t) return;
+    const a = { r: r - gr, c: c - gc };
+    if (game.canPlace(t.shapeIdx, a.r, a.c)) doPlace(trayIdx, a.r, a.c);
+    else Audio.invalid();
+  }
+
+  function doPlace(trayIdx, r, c){
+    const res = game.place(trayIdx, r, c);
+    if (!res.ok) return;
+    if (res.cleared && res.clearedCells.length){
+      effects.push({ cells: res.clearedCells.map(x => ({ r: x.r, c: x.c, color: x.color })), t: 0 });
+      Audio.clear(res.comboAfter);
+    } else {
+      Audio.place();
+    }
+    selected = -1; ghost = null;
+    if (res.over) endGame();
+    syncHud();
+  }
+
+  function endGame(){
+    Audio.over();
+    document.getElementById('final').textContent = game.getScore();
+    document.getElementById('bestline').textContent = '最佳 ' + game.getBest();
+    document.getElementById('overlay').classList.add('show');
+  }
+
+  function syncHud(){
+    document.getElementById('score').textContent = game.getScore();
+    document.getElementById('best').textContent = game.getBest();
+    document.getElementById('level').textContent = game.getLevel();
+    document.getElementById('combo').textContent = game.getCombo();
+  }
+
+  cv.addEventListener('pointerdown', onDown);
+  cv.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  cv.addEventListener('pointercancel', function(){ dragging = false; dragTray = -1; ghost = null; });
+
+  document.getElementById('again').addEventListener('click', function(){
+    game.reset();
+    selected = -1; ghost = null; effects = [];
+    document.getElementById('overlay').classList.remove('show');
+    syncHud();
+  });
+
+  // ---- 主循环 ----
+  let last = performance.now();
+  function loop(now){
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    for (let i = effects.length - 1; i >= 0; i--){
+      effects[i].t += dt / 0.32;
+      if (effects[i].t >= 1) effects.splice(i, 1);
+    }
+    R.draw(game, { ghost, dragging, dragTray, effects });
+    requestAnimationFrame(loop);
+  }
+  syncHud();
+  requestAnimationFrame(loop);
+
+  // ---- 测试钩子 ----
+  window.__GAME = {
+    game, R,
+    place: (i, r, c) => game.place(i, r, c),
+    canPlace: (s, r, c) => game.canPlace(s, r, c),
+    reset: () => game.reset(),
+    state: () => ({ score: game.getScore(), best: game.getBest(), over: game.isOver(),
+                    combo: game.getCombo(), level: game.getLevel(), lines: game.getLines(),
+                    tray: game.getTray(), board: game.getBoard() })
+  };
+})();
+</script>
+</body>
+</html>

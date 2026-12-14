@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>萤 · 微光</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#070b18;}
+  #cv{position:fixed;inset:0;touch-action:none;cursor:none;}
+  #hud{position:fixed;top:18px;left:20px;color:rgba(214,222,240,.5);
+    font:13px/1.6 "PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.12em;
+    pointer-events:none;user-select:none;}
+  #poem{position:fixed;left:0;right:0;bottom:9%;text-align:center;
+    color:rgba(238,226,198,.85);font:15px/2 "PingFang SC","Kaiti SC","Microsoft YaHei",serif;
+    letter-spacing:.22em;opacity:0;transition:opacity 6s ease;pointer-events:none;user-select:none;
+    text-shadow:0 0 18px rgba(255,214,140,.25);}
+  #hint{position:fixed;left:0;right:0;top:26%;text-align:center;
+    color:rgba(206,214,234,.42);font:13px/2 "PingFang SC","Microsoft YaHei",sans-serif;
+    letter-spacing:.3em;pointer-events:none;user-select:none;transition:opacity 3s ease;}
+  #snd{position:fixed;right:16px;top:14px;color:rgba(200,210,232,.4);
+    font:12px/1 "PingFang SC",sans-serif;letter-spacing:.1em;cursor:pointer;
+    user-select:none;padding:8px 10px;border-radius:14px;border:1px solid rgba(200,210,232,.14);
+    background:rgba(10,14,28,.3);}
+  #snd:hover{color:rgba(230,236,250,.75);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud">被你的微光照亮的 · 0</div>
+<div id="hint">你是一只小小的萤火 —— 慢慢飞过草甸，靠近那些暗着的小东西</div>
+<div id="poem">你不必是月亮；你飞过的那一小圈亮，就够了。</div>
+<div id="snd">♪ 声音</div>
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+var hud=document.getElementById('hud'),poem=document.getElementById('poem'),
+    hint=document.getElementById('hint'),sndBtn=document.getElementById('snd');
+var W=0,H=0,DPR=1;
+function rgba(r,g,b,a){return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a.toFixed?a.toFixed(3):a)+')';}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+var rndSeed=8641;
+function srnd(){rndSeed=(rndSeed*9301+49297)%233280;return rndSeed/233280;}
+
+/* ------- 状态 ------- */
+var fx=0,fy=0,tx=0,ty=0;        // 萤火位置 / 目标
+var trail=[];                    // 短尾迹
+var pulseT=0;                    // 呼吸闪光 0..1
+var count=0, warm=0;
+var stars=[],hills=[],grass=[],targets=[],mates=[],dust=[],rings=[];
+var lastT=0, elapsed=0, hintFade=0;
+var soundOn=false, actx=null;
+
+/* ------- 布局 ------- */
+function layout(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth;H=window.innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  buildScene();
+}
+function buildScene(){
+  rndSeed=8641;
+  stars=[];hills=[];grass=[];targets=[];
+  var i,n;
+  for(i=0;i<90;i++)stars.push({x:srnd()*W,y:srnd()*H*0.52,r:srnd()*1.1+0.3,tw:srnd()*6.28,sp:0.4+srnd()*1.2});
+  // 远山两层
+  hills=[{yb:H*0.62,amp:H*0.05,ph:srnd()*9,col:[16,22,44]},
+         {yb:H*0.70,amp:H*0.06,ph:srnd()*9,col:[12,17,36]}];
+  // 草叶
+  n=Math.floor(W/9);
+  for(i=0;i<n;i++){
+    var gx=(i+srnd()*0.9)*9;
+    var gy=H*(0.74+srnd()*0.24);
+    grass.push({x:gx,y:gy,h:H*(0.05+srnd()*0.075)*(gy/H),ph:srnd()*6.28,w:1+srnd()*1.2,
+      c:[26+srnd()*14,40+srnd()*16,38+srnd()*12]});
+  }
+  // 小东西（草尖芽 / 露珠 / 花苞 / 小虫）
+  var types=['tip','dew','bud','bug'];
+  var cnt=Math.max(18,Math.min(30,Math.floor(W/46)));
+  for(i=0;i<cnt;i++){
+    targets.push({
+      x:W*0.05+srnd()*W*0.9,
+      y:H*(0.70+srnd()*0.25),
+      t:types[Math.floor(srnd()*4)],
+      lit:0, done:false, ph:srnd()*6.28, s:0.8+srnd()*0.7
+    });
+  }
+  if(fx===0&&fy===0){fx=tx=W/2;fy=ty=H*0.55;}
+}
+window.addEventListener('resize',layout);
+
+/* ------- 声音（懒加载，默认静音） ------- */
+var PENTA=[523.25,587.33,659.25,783.99,880.0];
+function initAudio(){
+  if(actx)return;
+  try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){actx=null;}
+}
+function chime(fi,vol){
+  if(!soundOn||!actx)return;
+  try{
+    var t0=actx.currentTime;
+    var o=actx.createOscillator(),g=actx.createGain(),f=actx.createBiquadFilter();
+    o.type='sine';o.frequency.value=PENTA[fi%PENTA.length];
+    f.type='lowpass';f.frequency.value=2600;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.06,t0+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+1.4);
+    o.connect(f);f.connect(g);g.connect(actx.destination);
+    o.start(t0);o.stop(t0+1.5);
+  }catch(e){}
+}
+sndBtn.addEventListener('click',function(ev){
+  ev.stopPropagation();
+  initAudio();
+  if(actx&&actx.state==='suspended'){actx.resume();}
+  soundOn=!soundOn;
+  sndBtn.textContent=soundOn?'♪ 声音开':'♪ 声音';
+  if(soundOn)chime(2,0.05);
+});
+
+/* ------- 交互 ------- */
+function setPtr(e){tx=e.clientX;ty=e.clientY;hintFade=1;}
+cv.addEventListener('pointermove',setPtr);
+cv.addEventListener('pointerdown',function(e){
+  setPtr(e);
+  initAudio();
+  if(actx&&actx.state==='suspended'){actx.resume();}
+  pulseT=1;                       // 呼吸般闪一下
+  rings.push({x:fx,y:fy,r:8,max:150,a:0.5});
+  chime(4,0.04);
+});
+
+/* ------- 目标绘制 ------- */
+function drawTarget(o,now){
+  var lit=o.lit, glow=o.done?(0.75+0.25*Math.sin(now*0.0016+o.ph)):lit;
+  var s=o.s;
+  ctx.save();
+  ctx.translate(o.x,o.y);
+  if(o.t==='tip'){ // 草尖小芽
+    ctx.strokeStyle=rgba(lerp(50,150,glow),lerp(70,200,glow),lerp(58,120,glow),0.35+glow*0.6);
+    ctx.lineWidth=1.4*s;
+    ctx.beginPath();ctx.moveTo(0,6*s);ctx.quadraticCurveTo(1.5*s,-2*s,0,-8*s);ctx.stroke();
+    ctx.fillStyle=rgba(lerp(90,255,glow),lerp(120,226,glow),lerp(80,150,glow),0.25+glow*0.7);
+    ctx.beginPath();ctx.ellipse(0,-8*s,2.4*s,3.6*s,0.3,0,6.283);ctx.fill();
+  }else if(o.t==='dew'){ // 露珠
+    ctx.fillStyle=rgba(lerp(80,200,glow),lerp(100,230,glow),lerp(140,255,glow),0.3+glow*0.65);
+    ctx.beginPath();ctx.arc(0,0,3.2*s,0,6.283);ctx.fill();
+    ctx.fillStyle=rgba(255,255,255,0.25+glow*0.55);
+    ctx.beginPath();ctx.arc(-1*s,-1*s,1.1*s,0,6.283);ctx.fill();
+  }else if(o.t==='bud'){ // 花苞：点亮会张开一点
+    var open=glow*0.9;
+    ctx.strokeStyle=rgba(60,78,60,0.5);ctx.lineWidth=1.2*s;
+    ctx.beginPath();ctx.moveTo(0,8*s);ctx.lineTo(0,1*s);ctx.stroke();
+    var k;
+    for(k=-1;k<=1;k+=2){
+      ctx.fillStyle=rgba(lerp(120,255,glow),lerp(90,190,glow),lerp(110,170,glow),0.3+glow*0.6);
+      ctx.beginPath();
+      ctx.ellipse(k*2.2*s*(0.4+open),-2.5*s,2.2*s,4.2*s,k*(0.25+open*0.55),0,6.283);
+      ctx.fill();
+    }
+    ctx.fillStyle=rgba(255,236,180,glow*0.75);
+    ctx.beginPath();ctx.arc(0,-3*s,1.5*s*glow+0.4,0,6.283);ctx.fill();
+  }else{ // bug 小虫：点亮后微微发光眨眼
+    ctx.fillStyle=rgba(lerp(70,220,glow),lerp(76,200,glow),lerp(90,150,glow),0.35+glow*0.6);
+    ctx.beginPath();ctx.ellipse(0,0,3*s,2.1*s,0,0,6.283);ctx.fill();
+    if(glow>0.15){
+      ctx.fillStyle=rgba(255,240,190,glow*0.5);
+      ctx.beginPath();ctx.arc(2.4*s,-0.6*s,0.9*s,0,6.283);ctx.fill();
+    }
+  }
+  // 点亮后的柔光
+  if(glow>0.03){
+    var gr=ctx.createRadialGradient(0,0,0,0,0,16*s+10*glow);
+    gr.addColorStop(0,rgba(255,224,150,0.16*glow));
+    gr.addColorStop(1,rgba(255,224,150,0));
+    ctx.fillStyle=gr;
+    ctx.beginPath();ctx.arc(0,0,16*s+10*glow,0,6.283);ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ------- 主循环 ------- */
+function frame(now){
+  requestAnimationFrame(frame);
+  if(!lastT)lastT=now;
+  var dt=Math.min(0.05,(now-lastT)/1000);lastT=now;
+  elapsed+=dt;
+
+  /* 更新 */
+  fx+=(tx-fx)*Math.min(1,dt*4.2);
+  fy+=(ty-fy)*Math.min(1,dt*4.2);
+  var bobY=Math.sin(elapsed*2.1)*3.5, bobX=Math.sin(elapsed*1.3)*2.2;
+  var px=fx+bobX, py=fy+bobY;
+
+  trail.push({x:px,y:py,a:0.5});
+  if(trail.length>9)trail.shift();
+  var i,o;
+  for(i=0;i<trail.length;i++)trail[i].a*=0.90;
+
+  if(pulseT>0)pulseT=Math.max(0,pulseT-dt*1.4);
+  var lightR=64+pulseT*95;                 // 微光半径（闪一下照得远些）
+
+  // 点亮目标
+  for(i=0;i<targets.length;i++){
+    o=targets[i];
+    if(o.done)continue;
+    var dx=o.x-px,dy=o.y-py,d=Math.sqrt(dx*dx+dy*dy);
+    if(d<lightR){
+      o.lit=Math.min(1,o.lit+dt*(0.55+pulseT*0.8)*(1-d/lightR+0.35));
+      if(o.lit>=1){
+        o.done=true;count++;
+        hud.textContent='被你的微光照亮的 · '+count;
+        rings.push({x:o.x,y:o.y,r:4,max:60,a:0.65});
+        chime(count%5,0.06);
+        warm=Math.min(1,count/16);
+        if(count>=14)poem.style.opacity='1';
+        // 同伴萤火
+        var need=(count>=6?1:0)+(count>=9?1:0)+(count>=12?1:0)+(count>=15?1:0)+(count>=18?1:0);
+        while(mates.length<need){
+          mates.push({x:px+(Math.random()-0.5)*300,y:py-120-Math.random()*80,
+            ph:Math.random()*6.28,orb:36+Math.random()*46,sp:0.5+Math.random()*0.5});
+        }
+      }
+    }else{
+      o.lit=Math.max(0,o.lit-dt*0.12);   // 缓慢回暗但不清零挫败（done 后永亮）
+    }
+  }
+
+  // 光尘：已点亮的偶尔升起一点
+  if(Math.random()<dt*3&&count>0){
+    var lit=[];
+    for(i=0;i<targets.length;i++)if(targets[i].done)lit.push(targets[i]);
+    if(lit.length){
+      o=lit[Math.floor(Math.random()*lit.length)];
+      dust.push({x:o.x+(Math.random()-0.5)*8,y:o.y,vy:-(6+Math.random()*10),a:0.5,life:0});
+    }
+  }
+  for(i=dust.length-1;i>=0;i--){
+    o=dust[i];o.life+=dt;o.y+=o.vy*dt;o.x+=Math.sin(o.life*3+i)*8*dt;
+    o.a=0.5*Math.max(0,1-o.life/3.5);
+    if(o.life>3.5)dust.splice(i,1);
+  }
+  for(i=rings.length-1;i>=0;i--){
+    o=rings[i];o.r+=(o.max-o.r)*dt*2.2;o.a*=(1-dt*1.6);
+    if(o.a<0.01)rings.splice(i,1);
+  }
+  for(i=0;i<mates.length;i++){
+    o=mates[i];o.ph+=dt*o.sp;
+    var mx=px+Math.cos(o.ph)*o.orb, my=py+Math.sin(o.ph*0.8)*o.orb*0.55-14;
+    o.x+=(mx-o.x)*Math.min(1,dt*1.6);
+    o.y+=(my-o.y)*Math.min(1,dt*1.6);
+  }
+  if(hintFade>0&&elapsed>10){hint.style.opacity='0';}
+
+  /* 绘制 —— 首行硬清屏 */
+  ctx.fillStyle='#070b18';ctx.fillRect(0,0,W,H);
+
+  // 天空（随 warm 渐暖）
+  var sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,rgba(7,10,26,1));
+  sky.addColorStop(0.55,rgba(lerp(10,22,warm),lerp(14,20,warm),lerp(34,44,warm),1));
+  sky.addColorStop(1,rgba(lerp(14,42,warm),lerp(18,30,warm),lerp(38,46,warm),1));
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+
+  // 星
+  for(i=0;i<stars.length;i++){
+    o=stars[i];
+    var twk=0.4+0.6*Math.abs(Math.sin(elapsed*o.sp+o.tw));
+    ctx.fillStyle=rgba(210,220,244,0.5*twk);
+    ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,6.283);ctx.fill();
+  }
+
+  // 高处淡月（对照：你不必是它）
+  var moonX=W*0.82,moonY=H*0.13;
+  var mg=ctx.createRadialGradient(moonX,moonY,0,moonX,moonY,70);
+  mg.addColorStop(0,rgba(226,230,240,0.6));
+  mg.addColorStop(0.24,rgba(214,220,236,0.28));
+  mg.addColorStop(1,rgba(214,220,236,0));
+  ctx.fillStyle=mg;ctx.beginPath();ctx.arc(moonX,moonY,70,0,6.283);ctx.fill();
+  ctx.fillStyle=rgba(222,226,238,0.75);
+  ctx.beginPath();ctx.arc(moonX,moonY,15,0,6.283);ctx.fill();
+  ctx.fillStyle=rgba(7,10,26,0.5);
+  ctx.beginPath();ctx.arc(moonX-6,moonY-4,13,0,6.283);ctx.fill();
+
+  // 远山
+  for(i=0;i<hills.length;i++){
+    o=hills[i];
+    ctx.fillStyle=rgba(o.col[0],o.col[1],o.col[2],1);
+    ctx.beginPath();ctx.moveTo(0,H);
+    var xx;
+    for(xx=0;xx<=W;xx+=24){
+      ctx.lineTo(xx,o.yb-Math.abs(Math.sin(xx*0.004+o.ph))*o.amp);
+    }
+    ctx.lineTo(W,H);ctx.closePath();ctx.fill();
+  }
+
+  // 草
+  for(i=0;i<grass.length;i++){
+    o=grass[i];
+    var sw=Math.sin(elapsed*0.9+o.ph)*4;
+    ctx.strokeStyle=rgba(o.c[0]+warm*12,o.c[1]+warm*8,o.c[2],0.85);
+    ctx.lineWidth=o.w;
+    ctx.beginPath();ctx.moveTo(o.x,o.y);
+    ctx.quadraticCurveTo(o.x+sw*0.5,o.y-o.h*0.6,o.x+sw,o.y-o.h);
+    ctx.stroke();
+  }
+
+  // 目标
+  for(i=0;i<targets.length;i++)drawTarget(targets[i],now);
+
+  // 涟漪环
+  for(i=0;i<rings.length;i++){
+    o=rings[i];
+    ctx.strokeStyle=rgba(255,226,160,o.a);
+    ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,6.283);ctx.stroke();
+  }
+
+  // 光尘
+  for(i=0;i<dust.length;i++){
+    o=dust[i];
+    ctx.fillStyle=rgba(255,234,170,o.a);
+    ctx.beginPath();ctx.arc(o.x,o.y,1.3,0,6.283);ctx.fill();
+  }
+
+  // 同伴萤火
+  for(i=0;i<mates.length;i++){
+    o=mates[i];
+    var blink=0.5+0.5*Math.abs(Math.sin(elapsed*2.4+o.ph*3));
+    var mgr=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,26);
+    mgr.addColorStop(0,rgba(255,226,150,0.22*blink));
+    mgr.addColorStop(1,rgba(255,226,150,0));
+    ctx.fillStyle=mgr;ctx.beginPath();ctx.arc(o.x,o.y,26,0,6.283);ctx.fill();
+    ctx.fillStyle=rgba(255,238,180,0.55+0.4*blink);
+    ctx.beginPath();ctx.arc(o.x,o.y,2,0,6.283);ctx.fill();
+  }
+
+  // 你的尾迹
+  for(i=0;i<trail.length;i++){
+    o=trail[i];
+    ctx.fillStyle=rgba(255,228,158,o.a*0.35);
+    ctx.beginPath();ctx.arc(o.x,o.y,2.4*(i/trail.length),0,6.283);ctx.fill();
+  }
+
+  // 你的微光圈
+  var self=0.75+0.25*Math.sin(elapsed*3.2)+pulseT*0.7;
+  var fg=ctx.createRadialGradient(px,py,0,px,py,lightR);
+  fg.addColorStop(0,rgba(255,228,150,0.20*self));
+  fg.addColorStop(0.4,rgba(255,222,140,0.08*self));
+  fg.addColorStop(1,rgba(255,222,140,0));
+  ctx.fillStyle=fg;ctx.beginPath();ctx.arc(px,py,lightR,0,6.283);ctx.fill();
+  // 身体
+  ctx.fillStyle=rgba(64,58,50,0.9);
+  ctx.beginPath();ctx.ellipse(px,py-3,2.6,3.4,0,0,6.283);ctx.fill();
+  ctx.fillStyle=rgba(255,238,170,0.85*self);
+  ctx.beginPath();ctx.ellipse(px,py+2.5,2.8,3.8,0,0,6.283);ctx.fill();
+  // 翅
+  var wing=Math.sin(elapsed*26)*0.6;
+  ctx.fillStyle=rgba(210,220,240,0.28);
+  ctx.beginPath();ctx.ellipse(px-3.4,py-4,4.4,1.8,-0.7+wing,0,6.283);ctx.fill();
+  ctx.beginPath();ctx.ellipse(px+3.4,py-4,4.4,1.8,0.7-wing,0,6.283);ctx.fill();
+}
+
+layout();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

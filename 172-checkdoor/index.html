@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>确 · 再确认一下也没关系</title>
+<style>
+  html,body{margin:0;height:100%;background:#e3dccd;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#6a5f4f;}
+  #c{display:block;touch-action:none;}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(120% 120% at 50% 44%,rgba(0,0,0,0) 56%,rgba(70,60,44,.20) 100%);}
+  .hint{position:fixed;left:0;right:0;top:22px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.42;pointer-events:none;transition:opacity 1.4s;z-index:4;}
+  .ctrl{position:fixed;right:14px;top:14px;display:flex;gap:10px;z-index:5;}
+  .ctrl button{width:44px;height:44px;border-radius:13px;font-size:16px;
+    background:rgba(255,252,245,.42);border:1px solid rgba(120,104,72,.24);
+    color:#6a5f4f;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);transition:.25s;}
+  .ctrl button:hover{border-color:rgba(120,104,72,.5);}
+  .mask{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:24px;
+    background:radial-gradient(120% 120% at 50% 40%,#efe9dc 0%,#ddd3bf 100%);
+    transition:opacity 1s ease;}
+  .mask.gone{opacity:0;pointer-events:none;}
+  .mask h1{font-size:26px;font-weight:500;letter-spacing:4px;color:#5d5238;margin:0 0 6px;}
+  .mask .sub{font-size:12px;letter-spacing:3px;color:#90825e;margin-bottom:26px;}
+  .mask .how{font-size:14px;line-height:2;color:#6a5f4a;max-width:440px;white-space:pre-line;
+    background:rgba(255,253,247,.34);border:1px solid rgba(120,104,72,.16);
+    border-radius:16px;padding:22px 24px;margin-bottom:28px;}
+  .mask .start{background:rgba(150,128,86,.6);color:#fffaf0;border:1px solid rgba(120,104,72,.4);
+    border-radius:999px;padding:12px 34px;font-size:15px;letter-spacing:3px;cursor:pointer;
+    transition:.25s;}
+  .mask .start:hover{border-color:rgba(120,104,72,.85);box-shadow:0 0 22px rgba(150,128,86,.3);}
+  .fin{position:fixed;left:50%;top:50%;transform:translate(-50%,-46%) scale(.92);
+    width:min(360px,84vw);background:rgba(252,249,242,.95);backdrop-filter:blur(14px);
+    border:1px solid rgba(120,104,72,.22);border-radius:18px;padding:30px 28px;
+    text-align:center;opacity:0;pointer-events:none;transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1);z-index:8;}
+  .fin.show{opacity:1;transform:translate(-50%,-50%) scale(1);pointer-events:auto;}
+  .fin .ftx{font-size:15px;line-height:2.05;color:#5d5238;white-space:pre-line;}
+  .fin .fbtn{margin-top:22px;background:rgba(150,128,86,.6);color:#fffaf0;
+    border:1px solid rgba(120,104,72,.4);border-radius:999px;padding:10px 26px;
+    font-size:14px;letter-spacing:2px;cursor:pointer;transition:.25s;}
+  .fin .fbtn:hover{border-color:rgba(120,104,72,.85);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+
+<div class="hint" id="hint">点一下门上的把手，再确认一次；不点也行</div>
+
+<div class="ctrl">
+  <button id="mute" title="静音">声</button>
+  <button id="reset" title="重新来过">重来</button>
+</div>
+
+<div class="mask" id="mask">
+  <h1>确 · 再确认一下也没关系</h1>
+  <div class="sub">门锁了，再拧一下</div>
+  <div class="how">别人说「你又检查了一遍」，好像多确认一次是毛病、是放不下。
+
+其实你多看的那些眼，不是不放心这个世界，是想把这件事，安心地放下。
+
+门就在这儿。想确认一下，就点一下门上的把手；不点，看着也行。
+
+（没有要你别检查，你想确认几遍都好。）</div>
+  <button class="start" id="start">开始</button>
+</div>
+
+<div class="fin" id="fin">
+  <div class="ftx">你多确认的那几眼，不是毛病。
+
+你只是想把这件事，轻轻放下。
+
+门开着，光透出来了——
+你已经确认过了，可以走了。</div>
+  <button class="fbtn" id="finClose">再拧一下</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const mask=document.getElementById('mask');
+  const fin=document.getElementById('fin'), finClose=document.getElementById('finClose');
+  const muteBtn=document.getElementById('mute'), resetBtn=document.getElementById('reset'), startBtn=document.getElementById('start');
+
+  let W=0,H=0,DPR=1;
+  const CONFIRM_GAIN=0.075;      // 每次确认，安心值快一点
+  const IDLE_GAIN=0.006;         // 只是看着，也慢慢安心
+  const VINE_N=34;               // 每侧藤蔓点数（上限，天然 capped）
+  const MAX_RIPPLE=24;
+  const COL={
+    warm:'rgba(246,201,132,',
+    vine:'rgba(158,178,108,',
+    ring:'rgba(244,196,128,'
+  };
+
+  let S=null, actx=null, master=null, lastDownT=0;
+
+  function lerp(a,b,t){return a+(b-a)*t;}
+  function ease(p){return p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;}
+  function hexToRgb(h){h=h.replace('#','');return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];}
+  function mixHex(a,b,t){
+    const A=hexToRgb(a),B=hexToRgb(b);
+    return 'rgb('+Math.round(lerp(A[0],B[0],t))+','+Math.round(lerp(A[1],B[1],t))+','+Math.round(lerp(A[2],B[2],t))+')';
+  }
+  function rand(a,b){return a+Math.random()*(b-a);}
+
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+
+  function doorRect(){
+    const m=Math.min(W,H);
+    const dw=m*0.40, dh=m*0.62;
+    const x=(W-dw)/2, y=(H-dh)/2;
+    return {x:x,y:y,w:dw,h:dh,cx:x+dw/2,cy:y+dh/2};
+  }
+
+  // 预生成藤蔓路径（沿门两侧，向上生长），按 calm 揭示
+  let vinePts=[];
+  function buildVines(){
+    vinePts=[];
+    const d=doorRect();
+    for(let s=0;s<2;s++){
+      const side=s===0?-1:1;
+      const arr=[];
+      for(let i=0;i<=VINE_N;i++){
+        const t=i/VINE_N;
+        const y=d.y+d.h*0.96 - t*d.h*0.92;
+        const wob=Math.sin(t*7+s*1.7)*d.w*0.05;
+        const x=d.cx+side*d.w*0.40 + wob + side*d.w*0.03*Math.sin(t*3+s);
+        arr.push({x:x,y:y,t:t});
+      }
+      vinePts.push(arr);
+    }
+  }
+
+  function softReset(){
+    const wasStarted=S?S.started:false;
+    const wasMuted=S?S.muted:false;
+    S={
+      started:wasStarted, ended:false, open:0,
+      calm:0, confirms:0,
+      ripples:[], idle:0, t:0,
+      muted:wasMuted,
+      finT:0,
+      hand:{active:false,t:0}, eggCd:0
+    };
+    buildVines();
+    fin.style.transition='none';
+    fin.classList.remove('show');
+    void fin.offsetWidth;
+    setTimeout(function(){ fin.style.transition=''; },40);
+  }
+
+  function initAudio(){
+    if(actx) return;
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      master=actx.createGain();
+      master.gain.value=S.muted?0:1;
+      master.connect(actx.destination);
+      [98,98*1.5,98*2].forEach((f,idx)=>{
+        const o=actx.createOscillator(), g=actx.createGain();
+        o.type='sine'; o.frequency.value=f*(1+idx*0.002);
+        g.gain.value=0.010; o.connect(g); g.connect(master); o.start();
+      });
+    }catch(e){ actx=null; }
+  }
+
+  function confirmSound(){
+    if(!actx||S.muted) return;
+    const t=actx.currentTime;
+    // 温润的木门「咔」一声
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.setValueAtTime(176,t);
+    o.frequency.exponentialRampToValueAtTime(120,t+0.12);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.13,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.34);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+0.36);
+    // 一声轻轻上扬的叮
+    const o2=actx.createOscillator(), g2=actx.createGain();
+    const base=523+S.confirms*9;
+    o2.type='sine'; o2.frequency.setValueAtTime(base,t+0.04);
+    g2.gain.setValueAtTime(0.0001,t+0.04);
+    g2.gain.exponentialRampToValueAtTime(0.07,t+0.07);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+    o2.connect(g2); g2.connect(master);
+    o2.start(t+0.04); o2.stop(t+1.0);
+  }
+
+  function doConfirm(){
+    if(!S.started || S.ended) return;
+    S.idle=0; S.confirms++;
+    S.calm=Math.min(1,S.calm+CONFIRM_GAIN);
+    const d=doorRect();
+    S.ripples.push({x:d.cx+d.w*0.30,y:d.cy,life:0,max:1.2});
+    if(S.ripples.length>MAX_RIPPLE) S.ripples.shift();
+    confirmSound();
+    if(S.calm>=1 && !S.ended){ S.ended=true; S.finT=0; }
+  }
+
+  function onTap(cx,cy){
+    if(!S.started) return;
+    const d=doorRect();
+    const pad=d.w*0.10;
+    if(cx>=d.x-pad && cx<=d.x+d.w+pad && cy>=d.y-pad && cy<=d.y+d.h+pad){
+      doConfirm();
+    }
+  }
+
+  function update(dt){
+    if(!S) return;
+    if(S.started){
+      S.t+=dt; S.idle+=dt;
+      if(!S.ended) S.calm=Math.min(1,S.calm+IDLE_GAIN*dt);
+      // 闲得久了，门缝里探出一只小手，轻轻敲一下：想确认就来，不急
+      if(S.started && !S.ended){
+        if(S.eggCd>0) S.eggCd-=dt;
+        if(!S.hand.active && S.idle>14 && S.eggCd<=0){
+          S.hand.active=true; S.hand.t=0;
+          setHint('想确认就再来一次，不急');
+        }
+        if(S.hand.active){
+          S.hand.t+=dt;
+          if(S.hand.t>2.4){ S.hand.active=false; S.hand.t=0; S.eggCd=18; }
+        }
+      }
+      if(S.calm>=1 && !S.ended){ S.ended=true; S.finT=0; }
+    }
+    if(S.ended){
+      S.open=Math.min(1,S.open+dt*0.55);
+      S.finT+=dt;
+      if(S.finT>1.0) fin.classList.add('show');
+    }
+    for(let i=S.ripples.length-1;i>=0;i--){
+      const rp=S.ripples[i]; rp.life+=dt;
+      if(rp.life>=rp.max) S.ripples.splice(i,1);
+    }
+  }
+
+  function rr(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  function drawVines(){
+    const reveal=Math.floor(S.calm*VINE_N);
+    for(let s=0;s<vinePts.length;s++){
+      const arr=vinePts[s], side=s===0?-1:1;
+      if(reveal<=0) break;
+      ctx.lineCap='round'; ctx.lineJoin='round';
+      for(let pass=0;pass<2;pass++){
+        ctx.beginPath();
+        let started=false;
+        for(let i=0;i<=reveal && i<arr.length;i++){
+          const p=arr[i];
+          const sway=Math.sin(S.t*1.1+p.t*5+side)*3;
+          const x=p.x+sway, y=p.y;
+          if(!started){ ctx.moveTo(x,y); started=true; } else ctx.lineTo(x,y);
+        }
+        if(pass===0){ ctx.strokeStyle=COL.vine+(0.10)+')'; ctx.lineWidth=5; }
+        else { ctx.strokeStyle=COL.vine+(0.55)+')'; ctx.lineWidth=2; }
+        ctx.stroke();
+      }
+      // 叶子
+      for(let i=4;i<=reveal && i<arr.length;i+=5){
+        const p=arr[i];
+        const sway=Math.sin(S.t*1.1+p.t*5+side)*3;
+        const x=p.x+sway, y=p.y;
+        const gl=ctx.createRadialGradient(x,y,0,x,y,12);
+        gl.addColorStop(0,COL.vine+(0.5)+')');
+        gl.addColorStop(1,COL.vine+'0)');
+        ctx.fillStyle=gl; ctx.beginPath(); ctx.arc(x,y,12,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle=COL.vine+(0.7)+')';
+        ctx.save(); ctx.translate(x,y); ctx.rotate(side*0.6+p.t);
+        ctx.beginPath(); ctx.ellipse(side*7,0,8,4,0,0,Math.PI*2); ctx.fill(); ctx.restore();
+      }
+    }
+  }
+
+  function draw(){
+    const r=S.calm;
+    // 背景：随安心渐渐变暖、变亮（大量留白）
+    const bgTop=mixHex('#e3dccd','#f4ede0',r);
+    const bgBot=mixHex('#d2c8b4','#e9dfca',r);
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,bgTop); g.addColorStop(1,bgBot);
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    const d=doorRect();
+
+    // 地面柔影
+    ctx.fillStyle='rgba(60,48,30,0.12)';
+    ctx.beginPath();
+    ctx.ellipse(d.cx,d.y+d.h+10,d.w*0.52,d.h*0.04,0,0,Math.PI*2);
+    ctx.fill();
+
+    // 门后透出的暖光（开门时变宽）
+    if(r>0.02 || S.open>0){
+      const slitW=(d.w*0.06)+S.open*d.w*0.5;
+      const gl=ctx.createLinearGradient(d.cx-slitW,0,d.cx+slitW,0);
+      gl.addColorStop(0,COL.warm+'0)');
+      gl.addColorStop(0.5,COL.warm+(0.35+0.5*S.open)+')');
+      gl.addColorStop(1,COL.warm+'0)');
+      ctx.fillStyle=gl;
+      ctx.fillRect(d.cx-slitW,d.y,slitW*2,d.h);
+    }
+
+    // 门板
+    const dg=ctx.createLinearGradient(d.x,0,d.x+d.w,0);
+    dg.addColorStop(0,'#b89a76'); dg.addColorStop(0.5,'#caa886'); dg.addColorStop(1,'#a98a66');
+    ctx.save();
+    if(S.open>0){ ctx.globalAlpha=1-S.open*0.35; }
+    rr(d.x,d.y,d.w,d.h,Math.min(22,d.w*0.05));
+    ctx.fillStyle=dg; ctx.fill();
+    // 门板木纹（极淡竖向）
+    ctx.globalAlpha=(S.open>0?1-S.open*0.35:1)*0.10;
+    ctx.strokeStyle='#7d6444'; ctx.lineWidth=1;
+    for(let k=1;k<6;k++){
+      const lx=d.x+d.w*k/6;
+      ctx.beginPath(); ctx.moveTo(lx,d.y+8); ctx.lineTo(lx,d.y+d.h-8); ctx.stroke();
+    }
+    ctx.restore();
+
+    // 门框
+    ctx.globalAlpha=1;
+    ctx.strokeStyle='rgba(95,76,48,0.55)'; ctx.lineWidth=Math.max(3,d.w*0.018);
+    rr(d.x,d.y,d.w,d.h,Math.min(22,d.w*0.05)); ctx.stroke();
+
+    // 中缝漏光（随安心变亮）
+    if(r>0.01){
+      const sg=ctx.createLinearGradient(d.cx-d.w*0.05,0,d.cx+d.w*0.05,0);
+      sg.addColorStop(0,COL.warm+'0)');
+      sg.addColorStop(0.5,COL.warm+(0.15+0.55*r)+')');
+      sg.addColorStop(1,COL.warm+'0)');
+      ctx.fillStyle=sg;
+      ctx.fillRect(d.cx-d.w*0.05,d.y+6,d.w*0.10,d.h-12);
+    }
+
+    // 藤蔓
+    drawVines();
+
+    // 把手（邀请轻点：呼吸般微光）
+    const hx=d.cx+d.w*0.30, hy=d.cy;
+    const pulse=0.5+0.5*Math.sin(S.t*1.8);
+    const halo=ctx.createRadialGradient(hx,hy,0,hx,hy,d.w*0.22);
+    halo.addColorStop(0,COL.warm+(0.18+0.20*pulse)+')');
+    halo.addColorStop(1,COL.warm+'0)');
+    ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(hx,hy,d.w*0.22,0,Math.PI*2); ctx.fill();
+    // 把手底座
+    const hg=ctx.createRadialGradient(hx-3,hy-3,2,hx,hy,d.w*0.05);
+    hg.addColorStop(0,'#f1e3c4'); hg.addColorStop(1,'#9c7e54');
+    ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(hx,hy,d.w*0.045,0,Math.PI*2); ctx.fill();
+
+    // 确认涟漪
+    for(const rp of S.ripples){
+      const k=rp.life/rp.max; if(k>=1) continue;
+      const rr2=d.w*(0.04+k*0.30);
+      ctx.beginPath(); ctx.arc(rp.x,rp.y,rr2,0,Math.PI*2);
+      ctx.strokeStyle=COL.ring+(0.5*(1-k))+')';
+      ctx.lineWidth=2; ctx.stroke();
+    }
+
+    // 闲置彩蛋：门缝探出的小手，轻敲一下
+    if(S.hand.active){
+      const k=S.hand.t;
+      const tap=Math.max(0,Math.sin(k*Math.PI*1.4)); // 进出
+      const hxp=d.cx+ (d.w*0.30) + (1-tap)*d.w*0.10;
+      const hyp=d.cy - d.h*0.10 - tap*d.h*0.02;
+      const fg=ctx.createRadialGradient(hxp,hyp,0,hxp,hyp,26);
+      fg.addColorStop(0,COL.warm+(0.30)+')');
+      fg.addColorStop(1,COL.warm+'0)');
+      ctx.fillStyle=fg; ctx.beginPath(); ctx.arc(hxp,hyp,26,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(232,206,160,0.9)';
+      ctx.beginPath(); ctx.arc(hxp,hyp,11,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  let last=0;
+  function loop(ts){
+    const dt=last?Math.min(0.05,(ts-last)/1000):0;
+    last=ts;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+
+  function setHint(t){ hint.textContent=t; hint.style.opacity=.42;
+    clearTimeout(setHint._t); setHint._t=setTimeout(function(){ hint.style.opacity=0; },4200); }
+
+  cv.addEventListener('pointerdown',function(e){
+    const t=performance.now();
+    if(t-lastDownT<70) return;
+    lastDownT=t;
+    const rect=cv.getBoundingClientRect();
+    onTap(e.clientX-rect.left, e.clientY-rect.top);
+  });
+  window.addEventListener('resize',function(){ resize(); buildVines(); });
+  startBtn.addEventListener('click',function(){
+    initAudio();
+    S.started=true;
+    mask.classList.add('gone');
+    mask.style.pointerEvents='none';
+    setTimeout(function(){ hint.style.opacity='0'; },4200);
+  });
+  resetBtn.addEventListener('click',function(){
+    softReset();
+    hint.style.opacity='0.42';
+    setTimeout(function(){ hint.style.opacity='0'; },3600);
+  });
+  muteBtn.addEventListener('click',function(){
+    if(!S) return;
+    S.muted=!S.muted;
+    if(master) master.gain.value=S.muted?0:1;
+    muteBtn.textContent=S.muted?'默':'声';
+  });
+  finClose.addEventListener('click',function(){ fin.classList.remove('show'); });
+
+  resize(); softReset();
+  requestAnimationFrame(loop);
+
+  globalThis.__G={
+    get S(){return S;},
+    update:update, draw:draw, onTap:onTap,
+    start:function(){ initAudio(); S.started=true; mask.classList.add('gone'); mask.style.pointerEvents='none'; },
+    reset:softReset,
+    confirm:function(){ onTap(W/2,H/2); },
+    calmVal:function(){return S?S.calm:0;}
+  };
+})();
+</script>
+</body></html>

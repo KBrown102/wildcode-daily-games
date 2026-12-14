@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>染 · 一色到底</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#232733;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;position:fixed;inset:0;touch-action:none;}
+  /* 右上角声音开关 */
+  #snd{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;z-index:6;
+    width:40px;height:40px;border-radius:50%;border:none;cursor:pointer;
+    background:rgba(255,255,255,.12);color:#e8e6f0;font-size:18px;line-height:40px;text-align:center;
+    backdrop-filter:blur(4px);}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(120% 120% at 50% 35%,#2e2b3d 0%,#232733 70%);
+    color:#e8e6f0;text-align:center;padding:24px;box-sizing:border-box;
+    transition:opacity .6s ease;}
+  #mask h1{font-size:30px;font-weight:700;letter-spacing:2px;margin:0 0 6px;}
+  #mask .sub{font-size:14px;opacity:.7;margin:0 0 22px;letter-spacing:1px;}
+  #mask .how{font-size:14px;line-height:1.7;opacity:.82;max-width:320px;margin:0 0 26px;}
+  #bStart{appearance:none;border:none;cursor:pointer;padding:13px 40px;border-radius:999px;
+    background:linear-gradient(135deg,#ff8a65,#f48fb1);color:#2a2230;font-size:17px;font-weight:700;
+    box-shadow:0 6px 20px rgba(244,143,177,.35);}
+  /* 过关面板 */
+  #win{position:fixed;inset:0;z-index:7;display:none;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(20,20,30,.55);color:#fff;text-align:center;padding:24px;box-sizing:border-box;}
+  #win .wt{font-size:26px;font-weight:700;margin:0 0 8px;}
+  #win .wm{font-size:15px;opacity:.85;margin:0 0 24px;line-height:1.6;}
+  #win .row{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;}
+  #win button{appearance:none;border:none;cursor:pointer;padding:12px 28px;border-radius:999px;font-size:15px;font-weight:700;}
+  #bNext{background:linear-gradient(135deg,#4fc3f7,#9ccc65);color:#1d2a22;}
+  #bRetry{background:rgba(255,255,255,.16);color:#e8e6f0;}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="snd" aria-label="声音开关">♪</button>
+<div id="mask">
+  <h1>染 · 一色到底</h1>
+  <p class="sub">把整片世界，染成一种颜色</p>
+  <p class="how">点下方任意颜色，左上角那片同色区域就会向外扩散、吞掉相邻同色。<br>把整盘染成同一种颜色，就过关。<br>用的步数越少越好。</p>
+  <button id="bStart">开始</button>
+</div>
+<div id="win">
+  <p class="wt" id="winT">完成！</p>
+  <p class="wm" id="winM"></p>
+  <div class="row">
+    <button id="bNext">下一关</button>
+    <button id="bRetry">重玩本关</button>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var sndBtn = document.getElementById('snd');
+  var mask = document.getElementById('mask');
+  var winPanel = document.getElementById('win');
+  var winT = document.getElementById('winT');
+  var winM = document.getElementById('winM');
+  var bStart = document.getElementById('bStart');
+  var bNext = document.getElementById('bNext');
+  var bRetry = document.getElementById('bRetry');
+
+  var W = 0, H = 0, DPR = 1;
+
+  // 六色调色板（柔和不刺眼，两两可辨）
+  var COL = [
+    [244,143,177], // 粉
+    [255,138,101], // 橙
+    [255,213,79],  // 黄
+    [156,204,101], // 绿
+    [79,195,247],  // 蓝
+    [179,157,219]  // 紫
+  ];
+
+  // 全局共享状态（探针用 getter 暴露）
+  var S = newState();
+  function newState(){
+    return {
+      state:'menu',          // menu | play | win
+      level:1,
+      N:8, K:4, par:9,
+      grid:[],               // 颜色下标
+      disp:[],               // 当前显示 rgb [r,g,b]
+      pop:[],                // 变色弹跳计时 0..1
+      flood:0,               // 当前洪水区颜色
+      region:[],             // 洪水区掩码 0/1
+      moves:0,
+      sound:true,
+      parts:[],              // 过关粒子
+      bgGrad:null,
+      idleT:0, hint:false,
+      lastInteract:0,
+      best: loadBest(),
+      t:0
+    };
+  }
+  function loadBest(){ try{ return parseInt(localStorage.getItem('cf:best')||'0',10)||0; }catch(e){ return 0; } }
+
+  // 布局（每帧现算，geo 供 draw 与 pointer 共用）
+  var geo = {boardX:0,boardY:0,board:0,cell:0,pal:[]};
+  function layout(){
+    var hudH = Math.max(54, H*0.085);
+    var palH = Math.max(64, H*0.10);
+    var avail = Math.min(W - 24, H - hudH - palH - 24);
+    avail = Math.max(120, avail);
+    var board = avail;
+    var cell = board / S.N;
+    var boardX = (W - board) / 2;
+    var boardY = hudH + Math.max(8,(H - hudH - palH - board)/2);
+    var palY = boardY + board + 14;
+    var maxBW = (W - 24) / S.K;
+    var bw = Math.min(maxBW, 92);
+    var bh = Math.min(palH - 14, 58);
+    var gap = 10;
+    var totalW = bw*S.K + gap*(S.K-1);
+    var px = (W - totalW)/2;
+    var pal = [];
+    for(var i=0;i<S.K;i++) pal.push({x:px + i*(bw+gap), y:palY, w:bw, h:bh, c:i});
+    geo.boardX=boardX; geo.boardY=boardY; geo.board=board; geo.cell=cell; geo.pal=pal;
+  }
+
+  // 关卡生成
+  function genLevel(level){
+    var N = 8 + Math.floor((level-1)/3); if(N>14) N=14;
+    var K = 4 + Math.floor((level-1)/2); if(K>6) K=6;
+    var grid = new Array(N*N);
+    for(var i=0;i<grid.length;i++) grid[i] = (Math.random()*K)|0;
+    // 确保未直接通关
+    var fc = grid[0];
+    var allSame = true;
+    for(var j=0;j<grid.length;j++){ if(grid[j]!==fc){ allSame=false; break; } }
+    if(allSame){ grid[grid.length-1] = (fc+1)%K; }
+    S.N=N; S.K=K;
+    S.grid=grid;
+    S.disp = grid.map(function(c){ return COL[c].slice(); });
+    S.pop = new Array(N*N).fill(0);
+    S.flood = fc;
+    S.region = computeRegion();
+    S.moves = 0;
+    S.par = Math.round(N*1.1) + (K-4);
+    S.parts = [];
+    S.hint = false; S.idleT = 0;
+  }
+
+  function computeRegion(){
+    var N=S.N, g=S.grid, fc=S.flood;
+    var mask = new Array(N*N).fill(0);
+    var stack=[0]; mask[0]=1; var cnt=1;
+    while(stack.length){
+      var idx=stack.pop(); var r=(idx/N)|0, c=idx%N;
+      var nb=[];
+      if(r>0) nb.push(idx-N);
+      if(r<N-1) nb.push(idx+N);
+      if(c>0) nb.push(idx-1);
+      if(c<N-1) nb.push(idx+1);
+      for(var k=0;k<nb.length;k++){
+        var ni=nb[k];
+        if(!mask[ni] && g[ni]===fc){ mask[ni]=1; cnt++; stack.push(ni); }
+      }
+    }
+    return mask;
+  }
+
+  function flood(C){
+    if(S.state!=='play') return;
+    if(C===S.flood) return;            // 同色不耗步
+    var N=S.N, g=S.grid, region=S.region;
+    for(var i=0;i<g.length;i++){
+      if(region[i]){ if(g[i]!==C){ g[i]=C; S.pop[i]=1; } }
+    }
+    S.flood=C;
+    // 向外扩张：把与洪水区相邻的同色格并入
+    var changed=true;
+    while(changed){
+      changed=false;
+      for(var j=0;j<g.length;j++){
+        if(region[j]) continue;
+        if(g[j]!==C) continue;
+        var r=(j/N)|0, c=j%N;
+        var touch=false;
+        if(r>0 && region[j-N]) touch=true;
+        else if(r<N-1 && region[j+N]) touch=true;
+        else if(c>0 && region[j-1]) touch=true;
+        else if(c<N-1 && region[j+1]) touch=true;
+        if(touch){ region[j]=1; S.pop[j]=1; changed=true; }
+      }
+    }
+    S.moves++;
+    S.idleT=0; S.hint=false;
+    beep(220 + S.level*18, 0.09, 0.18);
+    var filled=0;
+    for(var m=0;m<region.length;m++) if(region[m]) filled++;
+    if(filled===N*N) win();
+  }
+
+  function win(){
+    S.state='win';
+    var perfect = S.moves<=S.par;
+    if(S.level>S.best){ S.best=S.level; try{ localStorage.setItem('cf:best', String(S.best)); }catch(e){} }
+    // 过关粒子：每格飞起一滴该格颜色
+    spawnBurst();
+    winT.textContent = perfect ? '完美！' : '完成！';
+    winM.innerHTML = '第 '+S.level+' 关 · 用了 <b>'+S.moves+'</b> 步'
+      + (perfect ? '（目标 '+S.par+' 步以内）' : '（目标 '+S.par+' 步）');
+    if(perfect) chordUp();
+    winPanel.style.display='flex';
+    winPanel.style.pointerEvents='auto';
+    beep(perfect?660:440, 0.12, 0.22);
+  }
+
+  function spawnBurst(){
+    var N=S.N, cell=geo.cell, bx=geo.boardX, by=geo.boardY;
+    var parts=[];
+    for(var r=0;r<N;r++) for(var c=0;c<N;c++){
+      var i=r*N+c; if(parts.length>=120) break;
+      var col=S.disp[i];
+      parts.push({x:bx+(c+0.5)*cell, y:by+(r+0.5)*cell,
+        vx:(Math.random()-0.5)*60, vy:-120-Math.random()*120,
+        life:1, col:col.slice()});
+    }
+    S.parts=parts;
+  }
+
+  // 声音（WebAudio 合成）
+  var AC=null;
+  function ac(){ if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } } return AC; }
+  function beep(freq,dur,vol){
+    if(!S.sound) return; var a=ac(); if(!a) return;
+    try{
+      var o=a.createOscillator(), g=a.createGain();
+      o.type='sine'; o.frequency.value=freq;
+      g.gain.value=vol; o.connect(g); g.connect(a.destination);
+      var t=a.currentTime; o.start(t);
+      g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+      o.stop(t+dur+0.02);
+    }catch(e){}
+  }
+  function chordUp(){
+    if(!S.sound) return;
+    [523,659,784,1046].forEach(function(f,i){ setTimeout(function(){ beep(f,0.18,0.16); }, i*70); });
+  }
+
+  // 输入
+  var downX=0,downY=0,lastDownT=0;
+  function pos(e){ var r=cv.getBoundingClientRect();
+    var px=(e.clientX!=null?e.clientX:(e.touches&&e.touches[0]?e.touches[0].clientX:0))-r.left;
+    var py=(e.clientY!=null?e.clientY:(e.touches&&e.touches[0]?e.touches[0].clientY:0))-r.top;
+    return {x:px,y:py}; }
+  function inRect(p,r){ return p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h; }
+  function onDown(e){
+    var now = (typeof performance!=='undefined'?performance.now():Date.now());
+    if(now-lastDownT<70){ return; }   // 防抖
+    lastDownT=now;
+    var p=pos(e);
+    S.idleT=0; S.hint=false;
+    if(S.state==='play'){
+      for(var i=0;i<geo.pal.length;i++){
+        if(inRect(p,geo.pal[i])){ flood(geo.pal[i].c); return; }
+      }
+    }
+  }
+  cv.addEventListener('pointerdown', onDown, {passive:true});
+
+  // 键盘 1..6 选色
+  window.addEventListener('keydown', function(e){
+    if(S.state!=='play') return;
+    var n=parseInt(e.key,10);
+    if(n>=1 && n<=S.K){ flood(n-1); }
+  });
+
+  sndBtn.addEventListener('click', function(){
+    S.sound=!S.sound; sndBtn.textContent=S.sound?'♪':'×'; sndBtn.style.opacity=S.sound?'1':'.5';
+  });
+
+  bStart.addEventListener('click', function(){
+    ac();
+    S.state='play'; S.level=1; genLevel(1);
+    mask.style.opacity='0'; mask.style.pointerEvents='none';
+    setTimeout(function(){ mask.style.display='none'; }, 650);
+  });
+  bNext.addEventListener('click', function(){
+    winPanel.style.display='none'; winPanel.style.pointerEvents='none';
+    S.level++; genLevel(S.level); S.state='play';
+  });
+  bRetry.addEventListener('click', function(){
+    winPanel.style.display='none'; winPanel.style.pointerEvents='none';
+    genLevel(S.level); S.state='play';
+  });
+
+  // 更新
+  function update(dt){
+    S.t+=dt;
+    // 颜色缓动 + 弹跳衰减
+    var k = Math.min(1, dt*12);
+    for(var i=0;i<S.grid.length;i++){
+      var tg=S.disp[i], col=COL[S.grid[i]];
+      tg[0]+=(col[0]-tg[0])*k; tg[1]+=(col[1]-tg[1])*k; tg[2]+=(col[2]-tg[2])*k;
+      if(S.pop[i]>0){ S.pop[i]-=dt*3; if(S.pop[i]<0) S.pop[i]=0; }
+    }
+    // 粒子
+    var ps=S.parts;
+    for(var j=ps.length-1;j>=0;j--){
+      var p=ps[j]; p.vy+=260*dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt*0.8;
+      if(p.life<=0) ps.splice(j,1);
+    }
+    if(ps.length>160) ps.splice(0,ps.length-160);
+    // 闲置彩蛋
+    if(S.state==='play'){
+      S.idleT+=dt;
+      if(S.idleT>16 && !S.hint) S.hint=true;
+      // 闲置太久轻微提示：不自动操作，仅显示呼吸
+    }
+  }
+
+  // 绘制
+  function rr(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+  function draw(){
+    // 首行硬清屏
+    if(!S.bgGrad){ S.bgGrad=ctx.createLinearGradient(0,0,0,H);
+      S.bgGrad.addColorStop(0,'#2e2b3d'); S.bgGrad.addColorStop(1,'#232733'); }
+    ctx.fillStyle=S.bgGrad; ctx.fillRect(0,0,W,H);
+    if(S.state==='menu') return;
+    layout();
+    var N=S.N, cell=geo.cell, bx=geo.boardX, by=geo.boardY;
+    // 棋盘底
+    rr(bx-6,by-6,geo.board+12,geo.board+12,14); ctx.fillStyle='rgba(255,255,255,.05)'; ctx.fill();
+    for(var r=0;r<N;r++) for(var c=0;c<N;c++){
+      var i=r*N+c; var col=S.disp[i];
+      var pad=Math.max(1.5, cell*0.06);
+      var sc=1+S.pop[i]*0.10; var sz=cell*sc;
+      var cx=bx+(c+0.5)*cell, cy=by+(r+0.5)*cell;
+      rr(cx-sz/2+pad, cy-sz/2+pad, sz-pad*2, sz-pad*2, Math.min(10,cell*0.18));
+      ctx.fillStyle='rgb('+(col[0]|0)+','+(col[1]|0)+','+(col[2]|0)+')';
+      ctx.fill();
+    }
+    // 洪水区描边高亮
+    ctx.lineWidth=Math.max(1.5,cell*0.04); ctx.strokeStyle='rgba(255,255,255,.22)';
+    for(var rr2=0;rr2<N;rr2++) for(var cc2=0;cc2<N;cc2++){
+      var ii=rr2*N+cc2; if(!S.region[ii]) continue;
+      var xp=bx+cc2*cell, yp=by+rr2*cell;
+      rr(xp+pad,yp+pad,cell-pad*2,cell-pad*2,Math.min(10,cell*0.18)); ctx.stroke();
+    }
+    // HUD
+    ctx.fillStyle='#e8e6f0'; ctx.textBaseline='middle';
+    ctx.font='600 '+Math.max(16,Math.min(22,H*0.03))+'px system-ui,sans-serif';
+    ctx.textAlign='left';
+    ctx.fillText('第 '+S.level+' 关', 16, Math.max(20,H*0.05));
+    ctx.textAlign='right';
+    ctx.fillText('步数 '+S.moves+' / 目标 '+S.par, W-58, Math.max(20,H*0.05));
+    // 调色板
+    var pal=geo.pal;
+    for(var p=0;p<pal.length;p++){
+      var b=pal[p]; var pulse = (S.hint? 0.5+0.5*Math.sin(S.t*3) : 0);
+      rr(b.x,b.y,b.w,b.h,12);
+      ctx.fillStyle='rgb('+COL[b.c][0]+','+COL[b.c][1]+','+COL[b.c][2]+')';
+      ctx.fill();
+      if(S.hint){ ctx.lineWidth=3; ctx.strokeStyle='rgba(255,255,255,'+(0.25+pulse*0.5)+')'; ctx.stroke(); }
+      if(S.flood===b.c){ ctx.lineWidth=3; ctx.strokeStyle='rgba(255,255,255,.85)';
+        rr(b.x,b.y,b.w,b.h,12); ctx.stroke(); }
+    }
+    // 粒子
+    for(var q=0;q<S.parts.length;q++){
+      var pt=S.parts[q]; ctx.globalAlpha=Math.max(0,pt.life);
+      ctx.fillStyle='rgb('+(pt.col[0]|0)+','+(pt.col[1]|0)+','+(pt.col[2]|0)+')';
+      ctx.beginPath(); ctx.arc(pt.x,pt.y,Math.max(2,cell*0.12),0,7); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+
+  // 主循环
+  var last=0;
+  function loop(ts){
+    var dt = last? Math.min(0.05,(ts-last)/1000) : 0.016; last=ts;
+    if(S.state!=='menu') update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function resize(){
+    DPR=Math.min(2, window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=W*DPR; cv.height=H*DPR; cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    S.bgGrad=null;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  requestAnimationFrame(loop);
+
+  // 探针（测试用 getter）
+  window.__G = {
+    get S(){ return S; },
+    start:function(){ S.state='play'; S.level=1; genLevel(1); mask.style.display='none'; },
+    flood:flood, next:function(){ S.level++; genLevel(S.level); S.state='play'; },
+    retry:function(){ genLevel(S.level); S.state='play'; },
+    genLevel:genLevel, update:update, draw:draw, computeRegion:computeRegion
+  };
+})();
+</script>
+</body>
+</html>

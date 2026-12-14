@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>空气曲棍 · 一击破门</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1320;overflow:hidden;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;touch-action:none;}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;}
+  canvas{background:#0d1320;display:block;border-radius:14px;
+    box-shadow:0 18px 60px rgba(0,0,0,.55);}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script>
+(function(){
+  "use strict";
+  var W = 720, H = 480;          // 逻辑坐标
+  var PR = 30, PU = 13;          // 球拍/球半径
+  var MAXV = 13, MINV = 4.2;     // 球速上下限（逻辑像素/帧@60fps）
+  var AISPEED = 4.7;             // AI 球拍最大移动速度
+  var PTS_TO_WIN = 7;
+  var DPR = Math.max(1, window.devicePixelRatio || 1);
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+
+  // ---------- 状态 ----------
+  var state = 'menu';            // menu | playing | goal | over
+  var score = { p: 0, a: 0 };
+  var goalTimer = 0;
+  var serveDir = 1;              // 发球朝向：+1 向右(玩家得分侧) -1 向左
+  var winner = '';
+  var particles = [];
+  var puckTrail = [];
+  var shake = 0;
+
+  var player = { x: PR + 40, y: H/2, tx: PR + 40, ty: H/2, px: PR+40, py: H/2, vx:0, vy:0 };
+  var ai     = { x: W - 40, y: H/2, py: H/2, vy:0, vx:0 };
+  var puck   = { x: W/2, y: H/2, vx: 0, vy: 0, live: false };
+
+  var soundOn = true;
+  var actx = null;
+  var SCALE = 1, RECT = { left:0, top:0, w:W, h:H };
+
+  // ---------- 工具 ----------
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function hypot(x,y){ return Math.sqrt(x*x+y*y); }
+  function rnd(a,b){ return a + Math.random()*(b-a); }
+
+  // ---------- 声音（WebAudio 五声音阶） ----------
+  var SCALE_NOTE = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33];
+  function ensureAudio(){
+    if (actx || !soundOn) return;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) actx = new AC();
+    } catch(e){ actx = null; }
+  }
+  function tone(freq, dur, vol, type){
+    if (!actx || !soundOn) return;
+    try {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type || 'triangle'; o.frequency.value = freq;
+      var t = actx.currentTime;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol||0.18, t+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.16));
+      o.connect(g); g.connect(actx.destination);
+      o.start(t); o.stop(t+(dur||0.16)+0.02);
+    } catch(e){}
+  }
+  function sndHit(speed){
+    var idx = clamp(Math.floor((speed-MINV)/(MAXV-MINV)*6), 0, 6);
+    tone(SCALE_NOTE[idx], 0.12, 0.16, 'triangle');
+  }
+  function sndWall(){ tone(196.0, 0.07, 0.08, 'sine'); }
+  function sndGoal(){
+    if (!actx || !soundOn) return;
+    var seq = [523.25, 659.25, 783.99, 1046.5];
+    for (var i=0;i<seq.length;i++) (function(f,k){
+      setTimeout(function(){ tone(f, 0.18, 0.16, 'triangle'); }, k*70);
+    })(seq[i], i);
+  }
+
+  // ---------- 布局 / 缩放 ----------
+  function resize(){
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var s = Math.min(vw/W, vh/H) * 0.96;
+    var cw = Math.round(W*s), ch = Math.round(H*s);
+    canvas.style.width = cw+'px'; canvas.style.height = ch+'px';
+    canvas.width = Math.round(cw*DPR); canvas.height = Math.round(ch*DPR);
+    ctx.setTransform(canvas.width/W, 0, 0, canvas.height/H, 0, 0);
+    SCALE = s;
+    RECT = canvas.getBoundingClientRect();
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------- 发球 / 开局 ----------
+  function serve(dir){
+    puck.x = W/2; puck.y = H/2;
+    var ang = rnd(-0.5, 0.5);
+    var sp = 6.2;
+    puck.vx = Math.cos(ang) * sp * dir;
+    puck.vy = Math.sin(ang) * sp;
+    puck.live = true;
+    puckTrail.length = 0;
+  }
+  function startGame(){
+    ensureAudio();
+    score.p = 0; score.a = 0;
+    player.x = player.tx = PR + 40; player.y = player.ty = H/2;
+    ai.y = H/2;
+    particles.length = 0;
+    state = 'playing';
+    serve(Math.random()<0.5 ? 1 : -1);
+  }
+  function resetToMenu(){ state = 'menu'; }
+
+  // ---------- 粒子 ----------
+  function burst(x, y, color, n){
+    for (var i=0;i<n;i++){
+      var a = rnd(0, Math.PI*2), sp = rnd(1.5, 5);
+      particles.push({ x:x, y:y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+        life:1, color:color });
+    }
+  }
+
+  // ---------- 物理 ----------
+  function stepPuck(dtF){
+    var STEPS = 6;
+    for (var s=0; s<STEPS; s++){
+      puck.x += puck.vx * dtF / STEPS;
+      puck.y += puck.vy * dtF / STEPS;
+
+      // 顶/底墙
+      if (puck.y < PU){ puck.y = PU; puck.vy = -puck.vy*0.985; sndWall(); }
+      else if (puck.y > H-PU){ puck.y = H-PU; puck.vy = -puck.vy*0.985; sndWall(); }
+
+      // 玩家球拍
+      collidePaddle(player, 1);
+      // AI 球拍
+      collidePaddle(ai, -1);
+
+      // 进球
+      if (puck.x < -PU){ onGoal('a'); return; }
+      if (puck.x > W+PU){ onGoal('p'); return; }
+    }
+    // 限速
+    var sp = hypot(puck.vx, puck.vy);
+    if (sp > MAXV){ puck.vx *= MAXV/sp; puck.vy *= MAXV/sp; }
+    else if (sp < MINV && sp > 0.001){
+      puck.vx *= MINV/sp; puck.vy *= MINV/sp;
+    }
+    puckTrail.push({ x:puck.x, y:puck.y });
+    if (puckTrail.length > 12) puckTrail.shift();
+  }
+  function collidePaddle(pad, sideSign){
+    var dx = puck.x - pad.x, dy = puck.y - pad.y;
+    var d = hypot(dx, dy);
+    var rs = PU + PR;
+    if (d < rs && d > 0.0001){
+      var nx = dx/d, ny = dy/d;
+      puck.x = pad.x + nx*(rs + 0.5);
+      puck.y = pad.y + ny*(rs + 0.5);
+      var vn = puck.vx*nx + puck.vy*ny;
+      if (vn < 0){ puck.vx -= 2*vn*nx; puck.vy -= 2*vn*ny; }
+      // 球拍运动带速
+      puck.vx += pad.vx * 0.55;
+      puck.vy += pad.vy * 0.55;
+      var sp = hypot(puck.vx, puck.vy);
+      if (sp < 6){ puck.vx = nx*6; puck.vy = ny*6; }
+      sndHit(Math.min(hypot(puck.vx,puck.vy), MAXV));
+      burst(puck.x, puck.y, sideSign>0 ? '#5fe3c8' : '#ff8c6b', 6);
+      shake = Math.min(6, shake + 3);
+    }
+  }
+  function onGoal(who){
+    puck.live = false;
+    if (who === 'p'){ score.p++; burst(W-30, puck.y, '#5fe3c8', 22); }
+    else { score.a++; burst(30, puck.y, '#ff8c6b', 22); }
+    sndGoal();
+    shake = 10;
+    if (score.p >= PTS_TO_WIN || score.a >= PTS_TO_WIN){
+      winner = score.p >= PTS_TO_WIN ? 'p' : 'a';
+      state = 'over';
+    } else {
+      state = 'goal';
+      goalTimer = 42;                // 约 0.7s 停顿
+      serveDir = (who === 'p') ? -1 : 1;  // 发向刚失球的一方
+    }
+  }
+
+  function updateAI(dtF){
+    var target;
+    if (puck.x > W/2 - 30 || puck.vx > 0) target = puck.y + rnd(-12,12);
+    else target = H/2;
+    var diff = target - ai.y;
+    var mv = clamp(diff, -AISPEED*dtF, AISPEED*dtF);
+    ai.py = ai.y;
+    ai.y = clamp(ai.y + mv, PR, H-PR);
+    ai.vy = (ai.y - ai.py);
+  }
+  function updatePlayer(dtF){
+    player.px = player.x; player.py = player.y;
+    // 目标点限制在本方半场
+    var tx = clamp(player.tx, PR, W/2 - PR - 4);
+    var ty = clamp(player.ty, PR, H - PR);
+    // 直接跟随（响应灵敏）
+    player.x = tx; player.y = ty;
+    player.vx = (player.x - player.px);
+    player.vy = (player.y - player.py);
+  }
+
+  function update(dtMs){
+    var dtF = clamp(dtMs/16.667, 0.4, 2);
+    if (state === 'playing'){
+      updatePlayer(dtF);
+      updateAI(dtF);
+      if (puck.live) stepPuck(dtF);
+    } else if (state === 'goal'){
+      updatePlayer(dtF);
+      updateAI(dtF);
+      goalTimer -= dtF;
+      if (goalTimer <= 0){ state = 'playing'; serve(serveDir); }
+    }
+    // 粒子
+    for (var i=particles.length-1;i>=0;i--){
+      var p = particles[i];
+      p.x += p.vx*dtF; p.y += p.vy*dtF; p.vx*=0.94; p.vy*=0.94;
+      p.life -= 0.03*dtF;
+      if (p.life <= 0) particles.splice(i,1);
+    }
+    if (shake > 0) shake = Math.max(0, shake - 0.6*dtF);
+  }
+
+  // ---------- 渲染 ----------
+  function drawTable(){
+    // 背景渐变
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#13203a'); g.addColorStop(1,'#0c1426');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    // 得分区染色
+    ctx.fillStyle = 'rgba(255,140,107,0.10)';
+    ctx.fillRect(0,0,40,H);                       // 左=玩家自家门(失球)
+    ctx.fillStyle = 'rgba(95,227,200,0.10)';
+    ctx.fillRect(W-40,0,40,H);                    // 右=玩家射门区
+
+    // 中线
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 3; ctx.setLineDash([10,12]);
+    ctx.beginPath(); ctx.moveTo(W/2,0); ctx.lineTo(W/2,H); ctx.stroke();
+    ctx.setLineDash([]);
+    // 中圈
+    ctx.beginPath(); ctx.arc(W/2,H/2,58,0,Math.PI*2); ctx.stroke();
+    // 球门弧
+    ctx.strokeStyle = 'rgba(95,227,200,0.5)';
+    ctx.beginPath(); ctx.arc(W,H/2,40,-Math.PI/2,Math.PI/2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,140,107,0.5)';
+    ctx.beginPath(); ctx.arc(0,H/2,40,Math.PI/2,-Math.PI/2); ctx.stroke();
+  }
+  function drawPaddle(p, color){
+    var grd = ctx.createRadialGradient(p.x-PR*0.3, p.y-PR*0.3, 4, p.x, p.y, PR);
+    grd.addColorStop(0,'#ffffff'); grd.addColorStop(0.4,color);
+    grd.addColorStop(1, color.replace(')',',0.6)').replace('rgb','rgba'));
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(p.x,p.y,PR,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath(); ctx.arc(p.x-PR*0.28,p.y-PR*0.28,PR*0.32,0,Math.PI*2); ctx.fill();
+  }
+  function drawPuck(){
+    for (var i=0;i<puckTrail.length;i++){
+      var t = puckTrail[i], a = i/puckTrail.length*0.4;
+      ctx.fillStyle = 'rgba(255,255,255,'+a+')';
+      ctx.beginPath(); ctx.arc(t.x,t.y,PU*0.7,0,Math.PI*2); ctx.fill();
+    }
+    var grd = ctx.createRadialGradient(puck.x-4,puck.y-4,2,puck.x,puck.y,PU);
+    grd.addColorStop(0,'#ffffff'); grd.addColorStop(1,'#cdd6e6');
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(puck.x,puck.y,PU,0,Math.PI*2); ctx.fill();
+  }
+  function drawParticles(){
+    for (var i=0;i<particles.length;i++){
+      var p = particles[i];
+      ctx.globalAlpha = Math.max(0,p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x,p.y,3,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawHUD(){
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = 'bold 34px -apple-system,sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(score.p + '  :  ' + score.a, W/2, 34);
+    ctx.font = '13px -apple-system,sans-serif';
+    ctx.fillStyle = 'rgba(234,242,255,0.55)';
+    ctx.fillText('你          对手', W/2, 60);
+
+    // 静音按钮
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(234,242,255,0.7)';
+    ctx.font = '20px sans-serif';
+    ctx.fillText(soundOn ? '🔊' : '🔇', W-16, 22);
+  }
+  function drawOverlay(){
+    if (state === 'menu'){
+      panel('空气曲棍', '拖动球拍把球打进右侧球门', '先到 ' + PTS_TO_WIN + ' 分获胜 · 点按开始');
+    } else if (state === 'over'){
+      var win = winner === 'p';
+      panel(win ? '你赢了！' : '对手赢了',
+            win ? ('最终 ' + score.p + ' : ' + score.a) : ('最终 ' + score.p + ' : ' + score.a),
+            '点按再来一局');
+    }
+  }
+  function panel(title, sub, hint){
+    ctx.fillStyle = 'rgba(8,12,22,0.62)';
+    ctx.fillRect(0,0,W,H);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = 'bold 46px -apple-system,sans-serif';
+    ctx.fillText(title, W/2, H/2 - 36);
+    ctx.font = '18px -apple-system,sans-serif';
+    ctx.fillStyle = 'rgba(234,242,255,0.8)';
+    ctx.fillText(sub, W/2, H/2 + 8);
+    ctx.fillStyle = 'rgba(95,227,200,0.95)';
+    ctx.font = '16px -apple-system,sans-serif';
+    ctx.fillText(hint, W/2, H/2 + 46);
+  }
+  function render(){
+    ctx.save();
+    if (shake > 0) ctx.translate(rnd(-shake,shake), rnd(-shake,shake));
+    drawTable();
+    drawPuck();
+    drawPaddle(player, 'rgb(95,227,200)');
+    drawPaddle(ai, 'rgb(255,140,107)');
+    drawParticles();
+    ctx.restore();
+    drawHUD();
+    drawOverlay();
+  }
+
+  // ---------- 输入 ----------
+  function toLogical(cx, cy){
+    return {
+      x: (cx - RECT.left) / RECT.width * W,
+      y: (cy - RECT.top) / RECT.height * H
+    };
+  }
+  function inMute(cx, cy){
+    return cx >= RECT.right - 44 && cy <= RECT.top + 44;
+  }
+  function onDown(cx, cy){
+    if (inMute(cx, cy)){ soundOn = !soundOn; if (soundOn) ensureAudio(); return; }
+    if (state === 'menu'){ startGame(); return; }
+    if (state === 'over'){ startGame(); return; }
+    if (state === 'playing' || state === 'goal'){
+      var p = toLogical(cx, cy);
+      player.tx = p.x; player.ty = p.y;
+    }
+  }
+  function onMove(cx, cy){
+    if (state === 'playing' || state === 'goal'){
+      var p = toLogical(cx, cy);
+      player.tx = p.x; player.ty = p.y;
+    }
+  }
+  canvas.addEventListener('pointerdown', function(e){
+    e.preventDefault(); onDown(e.clientX, e.clientY);
+  });
+  canvas.addEventListener('pointermove', function(e){
+    if (e.buttons || e.pointerType === 'touch'){ e.preventDefault(); onMove(e.clientX, e.clientY); }
+  });
+
+  // ---------- 主循环 ----------
+  var last = 0;
+  function loop(ts){
+    if (!last) last = ts;
+    var dt = ts - last; last = ts;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  resize();
+  requestAnimationFrame(loop);
+
+  // ---------- 测试钩子 ----------
+  window.__GAME = {
+    get state(){ return state; },
+    get score(){ return score; },
+    get player(){ return player; },
+    get ai(){ return ai; },
+    get puck(){ return puck; },
+    get soundOn(){ return soundOn; },
+    start: function(){ startGame(); },
+    setPlayer: function(x,y){ player.tx = x; player.ty = y; },
+    tick: function(){ update(16.667); render(); },
+    forceGoal: function(who){ onGoal(who); }
+  };
+})();
+</script>
+</body>
+</html>

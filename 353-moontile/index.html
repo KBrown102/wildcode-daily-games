@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>夜拼 · 一圆月</title>
+<style>
+  :root { --warm: #C4553B; --ink: #e8ecf6; --dim: rgba(220,228,240,0.55); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #05060c; color: var(--ink);
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; overflow: hidden; }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  .hidden { display: none !important; }
+
+  /* 顶部 HUD */
+  #topbar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+  #topbar .title { font-size: 15px; letter-spacing: 2px; font-weight: 600; }
+  #topbar .title small { color: var(--dim); font-weight: 400; letter-spacing: 0; margin-left: 8px; font-size: 11px; }
+  .spacer { flex: 1; }
+  .glass { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 12px; padding: 7px 12px; font-size: 13px; color: var(--ink); backdrop-filter: blur(8px); }
+  .btn { cursor: pointer; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05);
+    color: var(--ink); border-radius: 12px; padding: 8px 14px; font-size: 13px; transition: .15s; user-select: none; }
+  .btn:hover { background: rgba(196,85,59,0.18); border-color: rgba(196,85,59,0.5); }
+  .btn:active { transform: scale(0.96); }
+  .btn:disabled { opacity: 0.35; cursor: default; }
+  .btn.warm { background: rgba(196,85,59,0.22); border-color: rgba(196,85,59,0.55); }
+
+  /* 棋盘 */
+  #stage { flex: 1; position: relative; min-height: 0; }
+  #board { position: absolute; inset: 0; touch-action: none; }
+
+  /* 菜单 / 结算 遮罩 */
+  .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(5,6,12,0.82); backdrop-filter: blur(6px); z-index: 5; }
+  .panel { width: min(92vw, 520px); max-height: 88vh; overflow: auto; background: rgba(20,22,34,0.78);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; padding: 22px; text-align: center; }
+  .panel h1 { margin: 4px 0 2px; font-size: 22px; letter-spacing: 3px; }
+  .panel .sub { color: var(--dim); font-size: 13px; margin-bottom: 16px; line-height: 1.6; }
+  #levelGrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 6px; }
+  .lvl { cursor: pointer; padding: 12px 4px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.04); transition: .15s; }
+  .lvl:hover { background: rgba(196,85,59,0.16); border-color: rgba(196,85,59,0.5); transform: translateY(-2px); }
+  .lvl.locked { opacity: 0.4; cursor: default; }
+  .lvl.locked:hover { transform: none; background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.10); }
+  .lvl .ln { font-size: 20px; font-weight: 700; }
+  .lvl .ls { font-size: 11px; color: var(--dim); margin: 2px 0; }
+  .lvl .lb { font-size: 12px; color: var(--warm); letter-spacing: 1px; }
+  .winStars { font-size: 40px; color: var(--warm); letter-spacing: 6px; margin: 8px 0; }
+  .row { display: flex; gap: 10px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+  .hint { color: var(--dim); font-size: 12px; margin-top: 14px; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar" class="hidden">
+    <div class="title">夜拼 <small id="hudLevel">—</small></div>
+    <div class="spacer"></div>
+    <div class="glass" id="hudMoves">步数 0</div>
+    <div class="glass" id="hudProg">归位 0/9</div>
+    <div class="glass" id="hudBest">最佳 —</div>
+    <button class="btn" id="btnUndo">撤销</button>
+    <button class="btn" id="btnRestart">重开</button>
+    <button class="btn" id="btnMute">🔊</button>
+    <button class="btn" id="btnMenu">菜单</button>
+  </div>
+
+  <div id="stage">
+    <canvas id="board"></canvas>
+  </div>
+
+  <!-- 主菜单 -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>夜拼 · 一圆月</h1>
+      <div class="sub">把散落的夜景一块块滑回原位，让月亮重新圆起来。<br/>没有失败、没有倒计时，只有更少的步数。</div>
+      <div id="levelGrid"></div>
+      <div class="hint">点击同行/同列的方块即可整排滑动 · 方向键也可控制 · 撤销随时回退</div>
+    </div>
+  </div>
+
+  <!-- 结算 -->
+  <div id="win" class="overlay hidden">
+    <div class="panel">
+      <h1>圆了</h1>
+      <div class="winStars" id="winStars">★★★</div>
+      <div class="sub" id="winMoves">用了 0 步</div>
+      <div class="sub" id="winBest">最佳 —</div>
+      <div class="row">
+        <button class="btn warm" id="winNext">下一关</button>
+        <button class="btn" id="winReplay">再拼一次</button>
+        <button class="btn" id="winMenu">回到菜单</button>
+      </div>
+      <div class="hint">碎片散了一地，慢慢拼，月亮就圆了。</div>
+    </div>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>歪 · 那一笔是你写的</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#161213;
+    font-family:"Songti SC","STSong","SimSun","PingFang SC","Microsoft YaHei",system-ui,serif;
+    -webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none}
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+
+  /* ---- CSS 合成层：全屏调色一律走这里，不在 canvas 每帧铺满 ---- */
+  #warm{position:fixed;inset:0;pointer-events:none;mix-blend-mode:soft-light;opacity:0;
+    background:radial-gradient(closest-side at 46% 46%,rgba(255,226,176,.92),rgba(250,204,146,.30) 50%,rgba(240,190,130,0) 80%);
+    transition:opacity 2.2s ease}
+  #glow{position:fixed;inset:0;pointer-events:none;mix-blend-mode:screen;opacity:0;
+    background:radial-gradient(closest-side at 46% 46%,rgba(255,232,196,.30),rgba(246,208,158,.10) 52%,rgba(230,186,132,0) 80%);
+    transition:opacity 2.6s ease}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 48%,rgba(0,0,0,0) 36%,rgba(24,16,12,.42) 74%,rgba(14,9,7,.76) 100%)}
+
+  /* ---- 提示语 ---- */
+  #tip{position:fixed;left:0;right:0;bottom:calc(6.5% + env(safe-area-inset-bottom));
+    text-align:center;color:rgba(232,214,186,.68);font-size:14px;letter-spacing:.12em;
+    pointer-events:none;opacity:0;transition:opacity 1.1s ease;padding:0 24px;line-height:1.95;
+    text-shadow:0 2px 12px rgba(0,0,0,.7)}
+
+  /* ---- 终章 ---- */
+  #fin{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:16px;pointer-events:none;opacity:0;transition:opacity 2.4s ease;
+    background:radial-gradient(ellipse at 50% 50%,rgba(38,28,20,.24),rgba(14,10,8,.78) 78%)}
+  #fin p{margin:0;color:rgba(244,234,216,.9);font-size:17px;letter-spacing:.18em;line-height:2.1;
+    text-shadow:0 2px 18px rgba(0,0,0,.85);padding:0 22px;text-align:center}
+  #fin p:nth-child(3){color:rgba(255,216,166,.95)}
+
+  /* ---- 右上角控制 ---- */
+  #ctl{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    display:flex;gap:8px;z-index:9}
+  #ctl button{background:rgba(38,30,26,.5);border:1px solid rgba(220,196,158,.22);color:rgba(238,224,200,.8);
+    font-size:12px;letter-spacing:.1em;padding:7px 12px;border-radius:14px;cursor:pointer;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font-family:inherit}
+  #ctl button:active{background:rgba(96,74,52,.62)}
+
+  /* ---- 开场 ---- */
+  #mask{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 44%,#2b2119,#100c0a 76%);transition:opacity 1s ease;padding:26px}
+  #mask h1{margin:0 0 4px;color:rgba(248,238,220,.95);font-size:26px;letter-spacing:.3em;font-weight:400}
+  #mask .sub{color:rgba(216,182,136,.56);font-size:12px;letter-spacing:.28em;margin-bottom:24px}
+  #mask .how{color:rgba(234,222,202,.74);font-size:13.5px;line-height:2.2;letter-spacing:.04em;
+    text-align:center;max-width:460px;margin-bottom:28px}
+  #mask .how b{color:rgba(255,206,146,.94);font-weight:400}
+  #bStart{background:transparent;border:1px solid rgba(228,204,164,.42);color:rgba(248,238,220,.92);
+    font-size:14px;letter-spacing:.26em;padding:12px 34px;border-radius:26px;cursor:pointer;font-family:inherit;
+    transition:background .3s ease}
+  #bStart:active{background:rgba(228,204,164,.16)}
+  @media (max-height:530px){#mask .how{font-size:12px;line-height:1.85;margin-bottom:16px}#mask h1{font-size:21px}#mask .sub{margin-bottom:14px}}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="warm"></div>
+<div id="glow"></div>
+<div id="vig"></div>
+<div id="tip"></div>
+<div id="fin"><p>印刷体谁都一样。</p><p>歪的那一笔，才是你写的。</p><p>不好看也没关系，那是你的字。</p></div>
+<div id="ctl"><button id="bSnd">声音</button><button id="bRe">重来</button></div>
+<div id="mask">
+  <h1>歪</h1>
+  <div class="sub">那一笔是你写的</div>
+  <div class="how">
+    纸上有个很淡的「永」字，八笔。<br>
+    <b>按住拖动</b>，顺着写下一笔 —— 不用照着描，歪了也算数。<br>
+    <b>在纸上按住不动</b>，墨会慢慢洇开一团。<br>
+    <b>点右边的砚台</b>可以蘸墨；墨少了写出来是飞白。<br>
+    八笔写完，淡影就撤了，只剩你写的那个字。
+  </div>
+  <button id="bStart">铺纸</button>
+</div>
+<script>
+'use strict';
+/* ================= 顶层声明（跨 handler 共享，必须先声明） ================= */
+let cv=null, ctx=null, W=0, H=0, DPR=1, S=null;
+let mx=0, my=0, downX=0, downY=0, lastDownT=-9999, dragging=false, pressing=false;
+let ink=null, inkc=null, paperSp=null, glowSp=null, softSp=null, spPS=0;
+let AC=null, master=null, sndOn=true, started=false, rubGain=null, rubSrc=null, noiseBuf=null;
+let elTip=null, elFin=null, elWarm=null, elGlow=null, elMask=null;
+let tipTimer=0, lastT=0, rafId=0;
+
+/* ================= 永字八法（齐套八笔） ================= */
+/* p: 二次贝塞尔三点，字格 0..1 坐标；w: 起/中/收 宽度系数；tail: 出锋 */
+const YONG=[
+ {k:'侧',n:'点', p:[[0.500,0.048],[0.548,0.086],[0.592,0.162]], w:[0.30,0.96,0.60], tail:false},
+ {k:'勒',n:'横', p:[[0.322,0.262],[0.418,0.254],[0.508,0.226]], w:[0.76,0.50,0.90], tail:false},
+ {k:'努',n:'竖', p:[[0.508,0.226],[0.526,0.482],[0.506,0.738]], w:[0.90,0.62,0.58], tail:false},
+ {k:'趯',n:'钩', p:[[0.506,0.738],[0.474,0.714],[0.402,0.660]], w:[0.66,0.40,0.10], tail:true },
+ {k:'策',n:'提', p:[[0.312,0.416],[0.392,0.388],[0.474,0.328]], w:[0.86,0.48,0.12], tail:true },
+ {k:'掠',n:'撇', p:[[0.474,0.328],[0.348,0.522],[0.168,0.786]], w:[0.88,0.52,0.10], tail:true },
+ {k:'啄',n:'短撇',p:[[0.602,0.380],[0.562,0.452],[0.520,0.530]], w:[0.82,0.46,0.12], tail:true },
+ {k:'磔',n:'捺', p:[[0.520,0.530],[0.664,0.642],[0.832,0.786]], w:[0.32,0.74,1.00], tail:true }
+];
+/* 八音：五声上行 + 清宫清商清角 */
+const TONE=[261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.25];
+
+/* 每笔两套大白话：写歪了 / 写得稳 */
+const LINE_W=[
+ '第一笔总是最难落。落下了就行。',
+ '横没写平。桌子也不平。',
+ '竖有点斜。它还是立住了。',
+ '钩小了点。够用了。',
+ '这一挑抖了一下。手抖不是错。',
+ '撇拉得有点长。你写得起劲。',
+ '这笔短了。短的也是一笔。',
+ '捺收不住尾。那就让它出去。'
+];
+const LINE_S=[
+ '这一点挺稳。不用每笔都稳。',
+ '横挺平的。可惜没人看见。',
+ '竖立得直。你今天手不抖。',
+ '这钩收得干净。',
+ '挑得挺利索。',
+ '撇拉得挺顺。',
+ '这一笔干脆。',
+ '捺铺开了。挺好。'
+];
+
+/* ================= 小工具 ================= */
+const cl=(v,a,b)=>v<a?a:(v>b?b:v);
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const now=()=>performance.now();
+function qbez(p,t){
+  const u=1-t, a=u*u, b=2*u*t, c=t*t;
+  return [a*p[0][0]+b*p[1][0]+c*p[2][0], a*p[0][1]+b*p[1][1]+c*p[2][1]];
+}
+function wAt(w,t,tail){
+  let v;
+  if(t<0.5){ v=w[0]+(w[1]-w[0])*(t/0.5); }
+  else { v=w[1]+(w[2]-w[1])*((t-0.5)/0.5); }
+  if(tail && t>0.86) v*= (1-(t-0.86)/0.14)*0.9+0.10;
+  return v;
+}
+
+/* ================= 布局：每帧现算，全部归一化 ================= */
+function geo(){
+  const land = W>H;
+  let PS,pcx,pcy,sx,sy,sr;
+  if(land){
+    PS  = Math.min(W*0.52, H*0.80);
+    pcx = W*0.435; pcy = H*0.50;
+    sr  = Math.min(W,H)*0.082;
+    sx  = Math.min(W-sr*1.85, pcx+PS/2+sr*1.75); sy = H*0.56;
+  }else{
+    PS  = Math.min(W*0.86, H*0.585);
+    pcx = W*0.50; pcy = H*0.415;
+    sr  = Math.min(W,H)*0.088;
+    sx  = W*0.735;
+    sy  = Math.min(H-sr*1.9-16, pcy+PS/2+sr*1.55);
+  }
+  const px=pcx-PS/2, py=pcy-PS/2;
+  const gx=px+PS*0.155, gy=py+PS*0.132, gs=PS*0.694;
+  return {land,PS,px,py,pcx,pcy,gx,gy,gs,sx,sy,sr};
+}
+/* 字格坐标 -> 屏幕 */
+function g2s(G,u,v){ return [G.gx+u*G.gs, G.gy+v*G.gs]; }
+/* 屏幕 -> 纸归一化(0..1 of PS) */
+function s2p(G,x,y){ return [(x-G.px)/G.PS, (y-G.py)/G.PS]; }
+/* 纸归一化 -> 屏幕 */
+function p2s(G,u,v){ return [G.px+u*G.PS, G.py+v*G.PS]; }
+
+/* ================= 状态 ================= */
+function mkState(){
+  return {
+    t:0, idle:0, eggCd:0, warm:0, inkAmt:1.0,
+    done:[false,false,false,false,false,false,false,false],
+    hits:[0,0,0,0,0,0,0,0],
+    marks:[],           // 已定稿笔迹（纸归一化）
+    blots:[],           // 墨洇团
+    cur:null,           // 正在写的一笔
+    hold:null,          // 正在洇开的墨团
+    warms:[], ripples:[], breaths:[], motes:[], drip:null,
+    finT:-1, chimeI:0, chimeT:0, guide:1,
+    gfade:[0,0,0,0,0,0,0,0], guideDirty:true, _wo:-1, _go:-1,
+    dipPulse:0, freeCnt:0, dipCnt:0, holdCnt:0,
+    doneCnt:0, ended:false, needRepaint:false
+  };
+}
+
+/* ================= 音频 ================= */
+function initAudio(){
+  if(AC) return;
+  try{
+    const C=window.AudioContext||window.webkitAudioContext; if(!C) return;
+    AC=new C();
+    master=AC.createGain(); master.gain.value=0.85; master.connect(AC.destination);
+    const len=Math.floor(AC.sampleRate*1.4);
+    noiseBuf=AC.createBuffer(1,len,AC.sampleRate);
+    const d=noiseBuf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+    // 持续摩擦声（写字时开大）
+    rubSrc=AC.createBufferSource(); rubSrc.buffer=noiseBuf; rubSrc.loop=true;
+    const bp=AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1500; bp.Q.value=0.85;
+    const hp=AC.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=700;
+    rubGain=AC.createGain(); rubGain.gain.value=0;
+    rubSrc.connect(bp); bp.connect(hp); hp.connect(rubGain); rubGain.connect(master);
+    rubSrc.start();
+    // 环境底噪：极轻的室内静
+    const amb=AC.createBufferSource(); amb.buffer=noiseBuf; amb.loop=true;
+    const lp=AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=260;
+    const ag=AC.createGain(); ag.gain.value=0.012;
+    amb.connect(lp); lp.connect(ag); ag.connect(master); amb.start();
+  }catch(e){ AC=null; }
+}
+function ok(){ return !!(AC && sndOn && master); }
+function tone(f,vol,dur,type){
+  if(!ok()) return;
+  try{
+    const t=AC.currentTime;
+    const o=AC.createOscillator(); o.type=type||'sine'; o.frequency.value=f;
+    const o2=AC.createOscillator(); o2.type='triangle'; o2.frequency.value=f*2.005;
+    const g=AC.createGain(), g2=AC.createGain();
+    const lp=AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1900;
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vol,t+0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    g2.gain.setValueAtTime(0,t); g2.gain.linearRampToValueAtTime(vol*0.22,t+0.004);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+dur*0.45);
+    o.connect(g); o2.connect(g2); g.connect(lp); g2.connect(lp); lp.connect(master);
+    o.start(t); o2.start(t); o.stop(t+dur+0.05); o2.stop(t+dur+0.05);
+  }catch(e){}
+}
+function sDip(){
+  if(!ok()) return;
+  try{
+    const t=AC.currentTime;
+    const s=AC.createBufferSource(); s.buffer=noiseBuf;
+    const lp=AC.createBiquadFilter(); lp.type='lowpass'; lp.frequency.setValueAtTime(900,t);
+    lp.frequency.exponentialRampToValueAtTime(240,t+0.34);
+    const g=AC.createGain();
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.09,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.42);
+    s.connect(lp); lp.connect(g); g.connect(master); s.start(t); s.stop(t+0.5);
+    const o=AC.createOscillator(); o.type='sine';
+    o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(72,t+0.3);
+    const og=AC.createGain();
+    og.gain.setValueAtTime(0,t); og.gain.linearRampToValueAtTime(0.06,t+0.02);
+    og.gain.exponentialRampToValueAtTime(0.0001,t+0.36);
+    o.connect(og); og.connect(master); o.start(t); o.stop(t+0.4);
+  }catch(e){}
+}
+function sSpread(){
+  if(!ok()) return;
+  try{
+    const t=AC.currentTime;
+    const o=AC.createOscillator(); o.type='sine'; o.frequency.value=66;
+    const g=AC.createGain();
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.05,t+0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+2.0);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+2.1);
+  }catch(e){}
+}
+function sChord(){
+  if(!ok()) return;
+  for(let i=0;i<8;i++) setTimeout(()=>tone(TONE[i],0.055,2.6,'sine'), i*30);
+}
+function setRub(v){
+  if(!ok()||!rubGain) return;
+  try{ rubGain.gain.setTargetAtTime(cl(v,0,0.055), AC.currentTime, 0.05); }catch(e){}
+}
+
+/* ================= 预渲染精灵 ================= */
+function mkSprite(size, fn){
+  const c=document.createElement('canvas');
+  c.width=size; c.height=size;
+  const x=c.getContext('2d');
+  if(x) fn(x,size);
+  return c;
+}
+function buildSprites(PS){
+  spPS=PS;
+  // 暖光
+  glowSp=mkSprite(64,(x,s)=>{
+    const g=x.createRadialGradient(s/2,s/2,0,s/2,s/2,s/2);
+    g.addColorStop(0,'rgba(255,224,172,0.95)');
+    g.addColorStop(0.35,'rgba(252,204,144,0.34)');
+    g.addColorStop(1,'rgba(240,186,124,0)');
+    x.fillStyle=g; x.fillRect(0,0,s,s);
+  });
+  // 柔白（呼吸/涟漪用）
+  softSp=mkSprite(48,(x,s)=>{
+    const g=x.createRadialGradient(s/2,s/2,0,s/2,s/2,s/2);
+    g.addColorStop(0,'rgba(255,246,226,0.55)');
+    g.addColorStop(1,'rgba(255,240,214,0)');
+    x.fillStyle=g; x.fillRect(0,0,s,s);
+  });
+  // 宣纸：底色 + 纤维 + 落款印色边
+  const sz=Math.max(64,Math.floor(PS));
+  paperSp=mkSprite(sz,(x,s)=>{
+    const g=x.createLinearGradient(0,0,s*0.4,s);
+    g.addColorStop(0,'#efe6d2'); g.addColorStop(0.5,'#eae0ca'); g.addColorStop(1,'#e3d8c0');
+    x.fillStyle=g; x.fillRect(0,0,s,s);
+    // 纤维
+    for(let i=0;i<Math.floor(s*1.6);i++){
+      const fx=Math.random()*s, fy=Math.random()*s, l=2+Math.random()*13, a=Math.random()*Math.PI;
+      x.strokeStyle='rgba('+(Math.random()<0.5?'168,152,122':'250,246,232')+','+(0.05+Math.random()*0.09).toFixed(3)+')';
+      x.lineWidth=0.6+Math.random()*0.7;
+      x.beginPath(); x.moveTo(fx,fy); x.lineTo(fx+Math.cos(a)*l,fy+Math.sin(a)*l); x.stroke();
+    }
+    // 斑点
+    for(let i=0;i<Math.floor(s*0.22);i++){
+      const fx=Math.random()*s, fy=Math.random()*s, r=0.6+Math.random()*2.2;
+      x.fillStyle='rgba(150,132,102,'+(0.02+Math.random()*0.05).toFixed(3)+')';
+      x.beginPath(); x.arc(fx,fy,r,0,6.2832); x.fill();
+    }
+    // 四边微暗（纸边压痕）
+    const eg=x.createRadialGradient(s/2,s/2,s*0.30,s/2,s/2,s*0.76);
+    eg.addColorStop(0,'rgba(120,100,72,0)'); eg.addColorStop(1,'rgba(120,100,72,0.13)');
+    x.fillStyle=eg; x.fillRect(0,0,s,s);
+  });
+}
+
+/* ================= 墨层（离屏，纸大小） ================= */
+function buildInk(PS){
+  const w=Math.max(8,Math.floor(PS*DPR));
+  ink=document.createElement('canvas'); ink.width=w; ink.height=w;
+  inkc=ink.getContext('2d');
+  if(inkc){ inkc.setTransform(DPR,0,0,DPR,0,0); inkc.lineCap='round'; inkc.lineJoin='round'; }
+  repaintInk(PS);
+}
+function paintMark(c,m,PS){
+  const P=m.pts; if(!P||P.length<2) return;
+  for(let i=1;i<P.length;i++){
+    const a=P[i-1], b=P[i];
+    const al=(a.a+b.a)*0.5;
+    if(al<=0.025) continue;
+    const w=Math.max(0.7,(a.w+b.w)*0.5*PS);
+    c.strokeStyle='rgba(30,26,24,'+al.toFixed(3)+')';
+    c.lineWidth=w;
+    c.beginPath(); c.moveTo(a.u*PS,a.v*PS); c.lineTo(b.u*PS,b.v*PS); c.stroke();
+  }
+}
+function paintBlot(c,b,PS){
+  const x=b.u*PS, y=b.v*PS, r=Math.max(1,b.r*PS);
+  const g=c.createRadialGradient(x,y,0,x,y,r);
+  g.addColorStop(0,'rgba(28,24,22,'+(b.a*0.86).toFixed(3)+')');
+  g.addColorStop(0.55,'rgba(32,28,25,'+(b.a*0.42).toFixed(3)+')');
+  g.addColorStop(1,'rgba(40,34,30,0)');
+  c.fillStyle=g; c.beginPath(); c.arc(x,y,r,0,6.2832); c.fill();
+}
+function repaintInk(PS){
+  if(!inkc) return;
+  inkc.clearRect(0,0,PS,PS);
+  for(let i=0;i<S.blots.length;i++) paintBlot(inkc,S.blots[i],PS);
+  for(let i=0;i<S.marks.length;i++) paintMark(inkc,S.marks[i],PS);
+}
+
+/* ================= resize ================= */
+function resize(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  const G=geo();
+  buildSprites(G.PS);
+  buildInk(G.PS);
+  // 浮尘按新尺寸重建
+  S.motes.length=0;
+  for(let i=0;i<40;i++) S.motes.push({x:Math.random()*W,y:Math.random()*H,r:rnd(0.5,1.7),
+    vx:rnd(-5,5),vy:rnd(-7,-1),a:rnd(0.05,0.20),ph:Math.random()*6.28});
+}
+
+/* ================= 提示语 ================= */
+function tip(txt,dur){
+  if(!elTip) return;
+  elTip.textContent=txt;
+  elTip.style.opacity='1';
+  tipTimer=dur||3.4;
+}
+
+/* ================= 粒子 ================= */
+function addWarm(x,y,n,sp){
+  for(let i=0;i<n;i++){
+    if(S.warms.length>=64) S.warms.shift();
+    const a=Math.random()*6.2832, v=rnd(14,52)*(sp||1);
+    S.warms.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-12,life:0,max:rnd(0.9,2.0),r:rnd(1.6,4.6)});
+  }
+}
+function addRipple(x,y,rmax,col){
+  if(S.ripples.length>=12) S.ripples.shift();
+  S.ripples.push({x,y,life:0,max:rnd(1.5,2.2),rmax:rmax||120,col:col||'232,206,164'});
+}
+function addBreath(x,y){
+  if(S.breaths.length>=8) S.breaths.shift();
+  S.breaths.push({x,y,life:0,max:2.8});
+}
+
+/* ================= 落笔 / 运笔 / 收笔 ================= */
+function inPaper(G,x,y){
+  const m=G.PS*0.012;
+  return x>=G.px-m && x<=G.px+G.PS+m && y>=G.py-m && y<=G.py+G.PS+m;
+}
+function onInkstone(G,x,y){
+  const dx=(x-G.sx)/(G.sr*1.3), dy=(y-G.sy)/(G.sr*1.05);
+  return dx*dx+dy*dy<=1.4;
+}
+function paintSeg(c,a,b,PS){
+  const al=(a.a+b.a)*0.5;
+  if(al<=0.025) return;
+  c.strokeStyle='rgba(30,26,24,'+al.toFixed(3)+')';
+  c.lineWidth=Math.max(0.7,(a.w+b.w)*0.5*PS);
+  c.beginPath(); c.moveTo(a.u*PS,a.v*PS); c.lineTo(b.u*PS,b.v*PS); c.stroke();
+}
+function dip(){
+  S.inkAmt=1.0; S.dipCnt++; S.dipPulse=1;
+  const G=geo();
+  addWarm(G.sx,G.sy-G.sr*0.22,6,0.6);
+  addRipple(G.sx,G.sy,G.sr*2.6,'214,190,150');
+  sDip();
+  tip('蘸满了。');
+}
+function startStroke(x,y){
+  const G=geo();
+  const p=s2p(G,x,y);
+  S.cur={pts:[{u:p[0],v:p[1],w:0.0012,a:0}], lx:x, ly:y, lt:now(), len:0};
+}
+function pushPoint(x,y){
+  if(!S.cur) return;
+  const G=geo();
+  const dx=x-S.cur.lx, dy=y-S.cur.ly;
+  const d=Math.hypot(dx,dy);
+  if(d<1.6) return;
+  const t=now(), dt=Math.max(8,t-S.cur.lt)/1000;
+  const spd=d/dt;                                   // px/s
+  const k=cl(1-(spd-90)/1500, 0.26, 1.0);           // 慢=粗 快=细
+  let w=(G.PS*0.052)*k/G.PS;                        // 归一化宽
+  S.inkAmt=cl(S.inkAmt - d/(G.PS*3.4), 0, 1);
+  let a=cl(0.20+0.80*S.inkAmt, 0.08, 0.95);
+  if(S.inkAmt<0.30){                                // 飞白
+    const pk=(0.30-S.inkAmt)/0.30*0.58;
+    if(Math.random()<pk) a=0;
+    w*=0.80+0.20*(S.inkAmt/0.30);
+  }
+  const p=s2p(G,x,y);
+  const prev=S.cur.pts[S.cur.pts.length-1];
+  const np={u:p[0],v:p[1],w:w,a:a};
+  S.cur.pts.push(np);
+  if(inkc) paintSeg(inkc,prev,np,G.PS);             // 即时落到墨层
+  S.cur.len+=d; S.cur.lx=x; S.cur.ly=y; S.cur.lt=t;
+  setRub(cl(0.010+spd/26000,0,0.05));
+  if(Math.random()<0.13) addWarm(x,y,1,0.4);
+}
+/* 收笔：匹配最接近的一笔（起点+终点距离），不强制笔顺 */
+function endStroke(){
+  if(!S.cur) return;
+  const G=geo(), C=S.cur; S.cur=null; setRub(0);
+  S.marks.push({pts:C.pts});                        // 供 resize 重绘
+  if(S.marks.length>60) { S.marks.shift(); S.needRepaint=true; }
+  if(C.pts.length<3 || C.len < G.PS*0.035) return;
+  const s0=p2s(G,C.pts[0].u,C.pts[0].v);
+  const s1=p2s(G,C.pts[C.pts.length-1].u,C.pts[C.pts.length-1].v);
+  let best=-1, bd=1e9;
+  for(let i=0;i<8;i++){
+    const q=YONG[i].p;
+    const a=g2s(G,q[0][0],q[0][1]), b=g2s(G,q[2][0],q[2][1]);
+    const d=Math.hypot(s0[0]-a[0],s0[1]-a[1])+Math.hypot(s1[0]-b[0],s1[1]-b[1]);
+    if(d<bd){ bd=d; best=i; }
+  }
+  if(best<0 || bd>G.gs*0.62){
+    S.freeCnt++;
+    if(S.freeCnt<=2) tip('随便画也算。纸是你的。');
+    return;
+  }
+  // 偏离度（只用于挑哪句话，不显示、不计分）
+  let dev=0, cnt=0;
+  for(let t=0;t<=1.0001;t+=0.1){
+    const gp=qbez(YONG[best].p,t), gs2=g2s(G,gp[0],gp[1]);
+    let mn=1e9;
+    for(let j=0;j<C.pts.length;j++){
+      const sp=p2s(G,C.pts[j].u,C.pts[j].v);
+      const dd=Math.hypot(sp[0]-gs2[0],sp[1]-gs2[1]);
+      if(dd<mn) mn=dd;
+    }
+    dev+=mn; cnt++;
+  }
+  dev=dev/Math.max(1,cnt)/G.gs;
+  const again=S.done[best];
+  S.done[best]=true; S.hits[best]++;
+  S.doneCnt=0; for(let i=0;i<8;i++) if(S.done[i]) S.doneCnt++;
+  S.warm=cl(S.doneCnt/8,0,1);
+  S.guideDirty=true;
+  tone(TONE[best], 0.13, 1.4, 'sine');
+  const mid=qbez(YONG[best].p,0.5), ms=g2s(G,mid[0],mid[1]);
+  addWarm(ms[0],ms[1],9,1.0);
+  addRipple(ms[0],ms[1],G.gs*0.42);
+  if(again) tip('又写了一遍。重的地方是你多用了力。');
+  else if(S.inkAmt<0.22) tip('墨不够了，这笔是飞白。飞白也好看。');
+  else tip(dev>0.055 ? LINE_W[best] : LINE_S[best]);
+  if(S.doneCnt>=8 && S.finT<0) S.finT=0;
+}
+/* 按住不动：墨洇开 */
+function startHold(x,y){
+  const G=geo();
+  const p=s2p(G,x,y);
+  S.hold={u:p[0],v:p[1],r:0.004,a:0,t:0,x:x,y:y,snd:false};
+}
+function endHold(){
+  if(!S.hold) return;
+  const G=geo(), h=S.hold; S.hold=null;
+  if(h.t<0.42) return;
+  const b={u:h.u,v:h.v,r:h.r,a:h.a};
+  S.blots.push(b);
+  S.holdCnt++;
+  if(S.blots.length>26){ S.blots.shift(); S.needRepaint=true; }
+  else if(inkc) paintBlot(inkc,b,G.PS);
+  if(S.holdCnt<=2) tip('墨洇开了。那一团，是你停下的证据。');
+}
+/* 键盘/测试：自动写第 i 笔（带手抖） */
+function autoStroke(i,wob){
+  const G=geo(); if(i<0||i>7) return;
+  const q=YONG[i].p, k=(wob===undefined?1:wob);
+  const N=26;
+  const a0=g2s(G,q[0][0],q[0][1]);
+  startStroke(a0[0],a0[1]);
+  for(let s=1;s<=N;s++){
+    const t=s/N, gp=qbez(q,t), sp=g2s(G,gp[0],gp[1]);
+    const wx=Math.sin(t*11+i)*G.gs*0.015*k, wy=Math.cos(t*9+i*2)*G.gs*0.015*k;
+    if(S.cur) S.cur.lt=now()-24;
+    pushPoint(sp[0]+wx, sp[1]+wy);
+  }
+  endStroke();
+}
+
+/* ================= 重来 ================= */
+function restart(){
+  const oldSnd=sndOn;
+  S=mkState(); sndOn=oldSnd;
+  const rs=(el,tr)=>{ if(!el) return; el.style.transition='none'; el.style.opacity='0';
+    setTimeout(()=>{ if(el) el.style.transition=tr; },40); };
+  rs(elFin,'opacity 2.4s ease'); rs(elWarm,'opacity 2.2s ease'); rs(elGlow,'opacity 2.6s ease');
+  if(elTip) elTip.style.opacity='0';
+  tipTimer=0; dragging=false; pressing=false; setRub(0);
+  resize();
+  tip('纸铺好了。哪一笔先写都行。',4.2);
+}
+
+/* ================= 指针 ================= */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  return [ (e.clientX||0)-r.left, (e.clientY||0)-r.top ];
+}
+function onDown(e){
+  if(e.preventDefault) e.preventDefault();
+  const t=now();
+  if(t-lastDownT<70) return;
+  lastDownT=t;
+  const p=pos(e); mx=p[0]; my=p[1]; downX=mx; downY=my;
+  dragging=false; pressing=true;
+  S.idle=0;
+  const G=geo();
+  if(onInkstone(G,mx,my)){ pressing=false; dip(); return; }
+  if(inPaper(G,mx,my)){ startStroke(mx,my); startHold(mx,my); }
+}
+function onMove(e){
+  if(e.preventDefault) e.preventDefault();
+  const p=pos(e); mx=p[0]; my=p[1];
+  if(!pressing) return;
+  if(!dragging && Math.hypot(mx-downX,my-downY)>8){ dragging=true; S.hold=null; }
+  if(dragging){ S.idle=0; pushPoint(mx,my); }
+}
+function onUp(e){
+  if(e && e.preventDefault) e.preventDefault();
+  if(!pressing){ dragging=false; return; }
+  pressing=false;
+  if(dragging) endStroke();
+  else { endHold(); S.cur=null; setRub(0); }
+  dragging=false; S.idle=0;
+}
+function onKey(e){
+  const k=e.key;
+  if(k===' '){ if(e.preventDefault) e.preventDefault(); S.idle=0; dip(); return; }
+  if(k>='1'&&k<='8'){ S.idle=0; autoStroke(parseInt(k,10)-1,1); return; }
+  if(k==='r'||k==='R') restart();
+}
+
+/* ================= 范字淡影（离屏，按需重建） ================= */
+let guideSp=null, guidePS=0;
+function buildGuide(G){
+  const sz=Math.max(8,Math.floor(G.PS*DPR));
+  if(!guideSp || guideSp.width!==sz){ guideSp=document.createElement('canvas'); guideSp.width=sz; guideSp.height=sz; }
+  const c=guideSp.getContext('2d'); if(!c) return;
+  c.setTransform(DPR,0,0,DPR,0,0);
+  c.clearRect(0,0,G.PS,G.PS);
+  c.lineCap='round'; c.lineJoin='round';
+  const ox=G.gx-G.px, oy=G.gy-G.py;
+  for(let i=0;i<8;i++){
+    const al=(1-S.gfade[i])*0.30;
+    if(al<=0.012) continue;
+    const q=YONG[i].p, ww=YONG[i].w, N=20;
+    let pv=null;
+    for(let s=0;s<=N;s++){
+      const t=s/N, gp=qbez(q,t);
+      const x=ox+gp[0]*G.gs, y=oy+gp[1]*G.gs;
+      const w=Math.max(0.9, wAt(ww,t,YONG[i].tail)*G.PS*0.052);
+      if(pv){
+        c.strokeStyle='rgba(126,110,86,'+al.toFixed(3)+')';
+        c.lineWidth=(pv.w+w)*0.5;
+        c.beginPath(); c.moveTo(pv.x,pv.y); c.lineTo(x,y); c.stroke();
+      }
+      pv={x:x,y:y,w:w};
+    }
+  }
+  guidePS=G.PS;
+}
+
+/* ================= 更新 ================= */
+function update(dt){
+  if(dt>0.05) dt=0.05;
+  const G=geo();
+  S.t+=dt; S.idle+=dt;
+  if(S.eggCd>0) S.eggCd-=dt;
+  if(S.dipPulse>0) S.dipPulse=Math.max(0,S.dipPulse-dt*1.1);
+
+  // 范字：写过的那一笔，淡影慢慢撤
+  for(let i=0;i<8;i++){
+    const tgt=S.done[i]?1:0;
+    if(Math.abs(S.gfade[i]-tgt)>0.0015){
+      const nv=S.gfade[i]+(tgt-S.gfade[i])*Math.min(1,dt*1.5);
+      if(Math.abs(nv-S.gfade[i])>0.012) S.guideDirty=true;
+      S.gfade[i]=nv;
+    }
+  }
+
+  // 按住不动 -> 墨洇
+  if(S.hold && pressing && !dragging){
+    S.hold.t+=dt;
+    if(S.hold.t>0.24){
+      S.hold.r=Math.min(0.075, S.hold.r+dt*0.017);
+      S.hold.a=Math.min(0.62, S.hold.a+dt*0.42);
+      S.inkAmt=cl(S.inkAmt-dt*0.055,0,1);
+      if(!S.hold.snd){ S.hold.snd=true; sSpread(); }
+      if(Math.random()<dt*3.0) addRipple(S.hold.x,S.hold.y,G.PS*0.16,'196,176,142');
+      if(Math.random()<dt*1.6) addBreath(S.hold.x,S.hold.y);
+    }
+  } else if(!pressing && S.hold){ endHold(); }
+  if(!pressing) setRub(0);
+
+  // 粒子
+  for(let i=S.warms.length-1;i>=0;i--){
+    const p=S.warms[i]; p.life+=dt;
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=22*dt; p.vx*=0.985; p.vy*=0.985;
+    if(p.life>=p.max) S.warms.splice(i,1);
+  }
+  for(let i=S.ripples.length-1;i>=0;i--){ S.ripples[i].life+=dt; if(S.ripples[i].life>=S.ripples[i].max) S.ripples.splice(i,1); }
+  for(let i=S.breaths.length-1;i>=0;i--){ S.breaths[i].life+=dt; if(S.breaths[i].life>=S.breaths[i].max) S.breaths.splice(i,1); }
+  for(let i=0;i<S.motes.length;i++){
+    const m=S.motes[i]; m.ph+=dt*0.7;
+    m.x+=(m.vx+Math.sin(m.ph)*5)*dt; m.y+=m.vy*dt;
+    if(m.y<-12){ m.y=H+10; m.x=Math.random()*W; }
+    if(m.x<-12) m.x=W+10; if(m.x>W+12) m.x=-10;
+  }
+
+  // 闲置彩蛋：一滴墨从笔尖落到纸上（自动触发不清 idle 之外的逻辑）
+  if(!S.drip && S.idle>=16 && S.eggCd<=0 && S.finT<0){
+    const bx=G.sx+G.sr*1.15, by=G.sy-G.sr*0.95;
+    const tx=G.px+rnd(0.18,0.82)*G.PS, ty=G.py+rnd(0.18,0.82)*G.PS;
+    S.drip={x:bx,y:by,x0:bx,y0:by,tx:tx,ty:ty,k:0,land:0,r:0,a:0};
+    S.eggCd=26; S.idle=0;
+  }
+  if(S.drip){
+    const d=S.drip;
+    if(d.k<1){
+      d.k=Math.min(1,d.k+dt*0.62);
+      const e=d.k*d.k;
+      d.x=d.x0+(d.tx-d.x0)*d.k;
+      d.y=d.y0+(d.ty-d.y0)*e - Math.sin(d.k*3.14159)*G.PS*0.05;
+      if(d.k>=1){ sSpread(); addRipple(d.tx,d.ty,G.PS*0.2,'190,170,138'); }
+    }else{
+      d.land+=dt;
+      d.r=Math.min(0.055, d.r+dt*0.024);
+      d.a=Math.min(0.5, d.a+dt*0.42);
+      if(d.land>2.6){
+        const p=s2p(G,d.tx,d.ty);
+        const b={u:p[0],v:p[1],r:d.r,a:d.a};
+        S.blots.push(b);
+        if(S.blots.length>26){ S.blots.shift(); S.needRepaint=true; }
+        else if(inkc) paintBlot(inkc,b,G.PS);
+        S.drip=null;
+      }
+    }
+  }
+
+  // 终章
+  if(S.finT>=0){
+    S.finT+=dt;
+    if(S.finT>1.0) S.guide=Math.max(0,S.guide-dt*0.5);
+    if(S.finT>2.0){
+      S.chimeT+=dt;
+      if(S.chimeI<8 && S.chimeT>=0.27){
+        S.chimeT=0;
+        const q=YONG[S.chimeI].p, mid=qbez(q,0.5), ms=g2s(G,mid[0],mid[1]);
+        tone(TONE[S.chimeI],0.10,2.2,'sine');
+        addWarm(ms[0],ms[1],7,0.8); addRipple(ms[0],ms[1],G.gs*0.34);
+        S.chimeI++;
+      }
+    }
+    if(S.finT>4.5 && !S.ended){
+      S.ended=true;
+      sChord();
+      if(elFin) elFin.style.opacity='1';
+      if(elGlow) elGlow.style.opacity='0.52';
+      if(elTip){ elTip.style.opacity='0'; tipTimer=0; }
+    }
+  }
+
+  // 暖度 -> CSS 合成层（只在变化时写 style）
+  const wo=Math.round((0.06+0.40*S.warm)*100)/100;
+  if(!S.ended && wo!==S._wo){ S._wo=wo; if(elWarm) elWarm.style.opacity=String(wo); }
+
+  // 提示语淡出
+  if(tipTimer>0){ tipTimer-=dt; if(tipTimer<=0 && elTip) elTip.style.opacity='0'; }
+
+  if(S.needRepaint){ S.needRepaint=false; repaintInk(G.PS); }
+  if(S.guideDirty || guidePS!==G.PS){ S.guideDirty=false; buildGuide(G); }
+}
+
+/* ================= 绘制 ================= */
+function rr(c,x,y,w,h,r){
+  c.beginPath();
+  c.moveTo(x+r,y); c.lineTo(x+w-r,y); c.quadraticCurveTo(x+w,y,x+w,y+r);
+  c.lineTo(x+w,y+h-r); c.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  c.lineTo(x+r,y+h); c.quadraticCurveTo(x,y+h,x,y+h-r);
+  c.lineTo(x,y+r); c.quadraticCurveTo(x,y,x+r,y);
+  c.closePath();
+}
+function drawInkstone(G){
+  const c=ctx, x=G.sx, y=G.sy, r=G.sr;
+  c.save();
+  // 影
+  c.fillStyle='rgba(0,0,0,0.34)';
+  c.beginPath(); c.ellipse(x+r*0.10,y+r*0.30,r*1.34,r*0.96,0,0,6.2832); c.fill();
+  // 石身
+  const g=c.createLinearGradient(x-r,y-r,x+r,y+r);
+  g.addColorStop(0,'#4a423c'); g.addColorStop(0.5,'#3a332e'); g.addColorStop(1,'#2b2521');
+  c.fillStyle=g;
+  c.beginPath(); c.ellipse(x,y,r*1.26,r*0.90,0,0,6.2832); c.fill();
+  // 墨池
+  const lv=0.30+0.52*S.inkAmt;
+  const pg=c.createRadialGradient(x-r*0.16,y-r*0.16,r*0.05,x,y,r*0.86);
+  pg.addColorStop(0,'rgba(26,22,20,'+(0.55+0.42*S.inkAmt).toFixed(3)+')');
+  pg.addColorStop(1,'rgba(12,10,9,'+(0.72+0.26*S.inkAmt).toFixed(3)+')');
+  c.fillStyle=pg;
+  c.beginPath(); c.ellipse(x,y,r*0.92,r*0.62,0,0,6.2832); c.fill();
+  // 墨面反光
+  c.fillStyle='rgba(226,214,190,'+(0.05+0.14*lv+0.10*S.dipPulse).toFixed(3)+')';
+  c.beginPath(); c.ellipse(x-r*0.26,y-r*0.20,r*0.34,r*0.13,-0.34,0,6.2832); c.fill();
+  // 石缘高光
+  c.strokeStyle='rgba(206,188,156,0.16)'; c.lineWidth=Math.max(1,r*0.045);
+  c.beginPath(); c.ellipse(x,y,r*1.26,r*0.90,0,0,6.2832); c.stroke();
+  // 墨少了：砚台轻轻呼吸提示
+  if(S.inkAmt<0.26 && S.finT<0){
+    const pu=0.10+0.10*Math.sin(S.t*2.1);
+    c.strokeStyle='rgba(238,206,150,'+pu.toFixed(3)+')'; c.lineWidth=Math.max(1,r*0.05);
+    c.beginPath(); c.ellipse(x,y,r*(1.42+0.06*Math.sin(S.t*2.1)),r*(1.02+0.05*Math.sin(S.t*2.1)),0,0,6.2832); c.stroke();
+  }
+  c.restore();
+  // 笔（斜搁在砚台右侧）
+  const bx=x+r*1.15, by=y-r*0.95, L=r*2.5, ang=-1.02;
+  const ex=bx+Math.cos(ang)*L, ey=by+Math.sin(ang)*L;
+  c.save();
+  c.lineCap='round';
+  c.strokeStyle='rgba(0,0,0,0.30)'; c.lineWidth=Math.max(2,r*0.20);
+  c.beginPath(); c.moveTo(bx+2,by+3); c.lineTo(ex+2,ey+3); c.stroke();
+  const bg=c.createLinearGradient(bx,by,ex,ey);
+  bg.addColorStop(0,'#6f5a3c'); bg.addColorStop(0.6,'#8c7350'); bg.addColorStop(1,'#a68a60');
+  c.strokeStyle=bg; c.lineWidth=Math.max(2,r*0.155);
+  c.beginPath(); c.moveTo(bx,by); c.lineTo(ex,ey); c.stroke();
+  // 笔头（墨量决定黑度）
+  const hx=bx-Math.cos(ang)*r*0.30, hy=by-Math.sin(ang)*r*0.30;
+  const tg=c.createLinearGradient(hx,hy,bx+Math.cos(ang)*r*0.62,by+Math.sin(ang)*r*0.62);
+  tg.addColorStop(0,'rgba(24,20,18,'+(0.32+0.62*S.inkAmt).toFixed(3)+')');
+  tg.addColorStop(1,'rgba(96,84,70,'+(0.30+0.30*S.inkAmt).toFixed(3)+')');
+  c.strokeStyle=tg; c.lineWidth=Math.max(2,r*0.21);
+  c.beginPath(); c.moveTo(hx,hy); c.lineTo(bx+Math.cos(ang)*r*0.58,by+Math.sin(ang)*r*0.58); c.stroke();
+  c.strokeStyle='rgba(20,17,15,'+(0.26+0.60*S.inkAmt).toFixed(3)+')'; c.lineWidth=Math.max(1,r*0.075);
+  c.beginPath(); c.moveTo(hx-Math.cos(ang)*r*0.20,hy-Math.sin(ang)*r*0.20); c.lineTo(hx,hy); c.stroke();
+  c.restore();
+}
+function draw(){
+  const c=ctx, G=geo();
+  // 硬清屏：案面
+  c.fillStyle='#1d1715'; c.fillRect(0,0,W,H);
+  // 案面木纹（几条，很淡）
+  c.save(); c.globalAlpha=0.5;
+  for(let i=0;i<5;i++){
+    const yy=H*(0.10+i*0.20)+Math.sin(i*2.1)*8;
+    c.strokeStyle='rgba(96,72,52,0.07)'; c.lineWidth=H*0.035;
+    c.beginPath(); c.moveTo(-20,yy); c.lineTo(W+20,yy+Math.sin(i)*10); c.stroke();
+  }
+  c.restore();
+
+  // 纸（影 + 纸面）
+  c.save();
+  c.fillStyle='rgba(0,0,0,0.42)';
+  rr(c,G.px+G.PS*0.012,G.py+G.PS*0.020,G.PS,G.PS,G.PS*0.012); c.fill();
+  if(paperSp) c.drawImage(paperSp,G.px,G.py,G.PS,G.PS);
+  else { c.fillStyle='#eae0ca'; c.fillRect(G.px,G.py,G.PS,G.PS); }
+  c.restore();
+
+  // 纸内内容裁剪
+  c.save();
+  rr(c,G.px,G.py,G.PS,G.PS,G.PS*0.008); c.clip();
+
+  // 范字淡影
+  if(guideSp && S.guide>0.01){
+    c.save(); c.globalAlpha=S.guide;
+    c.drawImage(guideSp,G.px,G.py,G.PS,G.PS);
+    c.restore();
+  }
+  // 墨层
+  if(ink) c.drawImage(ink,G.px,G.py,G.PS,G.PS);
+
+  // 正在洇开的墨团
+  if(S.hold && S.hold.t>0.24){
+    const x=G.px+S.hold.u*G.PS, y=G.py+S.hold.v*G.PS, r=Math.max(1,S.hold.r*G.PS);
+    const g=c.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,'rgba(28,24,22,'+(S.hold.a*0.86).toFixed(3)+')');
+    g.addColorStop(0.55,'rgba(32,28,25,'+(S.hold.a*0.42).toFixed(3)+')');
+    g.addColorStop(1,'rgba(40,34,30,0)');
+    c.fillStyle=g; c.beginPath(); c.arc(x,y,r,0,6.2832); c.fill();
+  }
+  // 彩蛋墨滴落地后的洇团
+  if(S.drip && S.drip.k>=1){
+    const d=S.drip, r=Math.max(1,d.r*G.PS);
+    const g=c.createRadialGradient(d.tx,d.ty,0,d.tx,d.ty,r);
+    g.addColorStop(0,'rgba(28,24,22,'+(d.a*0.84).toFixed(3)+')');
+    g.addColorStop(1,'rgba(40,34,30,0)');
+    c.fillStyle=g; c.beginPath(); c.arc(d.tx,d.ty,r,0,6.2832); c.fill();
+  }
+
+  // 起笔点提示（未写的那几笔）
+  if(S.finT<0){
+    for(let i=0;i<8;i++){
+      if(S.done[i]) continue;
+      const q=YONG[i].p, sp=g2s(G,q[0][0],q[0][1]);
+      const ph=Math.sin(S.t*1.5-i*0.55)*0.5+0.5;
+      const r=G.gs*(0.020+0.012*ph);
+      c.strokeStyle='rgba(196,152,96,'+(0.14+0.16*ph).toFixed(3)+')';
+      c.lineWidth=Math.max(1,G.gs*0.006);
+      c.beginPath(); c.arc(sp[0],sp[1],r,0,6.2832); c.stroke();
+      c.fillStyle='rgba(206,164,104,'+(0.10+0.12*ph).toFixed(3)+')';
+      c.beginPath(); c.arc(sp[0],sp[1],G.gs*0.0055,0,6.2832); c.fill();
+    }
+  }
+  c.restore();
+
+  // 涟漪 / 呼吸
+  c.save();
+  for(let i=0;i<S.ripples.length;i++){
+    const r=S.ripples[i], k=r.life/r.max;
+    if(k>=1) continue;
+    c.strokeStyle='rgba('+r.col+','+((1-k)*0.26).toFixed(3)+')';
+    c.lineWidth=Math.max(0.8,1.6*(1-k));
+    c.beginPath(); c.arc(r.x,r.y,r.rmax*(0.10+k*0.90),0,6.2832); c.stroke();
+  }
+  for(let i=0;i<S.breaths.length;i++){
+    const b=S.breaths[i], k=b.life/b.max;
+    if(k>=1) continue;
+    const rr2=Math.min(W,H)*(0.02+k*0.16);
+    c.strokeStyle='rgba(236,216,180,'+((1-k)*0.10).toFixed(3)+')';
+    c.lineWidth=1;
+    c.beginPath(); c.arc(b.x,b.y,rr2,0,6.2832); c.stroke();
+  }
+  c.restore();
+
+  // 暖屑 + 浮尘（lighter）
+  c.save(); c.globalCompositeOperation='lighter';
+  if(glowSp){
+    for(let i=0;i<S.warms.length;i++){
+      const p=S.warms[i], k=p.life/p.max;
+      if(k>=1) continue;
+      const a=(1-k)*(1-k)*0.62, sz=p.r*(2.4+k*3.6)*2;
+      c.globalAlpha=a;
+      c.drawImage(glowSp,p.x-sz/2,p.y-sz/2,sz,sz);
+    }
+  }
+  c.globalAlpha=1;
+  if(softSp){
+    for(let i=0;i<S.motes.length;i++){
+      const m=S.motes[i], sz=m.r*7;
+      c.globalAlpha=m.a*(0.6+0.4*Math.sin(m.ph));
+      c.drawImage(softSp,m.x-sz/2,m.y-sz/2,sz,sz);
+    }
+  }
+  c.restore();
+
+  // 彩蛋墨滴（飞行中）
+  if(S.drip && S.drip.k<1){
+    const d=S.drip;
+    c.save();
+    c.fillStyle='rgba(24,20,18,0.86)';
+    c.beginPath(); c.ellipse(d.x,d.y,G.sr*0.115,G.sr*0.155,0,0,6.2832); c.fill();
+    c.restore();
+  }
+
+  // 砚台与笔
+  drawInkstone(G);
+}
+
+/* ================= 主循环 ================= */
+function loop(ts){
+  rafId=requestAnimationFrame(loop);
+  if(!lastT) lastT=ts;
+  const dt=Math.min(0.05,(ts-lastT)/1000);
+  lastT=ts;
+  update(dt);
+  draw();
+}
+
+/* ================= 初始化 ================= */
+function boot(){
+  cv=document.getElementById('cv');
+  ctx=cv.getContext('2d');
+  elTip=document.getElementById('tip');
+  elFin=document.getElementById('fin');
+  elWarm=document.getElementById('warm');
+  elGlow=document.getElementById('glow');
+  elMask=document.getElementById('mask');
+  S=mkState();
+  resize();
+  window.addEventListener('resize',resize);
+  window.addEventListener('orientationchange',()=>setTimeout(resize,220));
+  cv.addEventListener('pointerdown',onDown,{passive:false});
+  window.addEventListener('pointermove',onMove,{passive:false});
+  window.addEventListener('pointerup',onUp,{passive:false});
+  window.addEventListener('pointercancel',onUp,{passive:false});
+  window.addEventListener('keydown',onKey);
+  const bSnd=document.getElementById('bSnd');
+  const bRe=document.getElementById('bRe');
+  if(bSnd) bSnd.addEventListener('click',()=>{ sndOn=!sndOn; bSnd.textContent=sndOn?'声音':'静音'; if(!sndOn) setRub(0); });
+  if(bRe) bRe.addEventListener('click',restart);
+  const bStart=document.getElementById('bStart');
+  if(bStart) bStart.addEventListener('click',()=>{
+    initAudio();
+    if(AC && AC.state==='suspended'){ try{AC.resume();}catch(e){} }
+    started=true;
+    if(elMask){ elMask.style.opacity='0'; elMask.style.pointerEvents='none';
+      setTimeout(()=>{ if(elMask) elMask.style.display='none'; },1050); }
+    tip('纸铺好了。哪一笔先写都行。',4.6);
+  });
+  rafId=requestAnimationFrame(loop);
+}
+
+/* 探针（S 必须用 getter，restart 会重赋） */
+globalThis.__G={
+  get S(){return S;}, get W(){return W;}, get H(){return H;},
+  get started(){return started;}, get dragging(){return dragging;}, get pressing(){return pressing;},
+  YONG:YONG, geo:geo, dip:dip, autoStroke:autoStroke, restart:restart,
+  update:update, draw:draw, resize:resize, g2s:g2s, s2p:s2p, p2s:p2s,
+  onDown:onDown, onMove:onMove, onUp:onUp, tip:tip
+};
+
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot);
+else boot();
+
+</script>
+</body>
+</html>

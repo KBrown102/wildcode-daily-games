@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>息 · 同频</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#070b12; }
+  #stage { position:fixed; inset:0; touch-action:none; display:block; }
+  .ui { position:fixed; z-index:5; color:#cfe0e8; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; -webkit-user-select:none; user-select:none; pointer-events:none; }
+  #count { top:22px; left:0; right:0; text-align:center; font-size:13px; letter-spacing:.22em; color:#7f96a6; opacity:.85; }
+  #count b { color:#d8ead0; font-weight:500; }
+  #guideText { bottom:88px; left:0; right:0; text-align:center; font-size:15px; letter-spacing:.3em; color:#9fb4c2; opacity:0; transition:opacity 1.2s ease; }
+  #poem { bottom:118px; left:0; right:0; text-align:center; font-size:14px; letter-spacing:.14em; line-height:2; color:#c9d8cf; opacity:0; transition:opacity 2.6s ease; padding:0 24px; }
+  #hint { bottom:46px; left:0; right:0; text-align:center; font-size:12.5px; letter-spacing:.12em; color:#5f7484; opacity:.9; transition:opacity 1.4s ease; padding:0 24px; }
+  #snd { position:fixed; right:16px; top:16px; z-index:6; width:38px; height:38px; border-radius:50%; border:1px solid rgba(150,180,200,.22); background:rgba(20,30,42,.4); color:#8fa6b6; font-size:16px; line-height:36px; text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; transition:opacity .4s; }
+  #snd:active { transform:scale(.94); }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="count" class="ui">一起呼吸 · <b id="n">0</b> 次</div>
+<div id="guideText" class="ui">跟我一起</div>
+<div id="poem" class="ui"></div>
+<div id="hint" class="ui">按住 · 慢慢吸气　　松开 · 轻轻呼出</div>
+<div id="snd" title="声音">♪</div>
+<script>
+(function(){
+  "use strict";
+  var cv = document.getElementById('stage');
+  var ctx = cv.getContext('2d');
+  var W=0,H=0,DPR=1;
+  function rgba(r,g,b,a){ return 'rgba('+ (r|0) +','+ (g|0) +','+ (b|0) +','+ a +')'; }
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- state ----
+  var holding = false;          // 玩家是否按住（吸气）
+  var b = 0;                    // 呼吸膨胀值 0..1
+  var vb = 0;                   // 用于平滑
+  var phaseUp = false;          // 记录是否完成过一次吸满，用于计数
+  var breaths = 0;
+  var calm = 0;                 // 缓慢上升的平静弧线 0..1
+  var t = 0;                    // 全局时间(秒)
+  var ripples = [];
+  var motes = [];               // 上浮暖尘
+  var jellies = [];
+  var guideOn = false;
+
+  var cx = function(){ return W/2; };
+  var cy = function(){ return H*0.46; };
+
+  // 引导节律：吸4s - 停1.5s - 呼6s（仅作视觉引导环，不强制）
+  var IN=4.0, HOLD=1.5, OUT=6.0, CYC=IN+HOLD+OUT;
+  function guideValue(){
+    var p = (t % CYC);
+    if(p < IN) return ease(p/IN);            // 0->1
+    if(p < IN+HOLD) return 1;                 // 保持
+    return 1 - ease((p-IN-HOLD)/OUT);         // 1->0
+  }
+  function ease(x){ return x<0.5 ? 2*x*x : 1-Math.pow(-2*x+2,2)/2; }
+
+  // ---- audio (lazy, default off) ----
+  var actx=null, master=null, sndOn=false;
+  function ensureAudio(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value = 0.0; master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function tone(freq, dur, up){
+    if(!sndOn||!actx) return;
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    var lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=900;
+    o.connect(lp); lp.connect(g); g.connect(master);
+    var now=actx.currentTime;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.10, now+0.4);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+dur);
+    if(up){ o.frequency.setValueAtTime(freq, now); o.frequency.exponentialRampToValueAtTime(freq*1.16, now+dur*0.9); }
+    else { o.frequency.setValueAtTime(freq, now); o.frequency.exponentialRampToValueAtTime(freq*0.86, now+dur*0.9); }
+    o.start(now); o.stop(now+dur+0.05);
+  }
+  var sndBtn = document.getElementById('snd');
+  sndBtn.addEventListener('click', function(){
+    ensureAudio();
+    sndOn = !sndOn;
+    if(actx && actx.state==='suspended') actx.resume();
+    if(master) master.gain.setTargetAtTime(sndOn?0.9:0.0, actx?actx.currentTime:0, 0.2);
+    sndBtn.textContent = sndOn ? '♫' : '♪';
+    sndBtn.style.color = sndOn ? '#d8ead0' : '#8fa6b6';
+  });
+
+  // ---- pointer ----
+  function down(e){
+    holding = true;
+    if(!actx){ ensureAudio(); if(actx&&actx.state==='suspended') actx.resume(); }
+    if(!guideOn){ guideOn=true; document.getElementById('guideText').style.opacity='0.8'; }
+    tone(196, 2.0, true);
+    hideHintSoon();
+  }
+  function up(e){
+    if(holding){
+      // 一次呼气结束若曾吸得够满，记一次呼吸
+      if(phaseUp){ breaths++; document.getElementById('n').textContent = breaths; phaseUp=false; spawnBreathReward(); }
+      ripples.push({x:cx(), y:cy(), r: 30+b*140, max: 60+b*260, a:0.5, life:1});
+      tone(147, 2.4, false);
+    }
+    holding = false;
+  }
+  cv.addEventListener('pointerdown', down);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+
+  var hintEl = document.getElementById('hint');
+  var hintHidden=false;
+  function hideHintSoon(){ if(hintHidden) return; hintHidden=true; setTimeout(function(){ hintEl.style.opacity='0'; }, 4200); }
+
+  function spawnBreathReward(){
+    for(var i=0;i<5;i++){
+      motes.push({ x: cx()+(Math.random()-0.5)*90, y: cy()+40, vy: -(0.25+Math.random()*0.5), a: 0.6, r: 1+Math.random()*2, hue: 1 });
+    }
+    // 呼吸够多，召唤陪伴水母
+    if(breaths===3 || (breaths>3 && jellies.length<3 && breaths%4===0)){
+      addJelly();
+    }
+  }
+  function addJelly(){
+    var side = Math.random()<0.5?-1:1;
+    jellies.push({
+      x: cx()+side*(W*0.28+Math.random()*W*0.1),
+      y: cy()+(Math.random()-0.3)*H*0.28,
+      tx: cx()+side*(W*0.20+Math.random()*W*0.06),
+      ty: cy()+(Math.random()-0.2)*H*0.24,
+      s: 0.8+Math.random()*0.5,
+      ph: Math.random()*Math.PI*2,
+      drift: Math.random()*Math.PI*2,
+      hue: Math.random()*0.5,
+      born: 0
+    });
+  }
+
+  // ---- update ----
+  function update(dt){
+    t += dt;
+    // 目标膨胀值
+    var target = holding ? 1 : 0;
+    // 吸气略慢，呼气更慢更柔
+    var k = holding ? 0.9 : 0.55;
+    b += (target - b) * Math.min(1, k*dt);
+    if(b>0.86) phaseUp = true;
+
+    // 平静弧线：呼吸越多 & 停留越久越平静
+    var wantCalm = Math.min(1, breaths/10);
+    calm += (wantCalm - calm) * Math.min(1, 0.4*dt);
+
+    // ripples
+    for(var i=ripples.length-1;i>=0;i--){
+      var rp=ripples[i];
+      rp.r += (rp.max-rp.r)*Math.min(1,2.2*dt);
+      rp.life -= dt*0.55; rp.a = Math.max(0, rp.life*0.5);
+      if(rp.life<=0) ripples.splice(i,1);
+    }
+    // motes
+    for(var j=motes.length-1;j>=0;j--){
+      var m=motes[j];
+      m.y += m.vy; m.x += Math.sin((t+m.y)*0.02)*0.2; m.a -= dt*0.18;
+      if(m.a<=0) motes.splice(j,1);
+    }
+    // jellies
+    for(var q=0;q<jellies.length;q++){
+      var J=jellies[q];
+      J.born = Math.min(1, J.born + dt*0.5);
+      J.drift += dt*0.6;
+      J.tx += Math.sin(J.drift*0.5)*0.15;
+      J.ty += Math.cos(J.drift*0.4)*0.12;
+      J.x += (J.tx - J.x)*Math.min(1,0.5*dt);
+      J.y += (J.ty - J.y)*Math.min(1,0.5*dt);
+      J.ph += dt*1.2;
+    }
+
+    // poem
+    if(breaths>=6){ document.getElementById('poem').style.opacity='0.92'; document.getElementById('poem').textContent='不必想通什么，先和我一起，好好呼吸一次。'; }
+    // 引导文字随节律切换
+    if(guideOn){
+      var g=guideValue(), p=(t%CYC);
+      var gt = document.getElementById('guideText');
+      if(p<IN) gt.textContent='吸　气';
+      else if(p<IN+HOLD) gt.textContent='停　一　下';
+      else gt.textContent='呼　气';
+      gt.style.opacity = String(0.35 + 0.4*Math.max(g,1-g));
+    }
+  }
+
+  // ---- draw ----
+  function draw(){
+    var w=W,h=H, X=cx(), Y=cy();
+    // 背景：深靛渐暖
+    var warm = calm;
+    var g = ctx.createLinearGradient(0,0,0,h);
+    g.addColorStop(0, rgba(9+warm*10, 14+warm*8, 24+warm*6, 1));
+    g.addColorStop(0.55, rgba(10+warm*14, 18+warm*12, 30+warm*8, 1));
+    g.addColorStop(1, rgba(6+warm*10, 10+warm*8, 18+warm*8, 1));
+    ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+
+    // 远处极淡光雾
+    var fog=ctx.createRadialGradient(X,Y,0,X,Y,Math.max(w,h)*0.7);
+    fog.addColorStop(0, rgba(60+warm*40, 90+warm*40, 110+warm*30, 0.10+warm*0.06));
+    fog.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=fog; ctx.fillRect(0,0,w,h);
+
+    // 星点
+    ctx.save();
+    for(var s=0;s<40;s++){
+      var sx=(s*97.13)%w, sy=(s*57.31)%(h*0.7);
+      var tw=0.3+0.3*Math.sin(t*0.8+s);
+      ctx.fillStyle=rgba(200,220,235, 0.06+tw*0.06);
+      ctx.fillRect(sx,sy,1.4,1.4);
+    }
+    ctx.restore();
+
+    // 水母（在光球之下）
+    for(var q=0;q<jellies.length;q++) drawJelly(jellies[q]);
+
+    // 涟漪
+    ctx.save();
+    for(var i=0;i<ripples.length;i++){
+      var rp=ripples[i];
+      ctx.strokeStyle=rgba(150,200,215, rp.a*0.6);
+      ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(rp.x,rp.y,rp.r,0,Math.PI*2); ctx.stroke();
+    }
+    ctx.restore();
+
+    // 引导环
+    if(guideOn){
+      var gv=guideValue();
+      var gr = 70 + gv*Math.min(w,h)*0.20;
+      ctx.save();
+      ctx.strokeStyle=rgba(150,180,200, 0.10+0.10*gv);
+      ctx.lineWidth=1.2;
+      ctx.setLineDash([4,10]);
+      ctx.beginPath(); ctx.arc(X,Y,gr,0,Math.PI*2); ctx.stroke();
+      ctx.restore();
+    }
+
+    // 呼吸光球
+    var base = Math.min(w,h);
+    var R = base*(0.10 + b*0.20);
+    var pulse = 1 + 0.02*Math.sin(t*2.2);
+    R *= pulse;
+    // 外辉光
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    var glow=ctx.createRadialGradient(X,Y,0,X,Y,R*2.6);
+    var gi = 0.5 + b*0.5;
+    glow.addColorStop(0, rgba(210,235,220, 0.20*gi));
+    glow.addColorStop(0.35, rgba(120+warm*40,180,175, 0.14*gi));
+    glow.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(X,Y,R*2.6,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    // 球体
+    var core=ctx.createRadialGradient(X-R*0.25,Y-R*0.28,R*0.1,X,Y,R);
+    core.addColorStop(0, rgba(238,248,240, 0.95));
+    core.addColorStop(0.5, rgba(170,215,205, 0.7+b*0.2));
+    core.addColorStop(1, rgba(90,140,150, 0.28));
+    ctx.fillStyle=core; ctx.beginPath(); ctx.arc(X,Y,R,0,Math.PI*2); ctx.fill();
+    // 内呼吸环
+    ctx.strokeStyle=rgba(235,248,240, 0.18+b*0.2);
+    ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.arc(X,Y,R*0.82,0,Math.PI*2); ctx.stroke();
+
+    // 暖尘
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    for(var m2=0;m2<motes.length;m2++){
+      var mm=motes[m2];
+      ctx.fillStyle=rgba(240,225,180, mm.a);
+      ctx.beginPath(); ctx.arc(mm.x,mm.y,mm.r,0,Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawJelly(J){
+    var pulseB = 0.5 + 0.5*Math.sin(J.ph);       // 自身节律
+    var syncB = b;                                // 跟随玩家呼吸
+    var infl = 0.55*pulseB + 0.45*syncB;
+    var s=J.s*(0.7+0.4*J.born);
+    var bw = (34+infl*20)*s, bh=(30+infl*16)*s;
+    var X=J.x, Y=J.y, a=0.42*J.born;
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    // 伞体辉光
+    var gl=ctx.createRadialGradient(X,Y,0,X,Y,bw*1.8);
+    gl.addColorStop(0, rgba(120,200,210, 0.22*a*2));
+    gl.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=gl; ctx.beginPath(); ctx.arc(X,Y,bw*1.8,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    ctx.save();
+    // 伞盖
+    var cap=ctx.createLinearGradient(X,Y-bh,X,Y+bh*0.4);
+    cap.addColorStop(0, rgba(200,230,235, a+0.2));
+    cap.addColorStop(1, rgba(110,170,185, a*0.5));
+    ctx.fillStyle=cap;
+    ctx.beginPath();
+    ctx.ellipse(X,Y,bw,bh,0,Math.PI,0);
+    ctx.quadraticCurveTo(X+bw*0.5, Y+bh*0.35, X, Y+bh*0.18);
+    ctx.quadraticCurveTo(X-bw*0.5, Y+bh*0.35, X-bw, Y);
+    ctx.closePath(); ctx.fill();
+    // 触须
+    ctx.strokeStyle=rgba(180,220,225, a*0.7);
+    ctx.lineWidth=1.1;
+    for(var k=-2;k<=2;k++){
+      var ox=X+k*bw*0.28;
+      ctx.beginPath(); ctx.moveTo(ox, Y+bh*0.15);
+      var len=(30+infl*24)*s;
+      ctx.quadraticCurveTo(ox+Math.sin(J.ph+k)*8, Y+bh*0.15+len*0.6, ox+Math.sin(J.ph*1.3+k)*10, Y+bh*0.15+len);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---- loop ----
+  var last=performance.now();
+  function frame(now){
+    var dt=Math.min(0.05,(now-last)/1000); last=now;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>字息 · Breathline</title>
+<style>
+  :root{
+    --paper:#F4EFE3; --paper2:#EAE0CE; --paper3:#DED2BB;
+    --ink:#2E3B33; --ink2:#5C6B5E; --dim:#93A08F;
+    --green:#5E7D52; --green2:#7C9B6B; --green-lt:#BFD0AE;
+    --zhu:#C4553B; --zhu-lt:#E08C72; --gold:#C9A24B;
+    --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    --serif:"Songti SC","STSong","SimSun","Noto Serif CJK SC",serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--paper2);
+    font-family:var(--sans);color:var(--ink);user-select:none;-webkit-user-select:none;
+    -webkit-user-select:none;touch-action:manipulation;}
+
+  /* ---------- 纸面背景 ---------- */
+  #paper{position:fixed;inset:0;z-index:0;overflow:hidden;
+    background:
+      radial-gradient(130% 100% at 50% -10%, #FBF7EC 0%, var(--paper) 42%, var(--paper2) 100%);}
+  #paper::before{content:"";position:absolute;inset:0;opacity:.5;
+    background-image:
+      repeating-linear-gradient(0deg,rgba(94,125,82,.045) 0 1px,transparent 1px 4px),
+      repeating-linear-gradient(90deg,rgba(94,125,82,.035) 0 1px,transparent 1px 5px);}
+  #paper::after{content:"";position:absolute;inset:-20%;
+    background:radial-gradient(closest-side,rgba(94,125,82,.10),transparent 70%) repeat;
+    background-size:180px 180px;opacity:.5;}
+  .grass{position:absolute;bottom:-6px;width:2px;transform-origin:bottom center;
+    background:linear-gradient(180deg,var(--green2),var(--green));border-radius:2px 2px 0 0;
+    opacity:.32;animation:sway 4.5s ease-in-out infinite alternate;}
+  @keyframes sway{from{transform:rotate(-7deg);}to{transform:rotate(7deg);}}
+  .petal{position:absolute;top:-24px;width:9px;height:9px;border-radius:70% 30% 70% 30%;
+    background:var(--zhu-lt);opacity:.55;animation:fall linear infinite;}
+  @keyframes fall{0%{transform:translate(0,0) rotate(0);opacity:0;}
+    12%{opacity:.6;}85%{opacity:.5;}100%{transform:translate(60px,105vh) rotate(420deg);opacity:0;}}
+
+  /* ---------- HUD ---------- */
+  #hud{position:fixed;top:0;left:0;right:0;z-index:6;height:58px;
+    display:flex;align-items:center;gap:clamp(8px,2.5vw,22px);padding:0 clamp(10px,3vw,22px);
+    background:linear-gradient(180deg,rgba(244,239,227,.94),rgba(244,239,227,.55));
+    border-bottom:1px solid rgba(94,125,82,.22);}
+  .stat{display:flex;flex-direction:column;line-height:1.1;min-width:44px;}
+  .stat .k{font-size:9px;letter-spacing:2px;color:var(--dim);}
+  .stat .v{font-family:var(--serif);font-size:clamp(16px,4.4vw,22px);font-weight:700;color:var(--ink);}
+  #scoreBox .v{color:var(--zhu);}
+  #comboBox .v{color:var(--green);}
+  #hud .spacer{flex:1;}
+  #accWrap{text-align:right;}
+  #accWrap .v{font-size:clamp(13px,3.6vw,17px);}
+  #muteBtn{cursor:pointer;font-size:12px;color:var(--green);border:1px solid rgba(94,125,82,.4);
+    background:rgba(255,255,255,.45);border-radius:10px;padding:8px 11px;min-width:44px;min-height:40px;
+    letter-spacing:1px;}
+  #muteBtn:active{transform:scale(.95);}
+
+  /* ---------- 舞台 ---------- */
+  #stage{position:fixed;inset:58px 0 0 0;z-index:4;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:clamp(6px,1.6vh,16px);padding:6px 10px 4px;}
+
+  #verseHead{display:flex;flex-direction:column;align-items:center;gap:2px;}
+  #poemName{font-family:var(--serif);font-size:clamp(13px,3.4vw,17px);color:var(--green);
+    letter-spacing:4px;}
+  #verseIdx{font-size:10px;letter-spacing:2px;color:var(--dim);}
+
+  #verseLine{display:flex;gap:clamp(4px,1.6vw,12px);justify-content:center;height:44px;align-items:center;}
+  .slot{font-family:var(--serif);font-size:clamp(22px,5.6vw,34px);font-weight:600;
+    color:var(--paper3);min-width:clamp(26px,6.4vw,40px);text-align:center;
+    transition:color .18s,transform .18s;text-shadow:0 1px 0 rgba(255,255,255,.6);}
+  .slot.lit{color:var(--ink);transform:translateY(-2px);}
+  .slot.cur{color:var(--zhu);}
+  .slot.cur.lit{color:var(--ink);}
+
+  /* 呼吸主场 */
+  #breathWrap{position:relative;width:clamp(220px,64vw,300px);height:clamp(220px,64vw,300px);
+    display:flex;align-items:center;justify-content:center;}
+  .ring{position:absolute;border-radius:50%;pointer-events:none;}
+  #aimRing{width:78%;height:78%;border:1.5px dashed rgba(94,125,82,.55);}
+  #aimRing::after{content:"";position:absolute;inset:-9px;border:1px solid rgba(196,85,59,.28);border-radius:50%;}
+  #breathRing{width:78%;height:78%;border:3px solid var(--green2);opacity:.85;
+    transform:scale(.70);will-change:transform;}
+  #nearRing{width:78%;height:78%;border:3px solid var(--zhu);opacity:0;
+    transform:scale(.70);will-change:transform,opacity;box-shadow:0 0 22px rgba(196,85,59,.35);}
+  #mainChar{position:relative;z-index:2;font-family:var(--serif);
+    font-size:clamp(84px,25vw,128px);font-weight:300;color:var(--ink);line-height:1;
+    transform:scaleY(1);will-change:transform,letter-spacing;
+    text-shadow:0 3px 0 rgba(255,255,255,.55),0 10px 26px rgba(46,59,51,.12);}
+  #judgeText{position:absolute;bottom:-6px;z-index:3;font-family:var(--serif);
+    font-size:clamp(15px,4vw,20px);font-weight:700;letter-spacing:3px;opacity:0;
+    transform:translateY(6px);transition:opacity .18s,transform .18s;pointer-events:none;}
+  #judgeText.show{opacity:1;transform:translateY(0);}
+  #judgeText.perfect{color:var(--zhu);}
+  #judgeText.good{color:var(--green);}
+  #judgeText.miss{color:var(--dim);}
+  #mainChar.hit{animation:charHit .34s ease-out;}
+  @keyframes charHit{0%{filter:brightness(1);}35%{filter:brightness(1.5);color:var(--zhu);}100%{filter:brightness(1);}}
+
+  /* 呼吸进度条 */
+  #beatBar{position:relative;width:min(440px,86vw);height:12px;border-radius:8px;
+    background:rgba(94,125,82,.12);border:1px solid rgba(94,125,82,.25);overflow:hidden;}
+  #beatZone{position:absolute;top:0;bottom:0;left:42.5%;width:15%;
+    background:linear-gradient(90deg,rgba(196,85,59,.12),rgba(196,85,59,.42),rgba(196,85,59,.12));
+    border-left:1px solid rgba(196,85,59,.55);border-right:1px solid rgba(196,85,59,.55);}
+  #beatCursor{position:absolute;top:-3px;bottom:-3px;left:0;width:3px;background:var(--ink);
+    box-shadow:0 0 6px rgba(46,59,51,.5);transform:translateX(0);will-change:transform;}
+  #beatCursor.hot{background:var(--zhu);box-shadow:0 0 10px var(--zhu);}
+
+  /* 气韵 / 凝神 */
+  #qiRow{display:flex;align-items:center;gap:10px;min-height:30px;}
+  #qiDots{display:flex;gap:6px;}
+  .qidot{width:11px;height:11px;border-radius:50%;background:rgba(94,125,82,.18);
+    border:1px solid rgba(94,125,82,.4);transition:background .15s,transform .15s;}
+  .qidot.on{background:var(--gold);border-color:var(--gold);transform:scale(1.15);}
+  #qiLabel{font-family:var(--serif);font-size:13px;color:var(--ink2);letter-spacing:1px;}
+  #focusTag{font-family:var(--serif);font-size:13px;color:var(--zhu);letter-spacing:2px;
+    opacity:0;transform:scale(.9);transition:opacity .2s,transform .2s;}
+  #focusTag.on{opacity:1;transform:scale(1);}
+
+  /* 诗集架 */
+  #shelf{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;max-width:min(560px,94vw);}
+  .shelfcell{width:clamp(20px,5vw,28px);height:clamp(20px,5vw,28px);border-radius:6px;
+    background:rgba(94,125,82,.10);border:1px solid rgba(94,125,82,.25);
+    display:flex;align-items:center;justify-content:center;font-family:var(--serif);
+    font-size:clamp(10px,2.6vw,13px);color:transparent;transition:all .3s;}
+  .shelfcell.got{background:var(--green);color:#F4EFE3;border-color:var(--green);}
+
+  #tapHint{font-size:11px;letter-spacing:2px;color:var(--ink2);opacity:.75;}
+
+  /* ---------- 诗句卡片（句完成演出，非全屏） ---------- */
+  #verseCard{position:fixed;z-index:8;left:50%;top:50%;transform:translate(-50%,-50%) scale(.92);
+    width:min(420px,88vw);padding:26px 22px 24px;text-align:center;
+    background:linear-gradient(160deg,#FCF9F0,var(--paper));border:1px solid rgba(196,85,59,.35);
+    border-radius:16px;box-shadow:0 24px 70px rgba(46,59,51,.28);opacity:0;pointer-events:none;
+    transition:opacity .35s,transform .35s;}
+  #verseCard.show{opacity:1;transform:translate(-50%,-50%) scale(1);}
+  #vcTag{font-size:10px;letter-spacing:4px;color:var(--zhu);}
+  #vcLine{font-family:var(--serif);font-size:clamp(26px,7vw,40px);font-weight:700;
+    color:var(--ink);letter-spacing:5px;margin:12px 0 8px;}
+  #vcMean{font-size:13px;line-height:1.8;color:var(--ink2);}
+
+  /* ---------- 覆盖层 ---------- */
+  .overlay{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:24px;
+    background:radial-gradient(130% 110% at 50% 30%,rgba(244,239,227,.92),rgba(222,210,187,.96));}
+  .overlay.hidden{display:none;}
+  html.autoshot .overlay{display:none!important;}
+  .ov-title{font-family:var(--serif);font-size:clamp(48px,14vw,84px);font-weight:700;
+    color:var(--ink);letter-spacing:8px;line-height:1;}
+  .ov-title .zhu{color:var(--zhu);}
+  .ov-sub{margin-top:8px;font-size:clamp(11px,3vw,14px);letter-spacing:5px;color:var(--green);}
+  .ov-demo{margin:22px auto 0;font-family:var(--serif);font-size:clamp(28px,8vw,44px);
+    color:var(--ink);letter-spacing:10px;opacity:.9;}
+  .ov-demo span{display:inline-block;animation:demoBreath 2s ease-in-out infinite;}
+  .ov-demo span:nth-child(2){animation-delay:.12s;}
+  .ov-demo span:nth-child(3){animation-delay:.24s;}
+  .ov-demo span:nth-child(4){animation-delay:.36s;}
+  @keyframes demoBreath{0%,100%{transform:scaleY(1);opacity:.5;}50%{transform:scaleY(1.2);opacity:1;color:var(--zhu);}}
+  .ov-how{margin-top:20px;font-size:clamp(12px,3.2vw,14px);line-height:2;color:var(--ink2);max-width:440px;}
+  .ov-how b{color:var(--zhu);}
+  .btn{margin-top:26px;cursor:pointer;border:none;border-radius:14px;padding:15px 40px;
+    font-family:var(--serif);font-size:18px;font-weight:700;letter-spacing:4px;color:#F4EFE3;
+    background:var(--green);box-shadow:0 10px 26px rgba(94,125,82,.35);min-height:52px;}
+  .btn:active{transform:scale(.97);}
+  .ov-best{margin-top:16px;font-size:12px;letter-spacing:2px;color:var(--dim);}
+  .end-stats{display:grid;grid-template-columns:repeat(3,auto);gap:8px 30px;margin-top:18px;font-family:var(--serif);}
+  .end-stats .k{font-size:10px;letter-spacing:2px;color:var(--dim);}
+  .end-stats .v{font-size:26px;font-weight:700;color:var(--ink);}
+  .end-stats .v.z{color:var(--zhu);}
+  .end-poems{margin-top:18px;max-width:min(520px,90vw);display:flex;flex-direction:column;
+    gap:6px;font-family:var(--serif);}
+  .ep-row{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);
+    border-bottom:1px dashed rgba(94,125,82,.25);padding:4px 2px;}
+  .ep-row.got{color:var(--ink);}
+  .ep-row .mark{color:var(--zhu);}
+  .end-note{margin-top:14px;font-family:var(--serif);font-size:13px;color:var(--green);
+    line-height:1.8;max-width:420px;}
+  #shareBtn{margin-top:14px;font-size:13px;padding:10px 22px;min-height:44px;
+    background:transparent;color:var(--green);border:1px solid var(--green);box-shadow:none;letter-spacing:2px;}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+    z-index:20;background:var(--ink);color:var(--paper);padding:10px 20px;border-radius:20px;
+    font-size:12px;letter-spacing:1px;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+  /* ---------- compact / 矮视口 ---------- */
+  @media(max-height:560px){
+    #stage{gap:4px;justify-content:flex-start;padding-top:6px;}
+    #breathWrap{width:clamp(150px,32vh,210px);height:clamp(150px,32vh,210px);}
+    #mainChar{font-size:clamp(58px,17vh,96px);}
+    #verseLine{height:32px;}
+    .slot{font-size:clamp(18px,4vh,26px);}
+    #poemName{font-size:12px;}
+    #tapHint{display:none;}
+    #hud{height:46px;}
+    #stage{inset:46px 0 0 0;}
+  }
+  @media(max-width:420px){
+    #hud{gap:6px;padding:0 8px;}
+    #accWrap{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div id="paper">
+  <div id="grassLayer"></div>
+  <div id="petalLayer"></div>
+</div>
+
+<div id="hud">
+  <div class="stat" id="scoreBox"><span class="k">气韵分</span><span class="v" id="score">0</span></div>
+  <div class="stat" id="comboBox"><span class="k">连击</span><span class="v" id="combo">×1</span></div>
+  <div class="spacer"></div>
+  <div class="stat" id="accWrap"><span class="k">准度</span><span class="v" id="acc">—</span></div>
+  <div id="muteBtn" aria-pressed="false" title="声音开关">♪ 有声</div>
+</div>
+
+<div id="stage">
+  <div id="verseHead">
+    <div id="poemName">春晓 · 孟浩然</div>
+    <div id="verseIdx">第一句 · 五字</div>
+  </div>
+  <div id="verseLine"></div>
+  <div id="breathWrap">
+    <div class="ring" id="aimRing"></div>
+    <div class="ring" id="breathRing"></div>
+    <div class="ring" id="nearRing"></div>
+    <div id="mainChar">春</div>
+    <div id="judgeText"></div>
+  </div>
+  <div id="beatBar">
+    <div id="beatZone"></div>
+    <div id="beatCursor"></div>
+  </div>
+  <div id="qiRow">
+    <div id="qiDots"></div>
+    <span id="qiLabel">气韵</span>
+    <span id="focusTag">凝神 · 下一敲必中</span>
+  </div>
+  <div id="shelf"></div>
+  <div id="tapHint">字吸得最饱满时 · 点字 / 空格 敲定</div>
+</div>
+
+<div id="verseCard">
+  <div id="vcTag">收入诗集</div>
+  <div id="vcLine">春眠不觉晓</div>
+  <div id="vcMean">睡得沉沉的，天亮了都没察觉。</div>
+</div>
+
+<div id="start" class="overlay">
+  <div class="ov-title">字<span class="zhu">息</span></div>
+  <div class="ov-sub">BREATHLINE · 呼吸的字</div>
+  <div class="ov-demo"><span>呼</span><span>吸</span><span>成</span><span>诗</span></div>
+  <div class="ov-how">
+    纸上的字会跟着节拍一呼一吸。<br>
+    看它<b>吸到最饱满</b>的那一下，<b>点字 / 按空格</b>把它敲定。<br>
+    敲准了字就落进诗句，凑齐一句，收进诗集。<br>
+    敲偏了也没关系，字会散开重来——慢慢来就好。
+  </div>
+  <button class="btn" id="startBtn">开始 · 呼吸</button>
+  <div class="ov-best" id="startBest"></div>
+</div>
+
+<div id="end" class="overlay hidden">
+  <div class="ov-title" style="font-size:clamp(34px,10vw,64px)">诗<span class="zhu">成</span></div>
+  <div class="ov-sub">两首诗 · 八次呼吸的收成</div>
+  <div class="end-stats">
+    <div><div class="k">气韵分</div><div class="v z" id="endScore">0</div></div>
+    <div><div class="k">准度</div><div class="v" id="endAcc">0%</div></div>
+    <div><div class="k">最长连击</div><div class="v" id="endCombo">0</div></div>
+  </div>
+  <div class="end-poems" id="endPoems"></div>
+  <div class="end-note" id="endNote"></div>
+  <button class="btn" id="againBtn">再呼吸一遍</button>
+  <button class="btn" id="shareBtn">复制这份成绩</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ================= 内容库：两首唐诗，八句五言 ================= */
+  var POEMS = [
+    { name:"春晓 · 孟浩然", lines:[
+      {chars:"春眠不觉晓".split(""), mean:"睡得沉沉的，天亮了都没察觉。"},
+      {chars:"处处闻啼鸟".split(""), mean:"醒来到处都能听见鸟儿在叫。"},
+      {chars:"夜来风雨声".split(""), mean:"想起昨夜隐约有风声雨声。"},
+      {chars:"花落知多少".split(""), mean:"不知有多少花被吹落了呢。"}
+    ]},
+    { name:"登鹳雀楼 · 王之涣", lines:[
+      {chars:"白日依山尽".split(""), mean:"太阳挨着山头一点点沉下去。"},
+      {chars:"黄河入海流".split(""), mean:"黄河滚滚，向着大海奔流。"},
+      {chars:"欲穷千里目".split(""), mean:"想要把更远的地方都看遍。"},
+      {chars:"更上一层楼".split(""), mean:"那就再往上登一层楼吧。"}
+    ]}
+  ];
+  var ALL_LINES = [];
+  POEMS.forEach(function(p,pi){p.lines.forEach(function(l,li){
+    ALL_LINES.push({chars:l.chars, mean:l.mean, poem:pi, verse:li, name:p.name});
+  });});
+  var PENTA = [261.63,293.66,329.63,392.00,440.00]; // 宫商角徵羽 C D E G A
+
+  /* ================= 状态 ================= */
+  var LS = {
+    best:"breathline430.best",
+    poems:"breathline430.poems",
+    mute:"breathline430.mute"
+  };
+  function load(k,d){try{var v=localStorage.getItem(k);return v===null?d:JSON.parse(v);}catch(e){return d;}}
+  function save(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+
+  var S = null;
+  function freshState(){
+    return {
+      running:false, phase:0, adapt:1, period:2.3,
+      order:[], li:0, ci:0,
+      score:0, combo:0, maxCombo:0, mult:1, qi:0, focus:false,
+      perfect:0, good:0, miss:0, total:0,
+      collected: load(LS.poems,[]),      // 永久图鉴：[poemIdx*4+verseIdx]
+      locked:false, lastHitCycle:-1, lockUntil:0,
+      hitFlashUntil:0
+    };
+  }
+
+  /* ================= DOM ================= */
+  var $ = function(id){return document.getElementById(id);};
+  var elScore=$("score"), elCombo=$("combo"), elAcc=$("acc");
+  var elPoemName=$("poemName"), elVerseIdx=$("verseIdx"), elVerseLine=$("verseLine");
+  var elMain=$("mainChar"), elBreath=$("breathRing"), elNear=$("nearRing");
+  var elJudge=$("judgeText"), elCursor=$("beatCursor");
+  var elQiDots=$("qiDots"), elFocus=$("focusTag"), elShelf=$("shelf");
+  var elVerseCard=$("verseCard"), elVCName=$("vcTag"), elVCLine=$("vcLine"), elVCMean=$("vcMean");
+  var elStart=$("start"), elEnd=$("end"), elToast=$("toast");
+  var elMute=$("muteBtn");
+
+  /* ================= 声音 ================= */
+  var audioCtx=null, muted=load(LS.mute,false);
+  function ac(){if(muted)return null;if(!audioCtx){try{audioCtx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return null;}}if(audioCtx.state==="suspended")audioCtx.resume();return audioCtx;}
+  function tone(freq,dur,type,vol,delay){
+    var c=ac();if(!c)return;var t=c.currentTime+(delay||0);
+    var o=c.createOscillator(),g=c.createGain();
+    o.type=type||"sine";o.frequency.setValueAtTime(freq,t);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(vol||0.16,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+dur+0.02);
+  }
+  function sndHit(kind,ci){
+    var f=PENTA[ci%5];
+    if(kind==="perfect"){tone(f,0.45,"sine",0.2);tone(f*2,0.3,"triangle",0.06,0.02);}
+    else if(kind==="good"){tone(f,0.3,"sine",0.13);}
+    else{tone(150,0.16,"sine",0.08);tone(120,0.18,"sine",0.05,0.03);}
+  }
+  function sndVerse(){PENTA.concat([PENTA[0]*2]).forEach(function(f,i){tone(f,0.5,"sine",0.14,i*0.09);});}
+  function sndFocus(){tone(523.25,0.5,"triangle",0.14);tone(783.99,0.6,"sine",0.12,0.08);}
+  function applyMute(){
+    elMute.textContent = muted ? "♪ 静音" : "♪ 有声";
+    elMute.setAttribute("aria-pressed", muted ? "true" : "false");
+  }
+  elMute.addEventListener("click",function(){muted=!muted;save(LS.mute,muted);applyMute();if(!muted)tone(440,0.2,"sine",0.12);});
+
+  /* ================= 背景装饰 ================= */
+  (function buildDecor(){
+    var g=$("grassLayer"),p=$("petalLayer"),i,e;
+    var gh=[26,34,22,40,30,36];
+    for(i=0;i<22;i++){
+      e=document.createElement("i");e.className="grass";
+      e.style.left=(i*4.7+Math.random()*3)+"%";
+      e.style.height=gh[i%gh.length]+"px";
+      e.style.animationDelay=(-Math.random()*4)+"s";
+      e.style.animationDuration=(3.6+Math.random()*2)+"s";
+      g.appendChild(e);
+    }
+    for(i=0;i<10;i++){
+      e=document.createElement("i");e.className="petal";
+      e.style.left=(Math.random()*100)+"%";
+      e.style.animationDuration=(9+Math.random()*8)+"s";
+      e.style.animationDelay=(-Math.random()*14)+"s";
+      e.style.transform="scale("+(0.7+Math.random()*0.7)+")";
+      p.appendChild(e);
+    }
+  })();
+
+  /* ================= 渲染 ================= */
+  function buildSlots(){
+    var line=ALL_LINES[S.li], html="";
+    for(var i=0;i<line.chars.length;i++){
+      var cls="slot"+(i===S.ci?" cur":"")+(i<S.ci?" lit":"");
+      html+='<span class="'+cls+'">'+line.chars[i]+'</span>';
+    }
+    elVerseLine.innerHTML=html;
+    elPoemName.textContent=line.name;
+    elVerseIdx.textContent="第 "+["一","二","三","四","五","六","七","八"][S.li]+" 句 · 五字";
+    elMain.textContent=line.chars[S.ci]||"·";
+  }
+  function buildQi(){
+    var html="";for(var i=0;i<5;i++)html+='<span class="qidot'+(i<S.qi?" on":"")+'"></span>';
+    elQiDots.innerHTML=html;
+    elFocus.className=S.focus?"on":"";
+  }
+  function buildShelf(){
+    var html="";
+    for(var i=0;i<ALL_LINES.length;i++){
+      var key=ALL_LINES[i].poem*4+ALL_LINES[i].verse;
+      var got=S.collected.indexOf(key)>=0;
+      html+='<span class="shelfcell'+(got?" got":"")+'">'+ALL_LINES[i].chars[0]+'</span>';
+    }
+    elShelf.innerHTML=html;
+  }
+  function updateHUD(){
+    elScore.textContent=S.score;
+    elCombo.textContent="×"+S.mult;
+    if(S.total>0)elAcc.textContent=Math.round((S.perfect+S.good)/S.total*100)+"%";
+    else elAcc.textContent="—";
+  }
+  function showJudge(kind){
+    var txt={perfect:"恰好 · 妙",good:"接住了",miss:"差一点"}[kind];
+    elJudge.textContent=txt;
+    elJudge.className="show "+kind;
+    clearTimeout(showJudge._t);
+    showJudge._t=setTimeout(function(){elJudge.className="";},560);
+  }
+  function toast(msg){
+    elToast.textContent=msg;elToast.className="show";
+    clearTimeout(toast._t);toast._t=setTimeout(function(){elToast.className="";},1800);
+  }
+
+  /* ================= 节拍判定 ================= */
+  function hit(){
+    if(!S.running||S.locked)return;
+    var now=performance.now();
+    if(now<S.lockUntil)return;
+    var d=Math.abs(S.phase-0.5);   // 0 = 吸满（波峰）
+    var kind, wasFocus=S.focus;
+    if(S.focus){kind="perfect";S.focus=false;S.qi=0;}
+    else if(d<0.075)kind="perfect";
+    else if(d<0.17)kind="good";
+    else kind="miss";
+
+    S.total++;
+    if(kind==="miss"){
+      S.combo=0;S.mult=1;S.miss++;
+      sndHit("miss",0);showJudge("miss");
+      S.lockUntil=now+220;
+      return;
+    }
+    // 命中：同一呼吸周期内只能敲定一次，防狂按刷分
+    if(S.lastHitCycle===S.cycle){return;}
+    S.lastHitCycle=S.cycle;
+    if(kind==="perfect"){
+      S.perfect++;S.combo++;
+      S.score+=30*S.mult;
+      if(!wasFocus){
+        S.qi=Math.min(5,S.qi+1);
+        if(S.qi>=5){S.focus=true;sndFocus();}
+      }
+    }else{
+      S.good++;S.combo++;S.score+=12*S.mult;
+    }
+    S.maxCombo=Math.max(S.maxCombo,S.combo);
+    S.mult=Math.min(5,1+Math.floor(S.combo/4));
+    S.adapt=Math.max(0.85,S.adapt-(kind==="perfect"?0.012:0.004));
+    sndHit(kind,S.ci);
+    showJudge(kind);
+    elMain.classList.remove("hit");void elMain.offsetWidth;elMain.classList.add("hit");
+    S.hitFlashUntil=now+340;
+    S.lockUntil=now+260;
+    S.ci++;
+    buildSlots();buildQi();updateHUD();
+
+    var line=ALL_LINES[S.li];
+    if(S.ci>=line.chars.length){completeVerse();}
+  }
+
+  function completeVerse(){
+    S.locked=true;
+    var line=ALL_LINES[S.li], key=line.poem*4+line.verse;
+    if(S.collected.indexOf(key)<0)S.collected.push(key);
+    save(LS.poems,S.collected);
+    S.score+=100*(S.li+1);
+    sndVerse();
+    updateHUD();buildShelf();
+    // 截图(auto)模式跳过卡片演出，让预览图直接展示核心呼吸玩法
+    if(!autoMode){
+      elVCName.textContent="收入诗集 · "+line.name;
+      elVCLine.textContent=line.chars.join("");
+      elVCMean.textContent=line.mean;
+      elVerseCard.className="show";
+    }
+    setTimeout(function(){
+      elVerseCard.className="";
+      S.li++;
+      if(S.li>=ALL_LINES.length){finish();return;}
+      S.ci=0;S.phase=0;
+      S.period=autoMode?0.62:(Math.max(1.05,2.35-S.li*0.15)*S.adapt);
+      S.locked=false;S.lastHitCycle=-1;
+      buildSlots();
+    },autoMode?120:1900);
+  }
+
+  function finish(){
+    S.running=false;
+    var finalScore=S.score;               // 先定分
+    // 再结算演出
+    var best=load(LS.best,0);
+    var isNew=finalScore>best;
+    if(isNew)save(LS.best,finalScore);
+    $("endScore").textContent=finalScore;
+    $("endAcc").textContent=(S.total?Math.round((S.perfect+S.good)/S.total*100):0)+"%";
+    $("endCombo").textContent=S.maxCombo;
+    var rows="";
+    ALL_LINES.forEach(function(l,i){
+      var key=l.poem*4+l.verse,got=S.collected.indexOf(key)>=0;
+      rows+='<div class="ep-row'+(got?" got":"")+'"><span>'+l.chars.join("")+'</span><span class="mark">'+(got?"✓":"·")+'</span></div>';
+    });
+    $("endPoems").innerHTML=rows;
+    $("endNote").textContent=isNew?"新纪录。字有它自己的呼吸，你只是恰好和它同频了一下。":"字有它自己的呼吸，你只是恰好和它同频了一下。";
+    $("startBest").textContent="最好成绩 "+best+" 分 · 已收诗 "+S.collected.length+" / 8";
+    elEnd.classList.remove("hidden");
+  }
+
+  /* ================= 主循环 ================= */
+  var lastT=0, autoMode=false, autoCycle=-1;
+  function tick(t){
+    requestAnimationFrame(tick);
+    if(!lastT)lastT=t;
+    var dt=Math.min(0.05,(t-lastT)/1000);lastT=t;
+
+    if(S&&S.running&&!S.locked){
+      var prev=S.phase;
+      S.phase+=dt/S.period;
+      if(S.phase>=1){S.phase-=1;S.cycle++;}
+      var amp=(1-Math.cos(2*Math.PI*S.phase))/2;
+      var scale=0.70+amp*0.30;
+      elBreath.style.transform="scale("+scale.toFixed(4)+")";
+      var near=Math.max(0,Math.min(1,(amp-0.86)/0.14));
+      elNear.style.transform="scale("+scale.toFixed(4)+")";
+      elNear.style.opacity=(near*0.95).toFixed(3);
+      elBreath.style.borderColor="rgba("+Math.round(94+(196-94)*near)+","+Math.round(125+(85-125)*near)+","+Math.round(82+(59-82)*near)+",0.9)";
+      elMain.style.transform="scaleY("+(1+amp*0.18).toFixed(4)+")";
+      elMain.style.letterSpacing=(amp*7).toFixed(2)+"px";
+      elMain.style.fontWeight=String(Math.round(300+amp*600));
+      elCursor.style.transform="translateX("+(S.phase*100)+"%)";
+      var hot=Math.abs(S.phase-0.5)<0.17;
+      if(hot)elCursor.classList.add("hot");else elCursor.classList.remove("hot");
+
+      // 自动演示（截图工具）：每个周期在拍点敲一次
+      if(autoMode&&Math.abs(S.phase-0.5)<0.028&&autoCycle!==S.cycle){autoCycle=S.cycle;hit();}
+    }
+  }
+  requestAnimationFrame(tick);
+
+  /* ================= 开局 / 输入 ================= */
+  function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var x=a[i];a[i]=a[j];a[j]=x;}return a;}
+  function startGame(){
+    S=freshState();
+    S.order=shuffle(ALL_LINES.map(function(_,i){return i;}));
+    // 用打乱后的顺序重排 ALL_LINES 的引用视图
+    S.lines=S.order.map(function(i){return ALL_LINES[i];});
+    S.li=0;S.ci=0;S.running=true;S.period=2.3*S.adapt;
+    elStart.classList.add("hidden");elEnd.classList.add("hidden");
+    elVerseCard.className="";
+    buildSlots();buildQi();buildShelf();updateHUD();
+    applyMute();
+    if(!muted)tone(440,0.3,"sine",0.1);
+  }
+
+  // 让 ALL_LINES 在 S.lines 上取，改写所有读取点
+  // —— 用代理函数 rectify：把 ALL_LINES[S.li] 统一改成 curLine()
+  // 采用更稳妥做法：开局重排全局 ALL_LINES 顺序（每局新题面）
+  function reorderLines(){
+    var idx=shuffle(ALL_LINES.map(function(_,i){return i;}));
+    ALL_LINES=idx.map(function(i){return ALL_LINES[i];});
+  }
+
+  $("startBtn").addEventListener("click",function(){reorderLines();startGame();});
+  $("againBtn").addEventListener("click",function(){reorderLines();startGame();});
+  $("shareBtn").addEventListener("click",function(){
+    var txt="《字息》气韵分 "+S.score+" · 准度 "+(S.total?Math.round((S.perfect+S.good)/S.total*100):0)+"% · 最长连击 "+S.maxCombo+" · 诗集 "+S.collected.length+"/8";
+    var done=function(){toast("成绩已复制，去分享吧");};
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done,function(){toast(txt);});}
+    else toast(txt);
+  });
+  document.addEventListener("keydown",function(e){
+    if(e.code==="Space"||e.key===" "){e.preventDefault();if(S&&S.running)hit();}
+  });
+  // 点击舞台任意处 = 敲字（移动端友好）
+  $("stage").addEventListener("pointerdown",function(e){if(S&&S.running){e.preventDefault();hit();}});
+
+  /* ================= 初始化（顺序：先 state 后 UI） ================= */
+  S=freshState();
+  applyMute();
+  $("startBest").textContent="最好成绩 "+load(LS.best,0)+" 分 · 已收诗 "+S.collected.length+" / 8";
+  buildShelf();
+
+  // 测试钩子（供桩 harness / CDP 冒烟读取状态机，不影响正常玩法）
+  window.__BL={
+    state:function(){return S;},
+    lines:function(){return ALL_LINES;},
+    start:function(){reorderLines();startGame();},
+    hit:hit,
+    setPhase:function(p){S.phase=p;},
+    unlock:function(){S.lockUntil=0;S.lastHitCycle=-1;},
+    advance:function(dt){
+      if(!S||!S.running||S.locked)return;
+      S.phase+=dt/S.period;
+      if(S.phase>=1){S.phase-=1;S.cycle++;}
+    },
+    finish:finish
+  };
+
+  // ?auto=1 截图模式
+  try{
+    var q=new URLSearchParams(location.search);
+    if(q.get("auto")==="1"){
+      autoMode=true;
+      document.documentElement.classList.add("autoshot");
+      S.period=0.62;
+      reorderLines();startGame();
+      S.period=0.62;
+    }
+  }catch(e){}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>轻 · 你不必喊</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0e1119;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;}
+  #cv{position:fixed;inset:0;display:block;z-index:2;touch-action:none;}
+  #warm{position:fixed;inset:0;pointer-events:none;z-index:3;opacity:0;mix-blend-mode:soft-light;
+    transition:opacity 1.4s ease;
+    background:linear-gradient(180deg, rgba(255,206,150,.40), rgba(255,170,110,.10) 60%, rgba(120,150,255,.06));}
+  #glow{position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;mix-blend-mode:screen;
+    transition:opacity 1.6s ease;
+    background:radial-gradient(ellipse 62% 40% at 50% 22%, rgba(255,224,178,.30), rgba(255,190,120,0) 74%);}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:5;
+    background:radial-gradient(ellipse 84% 80% at 50% 50%, rgba(0,0,0,0) 34%, rgba(0,0,0,.58) 100%);}
+  #ui{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    z-index:40;display:flex;gap:8px;}
+  #ui button{background:rgba(24,30,44,.52);color:rgba(206,216,236,.58);border:1px solid rgba(206,216,236,.16);
+    border-radius:999px;padding:7px 15px;font-size:12px;letter-spacing:.14em;cursor:pointer;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:color .3s,border-color .3s;}
+  #ui button:hover{color:rgba(255,226,186,.92);border-color:rgba(255,206,150,.34);}
+  #fin{position:fixed;left:0;right:0;bottom:calc(9% + env(safe-area-inset-bottom));z-index:30;
+    pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 26px;}
+  #fin .a{font-size:19px;letter-spacing:.16em;color:rgba(255,232,204,.90);line-height:2.0;}
+  #fin .b{font-size:13px;letter-spacing:.10em;color:rgba(224,214,200,.52);line-height:2.1;margin-top:10px;}
+  #fin .c{font-size:12px;letter-spacing:.10em;color:rgba(202,196,190,.36);line-height:2.1;margin-top:4px;}
+  #mask{position:fixed;inset:0;z-index:60;background:#0e1119;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:0 30px;
+    transition:opacity 1.0s ease;box-sizing:border-box;}
+  #mask h1{font-size:21px;font-weight:400;letter-spacing:.26em;color:rgba(255,230,200,.88);margin:0 0 26px;}
+  #mask p{font-size:13.5px;line-height:2.35;letter-spacing:.09em;color:rgba(214,214,214,.54);margin:0;max-width:24em;}
+  #mask .sub{font-size:12px;color:rgba(198,198,198,.34);margin-top:16px;letter-spacing:.08em;}
+  #bStart{margin-top:34px;background:transparent;border:1px solid rgba(255,206,150,.30);
+    color:rgba(255,222,182,.80);border-radius:999px;padding:11px 34px;font-size:13px;letter-spacing:.30em;
+    cursor:pointer;transition:background .4s,color .4s,border-color .4s;}
+  #bStart:hover{background:rgba(255,198,132,.10);border-color:rgba(255,206,150,.55);color:rgba(255,236,210,.95);}
+  @media (max-width:420px){
+    #mask h1{font-size:18px;letter-spacing:.2em;} #mask p{font-size:12.5px;line-height:2.2;}
+    #fin .a{font-size:16px;} #fin .b{font-size:12px;}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="warm"></div>
+<div id="glow"></div>
+<div id="vig"></div>
+<div id="fin"><div class="a" id="finA">你说的每一句，都说出口了。</div><div class="b" id="finB">沉下去的那些，也都还在。</div><div class="c" id="finC">不是你声音小，是刚才太吵。</div></div>
+<div id="ui"><button id="bR">重来</button></div>
+<div id="mask">
+  <h1>轻 · 你不必喊</h1>
+  <p>你说话声音小，别人总让你「大点声」。<br>
+     点一下，说一句；<br>
+     按着拖，让吵的东西让开一点；<br>
+     按住不动，就安静一会儿。</p>
+  <div class="sub">被盖过去的话，没丢，它落在下面。</div>
+  <button id="bStart">说 一 句</button>
+</div>
+<script>
+'use strict';
+/* ============ 顶层变量（跨 handler 共享，必须先声明） ============ */
+var cv=null, ctx=null, W=0, H=0, DPR=1, S=null, G=null;
+var mx=0, my=0, downX=0, downY=0, lastDownT=-1e9, isDown=false, dragging=false, holdT=0;
+var AC=null, MASTER=null, NBUF=null, noiseGain=null, droneGain=null, droneOsc=[];
+var raf=0, lastT=0, running=false, sndAcc=0;
+var elWarm=null, elGlow=null, elFin=null, elMask=null;
+
+/* ============ 小工具 ============ */
+function cl(v,a,b){ return v<a?a:(v>b?b:v); }
+function cl01(v){ return v<0?0:(v>1?1:v); }
+function lp(a,b,t){ return a+(b-a)*t; }
+function eo(t){ return 1-Math.pow(1-t,3); }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+/* alpha 必须规范成普通小数：极小值会被写成 1e-7，那是非法 CSS，浏览器会沿用上一次的颜色 */
+function rgb(c,a){
+  var A = (typeof a === 'number' && isFinite(a)) ? a : 0;
+  if(A <= 0.0005) A = 0; else if(A > 1) A = 1; else A = Math.round(A*10000)/10000;
+  return 'rgba('+(c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+','+A+')';
+}
+
+/* 颜色常量（数组，避免任何字符串解析） */
+var C_BG=[14,17,25], C_RING=[126,142,168], C_WORD=[255,216,164], C_LAMP=[255,236,198];
+var C_MOTE=[255,190,126], C_ME=[255,214,168];
+
+/* ============ 六句话 × 六音（宫商角徵羽·清宫） ============ */
+var SAY = [
+  { t:'我也想去',   f:261.63 },
+  { t:'这个我会',   f:293.66 },
+  { t:'我不太舒服', f:329.63 },
+  { t:'等我说完',   f:392.00 },
+  { t:'我不同意',   f:440.00 },
+  { t:'谢谢你',     f:523.25 }
+];
+/* 按住不动时偶尔浮起的一句（白话，不文艺） */
+var MUSE = ['慢慢说也行。','这会儿没人催。','再说一遍也没关系。','声音小，也是说了。'];
+
+/* ============ 声音 ============ */
+function initAudio(){
+  if(AC) return;
+  try{
+    var ACC = window.AudioContext || window.webkitAudioContext;
+    if(!ACC) return;
+    AC = new ACC();
+    MASTER = AC.createGain(); MASTER.gain.value = 0.5; MASTER.connect(AC.destination);
+    var len = Math.floor(AC.sampleRate*2);
+    NBUF = AC.createBuffer(1, len, AC.sampleRate);
+    var d = NBUF.getChannelData(0);
+    for(var i=0;i<len;i++){ d[i] = (Math.random()*2-1)*0.6; }
+    /* 环境噪音：白噪 → 带通 → gain */
+    var src = AC.createBufferSource(); src.buffer = NBUF; src.loop = true;
+    var bp = AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=620; bp.Q.value=0.7;
+    noiseGain = AC.createGain(); noiseGain.gain.value = 0.0;
+    src.connect(bp); bp.connect(noiseGain); noiseGain.connect(MASTER);
+    src.start(0);
+    /* 低频嗡嗡（空调/冰箱那种） */
+    droneGain = AC.createGain(); droneGain.gain.value = 0.0; droneGain.connect(MASTER);
+    var fs = [57, 86, 143];
+    for(var k=0;k<fs.length;k++){
+      var o = AC.createOscillator(); o.type = (k===2?'triangle':'sine'); o.frequency.value = fs[k];
+      var g = AC.createGain(); g.gain.value = (k===0?0.7:(k===1?0.4:0.18));
+      o.connect(g); g.connect(droneGain); o.start(0);
+      droneOsc.push(o);
+    }
+  }catch(e){ AC=null; }
+}
+function setAmb(q){
+  if(!AC || !noiseGain) return;
+  try{
+    var t = AC.currentTime;
+    noiseGain.gain.setTargetAtTime(lp(0.085, 0.004, cl01(q)), t, 0.35);
+    droneGain.gain.setTargetAtTime(lp(0.055, 0.002, cl01(q)), t, 0.35);
+  }catch(e){}
+}
+function pluck(f, v, dur){
+  if(!AC) return;
+  try{
+    var t = AC.currentTime;
+    var o = AC.createOscillator(); o.type='sine'; o.frequency.value=f;
+    var g = AC.createGain();
+    var D = dur||1.1;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(v, t+0.035);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+D);
+    o.connect(g); g.connect(MASTER); o.start(t); o.stop(t+D+0.05);
+    /* 一点点泛音，让它不干 */
+    var o2 = AC.createOscillator(); o2.type='sine'; o2.frequency.value=f*2.01;
+    var g2 = AC.createGain();
+    g2.gain.setValueAtTime(0, t);
+    g2.gain.linearRampToValueAtTime(v*0.22, t+0.03);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t+D*0.6);
+    o2.connect(g2); g2.connect(MASTER); o2.start(t); o2.stop(t+D+0.05);
+  }catch(e){}
+}
+function sndScatter(){
+  if(!AC) return;
+  try{
+    var t = AC.currentTime;
+    var o = AC.createOscillator(); o.type='sine';
+    o.frequency.setValueAtTime(300, t);
+    o.frequency.exponentialRampToValueAtTime(168, t+0.34);
+    var g = AC.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.035, t+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+0.4);
+    o.connect(g); g.connect(MASTER); o.start(t); o.stop(t+0.45);
+  }catch(e){}
+}
+function sndPush(){
+  if(!AC || !NBUF) return;
+  try{
+    var t = AC.currentTime;
+    var s = AC.createBufferSource(); s.buffer = NBUF;
+    var f = AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=340;
+    var g = AC.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.030, t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+0.42);
+    s.connect(f); f.connect(g); g.connect(MASTER); s.start(t); s.stop(t+0.5);
+  }catch(e){}
+}
+function sndBreath(){
+  if(!AC) return;
+  try{
+    var t = AC.currentTime;
+    var o = AC.createOscillator(); o.type='sine'; o.frequency.value=96;
+    var g = AC.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.032, t+0.7);
+    g.gain.linearRampToValueAtTime(0.0001, t+2.0);
+    o.connect(g); g.connect(MASTER); o.start(t); o.stop(t+2.1);
+  }catch(e){}
+}
+function chord(){
+  if(!AC) return;
+  for(var i=0;i<SAY.length;i++){
+    (function(i){ setTimeout(function(){ pluck(SAY[i].f, 0.085, 2.6); }, i*230); })(i);
+  }
+}
+
+/* ============ 布局：每帧现算，不缓存像素坐标 ============ */
+function geo(){
+  var u = Math.min(W, H);
+  var topY = H*0.205;
+  var meX = W*0.5, meY = H*0.795;
+  var n = SAY.length;
+  var gap = Math.min(W*0.72/(n-1), 104);
+  var x0 = meX - gap*(n-1)/2;
+  var L = [];
+  for(var i=0;i<n;i++){ L.push({ x:x0+gap*i, y:topY }); }
+  return { u:u, topY:topY, meX:meX, meY:meY, L:L, baseY:H*0.895, hi:H*0.26, lo:H*0.735 };
+}
+
+/* ============ 状态 ============ */
+function reset(){
+  var rings = [];
+  var seed = [
+    [0.24,0.34,0.104], [0.72,0.30,0.088], [0.46,0.42,0.118],
+    [0.16,0.56,0.082], [0.83,0.55,0.098], [0.58,0.62,0.090], [0.34,0.68,0.076]
+  ];
+  for(var i=0;i<seed.length;i++){
+    var a = Math.random()*Math.PI*2;
+    rings.push({
+      nx:seed[i][0], ny:seed[i][1], r:seed[i][2],
+      vx:Math.cos(a)*0.016, vy:Math.sin(a)*0.010,
+      str:1, ph:Math.random()*Math.PI*2, flash:0
+    });
+  }
+  S = {
+    t:0, quiet:0, said:0, idle:0, hold:0, holdPulse:0,
+    lights:[{on:false,idx:-1},{on:false,idx:-1},{on:false,idx:-1},{on:false,idx:-1},{on:false,idx:-1},{on:false,idx:-1}],
+    rings:rings,
+    words:[], motes:[], rips:[], breaths:[],
+    tries:[0,0,0,0,0,0],
+    next:0,
+    egg:null, eggDone:0,
+    muse:null,
+    fin:0, finShown:false,
+    mePulse:0, sank:0, reach:0
+  };
+}
+
+/* ============ 三个动词 ============ */
+/* ① 点一下 = 说一句 */
+function say(px, py){
+  if(!S) return false;
+  if(S.next >= SAY.length) return false;
+  if(S.words.length >= 8) return false;
+  var g = geo();
+  var i = S.next;
+  S.tries[i] += 1;
+  /* 竖屏时 H 远大于 min(W,H)，速度必须按「真实要走的距离」缩放，否则话永远飘不到上面 */
+  var D = Math.max(1, g.meY - g.topY);
+  var dx = (px - g.meX) / Math.max(1, W*0.5);
+  var hp = 1 + Math.floor(S.tries[i]*0.7);          /* 说得越多次，越结实：不必喊，多说一遍也行 */
+  S.words.push({
+    x: g.meX, y: g.meY - g.u*0.02,
+    vx: cl(dx,-1,1) * W * 0.26,
+    vy: -D * 0.55,
+    idx: i, hp: hp, born: S.t, a: 0,
+    hit: {}, done:false
+  });
+  S.mePulse = 1;
+  S.idle = 0;
+  pluck(SAY[i].f, 0.055, 0.75);
+  return true;
+}
+/* ② 拖着走 = 让吵的东西让开一点 */
+function pushAt(px, py, dt){
+  if(!S) return 0;
+  var g = geo();
+  var moved = 0;
+  var reach = g.u*0.30;
+  for(var i=0;i<S.rings.length;i++){
+    var R = S.rings[i];
+    var rx = R.nx*W, ry = R.ny*H, rr = R.r*g.u*(0.55+0.45*R.str);
+    var dx = rx-px, dy = ry-py;
+    var d = Math.sqrt(dx*dx+dy*dy);
+    if(d < rr + reach){
+      var inv = d>0.001 ? 1/d : 0;
+      var f = (1 - d/(rr+reach));
+      R.nx += dx*inv * f * 1.55 * dt;
+      R.ny += dy*inv * f * 1.05 * dt;
+      R.str = Math.max(0.06, R.str - f*2.30*dt);
+      R.flash = Math.min(1, R.flash + f*2.2*dt);
+      moved += f;
+      if(S.rips.length < 24 && Math.random() < f*7*dt){
+        S.rips.push({ x:rx, y:ry, r:rr*0.7, a:0.30, gr:g.u*0.5 });
+      }
+    }
+  }
+  if(moved > 0){ S.idle = 0; }
+  return moved;
+}
+/* ③ 按住不动 = 安静一会儿 */
+function hush(dt){
+  if(!S) return;
+  var g = geo();
+  for(var i=0;i<S.rings.length;i++){
+    var R = S.rings[i];
+    R.str = Math.max(0.06, R.str - 0.20*dt);
+  }
+  S.holdPulse += dt;
+  if(S.holdPulse > 1.9){
+    S.holdPulse = 0;
+    if(S.breaths.length < 6){
+      S.breaths.push({ r: g.u*0.05, a: 0.26 });
+    }
+    sndBreath();
+    if(Math.random() < 0.55){
+      S.muse = { t: MUSE[(Math.random()*MUSE.length)|0], a:0, life:0 };
+    }
+    /* 沉在下面的话，轻轻浮一点 */
+    for(var k=0;k<S.motes.length;k++){
+      if(S.motes[k].rest){ S.motes[k].lift = Math.min(1, (S.motes[k].lift||0) + 0.26); }
+    }
+  }
+  S.idle = 0;
+}
+
+/* ============ 话的沉底与抵达 ============ */
+function scatter(w){
+  var g = geo();
+  var n = 5 + ((Math.random()*3)|0);
+  for(var i=0;i<n;i++){
+    if(S.motes.length >= 120) S.motes.shift();
+    S.motes.push({
+      x: w.x + rnd(-g.u*0.02, g.u*0.02),
+      y: w.y + rnd(-g.u*0.01, g.u*0.01),
+      vx: rnd(-g.u*0.05, g.u*0.05),
+      vy: rnd(-g.u*0.02, g.u*0.05),
+      a: rnd(0.35,0.62), rest:false, lift:0, ph:Math.random()*6.283,
+      fly:0
+    });
+  }
+  sndScatter();
+}
+function arrive(w){
+  var g = geo();
+  var best = -1, bd = 1e9;
+  for(var i=0;i<S.lights.length;i++){
+    if(S.lights[i].on) continue;
+    var dx = g.L[i].x - w.x;
+    var d = Math.abs(dx);
+    if(d < bd){ bd = d; best = i; }
+  }
+  if(best < 0) return;
+  S.lights[best].on = true;
+  S.lights[best].idx = w.idx;
+  S.lights[best].t = 0;
+  S.said += 1;
+  S.next += 1;
+  S.reach = 1;
+  pluck(SAY[w.idx].f, 0.10, 2.0);
+  if(S.rips.length < 24){ S.rips.push({ x:g.L[best].x, y:g.L[best].y, r:g.u*0.02, a:0.42, gr:g.u*0.6 }); }
+}
+
+/* ============ 更新 ============ */
+function update(dt){
+  if(!S) return;
+  if(dt > 0.05) dt = 0.05;
+  S.t += dt;
+  S.idle += dt;
+  var g = geo();
+
+  /* 按住不动 */
+  if(isDown && !dragging){
+    holdT += dt;
+    if(holdT > 0.34){ S.hold = Math.min(1, S.hold + dt*2.2); hush(dt); }
+  } else {
+    S.hold = Math.max(0, S.hold - dt*2.0);
+    if(!isDown){ S.holdPulse = 0; }
+  }
+
+  /* 安静度 = 吵的东西退了多少 */
+  var sum = 0;
+  for(var i=0;i<S.rings.length;i++) sum += S.rings[i].str;
+  var avg = sum / S.rings.length;
+  var target = cl01((1 - avg) * 1.06);
+  S.quiet += (target - S.quiet) * Math.min(1, dt*2.4);
+
+  /* 吵的东西：慢慢游动；越安静越慢、越淡；也会慢慢飘回来一丁点，但不会回到最初 */
+  for(var i2=0;i2<S.rings.length;i2++){
+    var R = S.rings[i2];
+    var sp = lp(1.0, 0.16, S.quiet) * (S.hold>0.2 ? 0.45 : 1);
+    R.ph += dt*lp(1.1,0.35,S.quiet);
+    R.nx += R.vx*sp*dt;
+    R.ny += R.vy*sp*dt;
+    if(R.nx < 0.05){ R.nx = 0.05; R.vx = Math.abs(R.vx); }
+    if(R.nx > 0.95){ R.nx = 0.95; R.vx = -Math.abs(R.vx); }
+    if(R.ny < 0.255){ R.ny = 0.255; R.vy = Math.abs(R.vy); }
+    if(R.ny > 0.735){ R.ny = 0.735; R.vy = -Math.abs(R.vy); }
+    R.flash = Math.max(0, R.flash - dt*1.5);
+    if(S.fin > 0){ R.str = Math.max(0, R.str - dt*0.42); }
+  }
+
+  /* 飞行中的话 */
+  for(var w=S.words.length-1; w>=0; w--){
+    var Wd = S.words[w];
+    Wd.a = Math.min(1, Wd.a + dt*3.2);
+    Wd.x += Wd.vx*dt;
+    Wd.y += Wd.vy*dt;
+    Wd.vy *= (1 - dt*0.20);
+    Wd.vx *= (1 - dt*0.45);
+    /* 撞上吵的东西：不是消失，是被打散、落下去 */
+    for(var r2=0;r2<S.rings.length;r2++){
+      var RR = S.rings[r2];
+      if(RR.str < 0.14) continue;
+      if(Wd.hit[r2]) continue;
+      var rx2 = RR.nx*W, ry2 = RR.ny*H, rr2 = RR.r*g.u*(0.55+0.45*RR.str);
+      var ddx = Wd.x-rx2, ddy = Wd.y-ry2;
+      if(ddx*ddx+ddy*ddy < rr2*rr2){
+        Wd.hit[r2] = 1;
+        RR.flash = 1;
+        Wd.hp -= 1;
+        if(Wd.hp <= 0){
+          scatter(Wd);
+          S.words.splice(w,1);
+          S.sank += 1;
+          break;
+        } else {
+          /* 顶住了：擦过去，慢一点 */
+          Wd.vy *= 0.72; Wd.vx *= 0.6;
+          if(S.rips.length < 24) S.rips.push({ x:Wd.x, y:Wd.y, r:g.u*0.014, a:0.26, gr:g.u*0.34 });
+        }
+      }
+    }
+    if(w >= S.words.length) continue;
+    if(S.words[w] !== Wd) continue;
+    /* 到了上面 */
+    if(Wd.y <= g.topY + g.u*0.012){
+      arrive(Wd);
+      S.words.splice(w,1);
+      continue;
+    }
+    /* 飘太久也会慢慢落下去（不是失败，是落下来了） */
+    if(Wd.vy > -(g.meY-g.topY)*0.055){
+      Wd.vy += g.u*0.10*dt;
+      if(Wd.y > g.meY + g.u*0.06){ scatter(Wd); S.words.splice(w,1); S.sank += 1; }
+    }
+  }
+
+  /* 沉在下面的碎光 */
+  var baseY = g.baseY;
+  for(var m=S.motes.length-1; m>=0; m--){
+    var M = S.motes[m];
+    if(M.fly > 0){
+      M.fly += dt;
+      M.y -= g.u*0.30*dt*(0.6+M.fly*0.5);
+      M.x += Math.sin(S.t*1.1 + M.ph)*g.u*0.010*dt*10;
+      M.a *= (1 - dt*0.32);
+      if(M.y < -g.u*0.05 || M.a < 0.02) S.motes.splice(m,1);
+      continue;
+    }
+    if(!M.rest){
+      M.vy += g.u*0.24*dt;
+      M.x += M.vx*dt; M.y += M.vy*dt;
+      M.vx *= (1-dt*0.9);
+      if(M.y >= baseY){ M.y = baseY - rnd(0, g.u*0.012); M.rest = true; M.vy=0; M.vx=0; }
+    } else {
+      M.lift = Math.max(0, (M.lift||0) - dt*0.35);
+      M.ph += dt*0.8;
+    }
+  }
+
+  /* 涟漪 / 呼吸圈 */
+  for(var p=S.rips.length-1;p>=0;p--){
+    var P = S.rips[p];
+    P.r += P.gr*dt; P.a -= dt*0.42;
+    if(P.a <= 0) S.rips.splice(p,1);
+  }
+  for(var b=S.breaths.length-1;b>=0;b--){
+    var B = S.breaths[b];
+    B.r += g.u*0.30*dt; B.a -= dt*0.13;
+    if(B.a <= 0) S.breaths.splice(b,1);
+  }
+  if(S.muse){
+    S.muse.life += dt;
+    S.muse.a = S.muse.life < 1.1 ? S.muse.life/1.1 : Math.max(0, 1-(S.muse.life-3.0)/1.6);
+    if(S.muse.life > 4.8) S.muse = null;
+  }
+
+  S.mePulse = Math.max(0, S.mePulse - dt*1.4);
+  S.reach = Math.max(0, S.reach - dt*0.8);
+  for(var li=0;li<S.lights.length;li++){ if(S.lights[li].on) S.lights[li].t = (S.lights[li].t||0) + dt; }
+
+  /* 闲置约 16 秒：有一句你早就说过的，自己浮上去了 */
+  if(!S.egg && S.idle > 16 && S.fin <= 0){
+    var src = null;
+    for(var e=0;e<S.motes.length;e++){ if(S.motes[e].rest){ src = S.motes[e]; break; } }
+    S.egg = { x: src? src.x : lp(W*0.3,W*0.7,Math.random()), y: src? src.y : g.baseY, a:0, life:0 };
+    if(src) src.rest = false, src.fly = 0.001, src.a *= 0.5;
+    S.idle = 0;                     /* 触发时就归零，防止下一帧连刷 */
+  }
+  if(S.egg){
+    S.egg.life += dt;
+    S.egg.y -= g.u*0.11*dt;
+    S.egg.x += Math.sin(S.egg.life*0.9)*g.u*0.012*dt*10;
+    S.egg.a = S.egg.life < 1.4 ? S.egg.life/1.4*0.5 : Math.max(0, 0.5 - (S.egg.life-4.6)/2.6);
+    if(S.egg.life > 8 || S.egg.y < g.topY){ S.egg = null; S.eggDone += 1; S.idle = 0; }
+  }
+
+  /* 终章：六句都说到了 */
+  if(S.said >= SAY.length && S.fin <= 0){
+    S.fin = 0.0001;
+    for(var f2=0;f2<S.motes.length;f2++){
+      if(S.motes[f2].rest){ S.motes[f2].rest = false; S.motes[f2].fly = 0.001; }
+    }
+    chord();
+  }
+  if(S.fin > 0){
+    S.fin += dt;
+    if(!S.finShown && S.fin > 1.6){
+      S.finShown = true;
+      if(elFin) elFin.style.opacity = '1';
+    }
+  }
+
+  /* 环境音 / CSS 层，节流 */
+  sndAcc += dt;
+  if(sndAcc > 0.25){
+    sndAcc = 0;
+    var q = S.fin>0 ? 1 : S.quiet;
+    setAmb(q);
+    if(elWarm) elWarm.style.opacity = String((0.10 + 0.62*q).toFixed(3));
+    if(elGlow) elGlow.style.opacity = String((0.06 + 0.80*cl01(S.said/SAY.length)).toFixed(3));
+  }
+}
+
+/* ============ 绘制 ============ */
+function draw(){
+  if(!ctx || !S) return;
+  /* 硬清屏 */
+  ctx.fillStyle = rgb(C_BG, 1);
+  ctx.fillRect(0,0,W,H);
+
+  var g = geo(), u = g.u, q = S.quiet;
+
+  /* 底：很淡的地平线（沉下去的话落在这里） */
+  var lit = cl01(S.motes.length/26);
+  ctx.save();
+  var gd = ctx.createLinearGradient(0, g.baseY - u*0.10, 0, H);
+  gd.addColorStop(0, rgb(C_MOTE, 0.0));
+  gd.addColorStop(1, rgb(C_MOTE, 0.030 + 0.10*lit));
+  ctx.fillStyle = gd;
+  ctx.fillRect(0, g.baseY - u*0.10, W, H - (g.baseY - u*0.10));
+  ctx.restore();
+  ctx.strokeStyle = rgb(C_MOTE, 0.06 + 0.16*lit);
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(W*0.06, g.baseY+u*0.008); ctx.lineTo(W*0.94, g.baseY+u*0.008); ctx.stroke();
+
+  /* 上面那条线：听的人在那边 */
+  ctx.strokeStyle = rgb(C_LAMP, 0.07 + 0.13*cl01(S.said/SAY.length));
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(W*0.08, g.topY); ctx.lineTo(W*0.92, g.topY); ctx.stroke();
+
+  /* 吵的东西 */
+  for(var i=0;i<S.rings.length;i++){
+    var R = S.rings[i];
+    if(R.str < 0.02) continue;
+    var rx = R.nx*W, ry = R.ny*H;
+    var rr = R.r*u*(0.55+0.45*R.str) * (1 + Math.sin(R.ph)*0.05);
+    var al = (0.030 + 0.115*R.str) * (1 - 0.55*q);
+    var rg = ctx.createRadialGradient(rx, ry, rr*0.15, rx, ry, rr);
+    rg.addColorStop(0, rgb(C_RING, al*0.55));
+    rg.addColorStop(0.72, rgb(C_RING, al*0.30));
+    rg.addColorStop(1, rgb(C_RING, 0));
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(rx, ry, rr, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = rgb(C_RING, (0.10 + 0.22*R.str + 0.34*R.flash) * (1-0.5*q));
+    ctx.lineWidth = 1 + R.flash*1.2;
+    ctx.beginPath(); ctx.arc(rx, ry, rr*(0.80+0.05*Math.sin(R.ph*1.3)), 0, 6.2832); ctx.stroke();
+    /* 内圈两道，像嗡嗡的声波 */
+    ctx.strokeStyle = rgb(C_RING, (0.05 + 0.11*R.str) * (1-0.5*q));
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(rx, ry, rr*(0.50+0.06*Math.sin(R.ph*1.7+1)), 0, 6.2832); ctx.stroke();
+    ctx.beginPath(); ctx.arc(rx, ry, rr*(0.26+0.05*Math.sin(R.ph*2.1+2)), 0, 6.2832); ctx.stroke();
+  }
+
+  /* 涟漪 */
+  for(var p=0;p<S.rips.length;p++){
+    var P = S.rips[p];
+    ctx.strokeStyle = rgb(C_WORD, Math.max(0,P.a));
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(P.x, P.y, P.r, 0, 6.2832); ctx.stroke();
+  }
+  /* 呼吸圈 */
+  for(var b=0;b<S.breaths.length;b++){
+    var B = S.breaths[b];
+    ctx.strokeStyle = rgb(C_ME, Math.max(0,B.a));
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(g.meX, g.meY, B.r, 0, 6.2832); ctx.stroke();
+  }
+
+  /* 沉在下面的碎光 */
+  for(var m=0;m<S.motes.length;m++){
+    var M = S.motes[m];
+    var yy = M.y - (M.lift||0)*u*0.030 - (M.rest? Math.sin(S.t*0.9+M.ph)*u*0.004 : 0);
+    var aa = M.a * (M.rest ? (0.55 + 0.45*(M.lift||0)) : 1);
+    ctx.fillStyle = rgb(C_MOTE, Math.max(0, aa*0.85));
+    ctx.beginPath(); ctx.arc(M.x, yy, u*0.0055, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = rgb(C_MOTE, Math.max(0, aa*0.16));
+    ctx.beginPath(); ctx.arc(M.x, yy, u*0.016, 0, 6.2832); ctx.fill();
+  }
+
+  /* 六盏灯：被听见的那句留在下面 */
+  for(var l=0;l<S.lights.length;l++){
+    var Lg = S.lights[l], lx = g.L[l].x, ly = g.L[l].y;
+    if(Lg.on){
+      var tt = Math.min(1, (Lg.t||0)/1.2);
+      var pul = 0.86 + 0.14*Math.sin(S.t*1.3 + l);
+      var rgd = ctx.createRadialGradient(lx, ly, 0, lx, ly, u*0.085*tt);
+      rgd.addColorStop(0, rgb(C_LAMP, 0.34*tt*pul));
+      rgd.addColorStop(1, rgb(C_LAMP, 0));
+      ctx.fillStyle = rgd;
+      ctx.beginPath(); ctx.arc(lx, ly, u*0.085*tt, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = rgb(C_LAMP, 0.80*tt);
+      ctx.beginPath(); ctx.arc(lx, ly, u*0.0095, 0, 6.2832); ctx.fill();
+      if(Lg.idx >= 0){
+        ctx.save();
+        ctx.globalAlpha = 0.66*tt;
+        ctx.fillStyle = rgb(C_LAMP, 0.62);
+        ctx.font = (u*0.0255|0)+'px "PingFang SC","Microsoft YaHei",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        ctx.fillText(SAY[Lg.idx].t, lx, ly + u*0.030);
+        ctx.restore();
+      }
+    } else {
+      ctx.strokeStyle = rgb(C_LAMP, 0.13);
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(lx, ly, u*0.0085, 0, 6.2832); ctx.stroke();
+    }
+  }
+
+  /* 飞行中的话 */
+  for(var w=0;w<S.words.length;w++){
+    var Wd = S.words[w];
+    var wa = Wd.a * (0.72 + 0.28*Math.min(1, Wd.hp/2));
+    var wg = ctx.createRadialGradient(Wd.x, Wd.y, 0, Wd.x, Wd.y, u*0.055);
+    wg.addColorStop(0, rgb(C_WORD, 0.26*wa));
+    wg.addColorStop(1, rgb(C_WORD, 0));
+    ctx.fillStyle = wg;
+    ctx.beginPath(); ctx.arc(Wd.x, Wd.y, u*0.055, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = rgb(C_WORD, 0.70*wa);
+    ctx.beginPath(); ctx.arc(Wd.x, Wd.y, u*0.007, 0, 6.2832); ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = wa*0.92;
+    ctx.fillStyle = rgb(C_WORD, 0.86);
+    ctx.font = (u*0.0285|0)+'px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText(SAY[Wd.idx].t, Wd.x, Wd.y - u*0.020);
+    ctx.restore();
+  }
+
+  /* 闲置彩蛋：自己浮上去的那一句 */
+  if(S.egg){
+    var E = S.egg;
+    var eg = ctx.createRadialGradient(E.x, E.y, 0, E.x, E.y, u*0.05);
+    eg.addColorStop(0, rgb(C_MOTE, 0.30*E.a));
+    eg.addColorStop(1, rgb(C_MOTE, 0));
+    ctx.fillStyle = eg;
+    ctx.beginPath(); ctx.arc(E.x, E.y, u*0.05, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = rgb(C_MOTE, 0.62*E.a);
+    ctx.beginPath(); ctx.arc(E.x, E.y, u*0.006, 0, 6.2832); ctx.fill();
+  }
+
+  /* 你 */
+  var mp = S.mePulse, hd = S.hold;
+  var mr = u*0.013*(1 + mp*0.5 + hd*0.25);
+  var mg = ctx.createRadialGradient(g.meX, g.meY, 0, g.meX, g.meY, u*0.10*(1+hd*0.4));
+  mg.addColorStop(0, rgb(C_ME, 0.20 + 0.16*mp + 0.10*hd));
+  mg.addColorStop(1, rgb(C_ME, 0));
+  ctx.fillStyle = mg;
+  ctx.beginPath(); ctx.arc(g.meX, g.meY, u*0.10*(1+hd*0.4), 0, 6.2832); ctx.fill();
+  ctx.fillStyle = rgb(C_ME, 0.72 + 0.24*mp);
+  ctx.beginPath(); ctx.arc(g.meX, g.meY, mr, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = rgb(C_ME, 0.10 + 0.22*hd);
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(g.meX, g.meY, u*0.030 + Math.sin(S.t*1.1)*u*0.004 + hd*u*0.014, 0, 6.2832); ctx.stroke();
+
+  /* 按住时偶尔的一句白话 */
+  if(S.muse && S.muse.a > 0.01){
+    ctx.save();
+    ctx.globalAlpha = cl01(S.muse.a)*0.5;
+    ctx.fillStyle = rgb(C_ME, 0.72);
+    ctx.font = (u*0.026|0)+'px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(S.muse.t, g.meX, g.meY + u*0.055);
+    ctx.restore();
+  }
+
+  /* 拖动时的手位：一小圈让路的痕 */
+  if(isDown && dragging){
+    ctx.strokeStyle = rgb(C_ME, 0.16);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(mx, my, u*0.19*0.62, 0, 6.2832); ctx.stroke();
+  }
+}
+
+/* ============ 尺寸 ============ */
+function resize(){
+  if(!cv) return;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx = cv.getContext('2d');
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+
+/* ============ 循环 ============ */
+function frame(ts){
+  raf = requestAnimationFrame(frame);
+  if(!lastT) lastT = ts;
+  var dt = (ts - lastT)/1000; lastT = ts;
+  if(dt > 0.1) dt = 0.1;
+  if(running) update(dt);
+  draw();
+}
+
+/* ============ 事件 ============ */
+function onDown(e){
+  var t = (window.performance && performance.now) ? performance.now() : Date.now();
+  if(t - lastDownT < 70) return;           /* 防单击变双击 */
+  lastDownT = t;
+  isDown = true; dragging = false; holdT = 0;
+  downX = e.clientX; downY = e.clientY; mx = downX; my = downY;
+  if(cv && cv.setPointerCapture && e.pointerId!=null){ try{ cv.setPointerCapture(e.pointerId); }catch(err){} }
+}
+function onMove(e){
+  mx = e.clientX; my = e.clientY;
+  if(!isDown) return;
+  if(!dragging){
+    var dx = mx-downX, dy = my-downY;
+    if(dx*dx+dy*dy > 64) dragging = true;   /* 位移 > 8px 才算拖 */
+  }
+  if(dragging && running){
+    var moved = pushAt(mx, my, 1/60);
+    if(moved > 0.35 && Math.random() < 0.10) sndPush();
+  }
+}
+function onUp(e){
+  if(!isDown) return;
+  var wasDrag = dragging, hT = holdT;
+  isDown = false; dragging = false; holdT = 0;
+  if(!running) return;
+  if(!wasDrag && hT < 0.42){ say(mx, my); }
+}
+function restart(){
+  reset();
+  if(elFin){
+    elFin.style.transition = 'none';
+    elFin.style.opacity = '0';
+    setTimeout(function(){ if(elFin) elFin.style.transition = 'opacity 2.4s ease'; }, 40);
+  }
+  if(elWarm){
+    elWarm.style.transition = 'none'; elWarm.style.opacity = '0.10';
+    setTimeout(function(){ if(elWarm) elWarm.style.transition = 'opacity 1.4s ease'; }, 40);
+  }
+  if(elGlow){
+    elGlow.style.transition = 'none'; elGlow.style.opacity = '0.06';
+    setTimeout(function(){ if(elGlow) elGlow.style.transition = 'opacity 1.6s ease'; }, 40);
+  }
+  setAmb(0);
+}
+
+/* ============ 启动 ============ */
+function boot(){
+  cv = document.getElementById('cv');
+  elWarm = document.getElementById('warm');
+  elGlow = document.getElementById('glow');
+  elFin  = document.getElementById('fin');
+  elMask = document.getElementById('mask');
+  resize();
+  reset();
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function(){ setTimeout(resize, 120); });
+  cv.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  var bR = document.getElementById('bR');
+  if(bR) bR.addEventListener('pointerdown', function(ev){ ev.stopPropagation(); restart(); });
+  var bS = document.getElementById('bStart');
+  if(bS) bS.addEventListener('click', function(){
+    initAudio();
+    if(AC && AC.state === 'suspended'){ try{ AC.resume(); }catch(e){} }
+    if(elMask){
+      elMask.style.opacity = '0';
+      elMask.style.pointerEvents = 'none';       /* 淡出期间不能再吃点击 */
+      setTimeout(function(){ if(elMask) elMask.style.display = 'none'; }, 1050);
+    }
+    running = true;
+    setAmb(0);
+  });
+  raf = requestAnimationFrame(frame);
+}
+if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+
+/* ============ 无头验证探针 ============ */
+G = {
+  get S(){ return S; },
+  get running(){ return running; },
+  get geo(){ return geo(); },
+  SAY: SAY,
+  say: say, pushAt: pushAt, hush: hush, update: update, draw: draw,
+  restart: restart, resize: resize, reset: reset,
+  start: function(){ running = true; },
+  setDown: function(v){ isDown = !!v; if(!v){ holdT = 0; } },
+  setDrag: function(v){ dragging = !!v; },
+  addHold: function(v){ holdT += v; }
+};
+globalThis.__G = G;
+</script>
+</body>
+</html>

@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>念 · 一句也够</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0e1320;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-tap-highlight-color:transparent;touch-action:none;user-select:none;}
+  #c{display:block;position:fixed;inset:0;width:100%;height:100%;}
+  /* 静态暗角：走 CSS 合成层，省每帧整屏绘制 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(ellipse 75% 75% at 50% 50%,rgba(0,0,0,0) 55%,rgba(0,0,0,0.34) 100%);}
+  #reset{position:fixed;top:14px;right:16px;z-index:5;cursor:pointer;
+    color:rgba(245,238,225,0.5);font-size:14px;letter-spacing:1px;opacity:.35;
+    padding:6px 10px;transition:opacity .3s;}
+  #reset:hover{opacity:.85;}
+  #mask{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;cursor:pointer;
+    background:radial-gradient(ellipse at 50% 42%,#1b2740 0%,#0c1120 78%);
+    transition:opacity .9s ease;color:#e9e3d6;}
+  #mask h1{font-weight:400;font-size:min(11vw,52px);letter-spacing:.16em;margin:0 0 18px;
+    color:#f3ecdd;text-shadow:0 0 26px rgba(255,210,150,0.18);}
+  #mask p{font-weight:300;font-size:min(4.4vw,17px);line-height:2;margin:4px 0;
+    color:#c9c2b3;letter-spacing:.06em;max-width:78vw;}
+  #mask .go{margin-top:30px;font-size:min(4.6vw,18px);color:#f0d9b0;opacity:.9;
+    animation:breathe 3.4s ease-in-out infinite;}
+  @keyframes breathe{0%,100%{opacity:.45}50%{opacity:1}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+<div id="reset">↺ 重来</div>
+<div id="mask">
+  <h1>念 · 一句也够</h1>
+  <p>心里那一句，你总忍不住念很多遍。</p>
+  <p>这里，念同一句，也够。</p>
+  <p class="go">轻触屏幕，开始</p>
+</div>
+<script>
+(function(){
+"use strict";
+// ---------- 顶层共享变量（跨 handler，必须有默认值） ----------
+var W=0,H=0,DPR=1,cv=null,ctx=null,NOW=0,lastT=0,lastDownT=-1e9,mx=0,my=0;
+var actx=null;
+// 状态对象（测试用 getter 暴露最新引用）
+var S={started:false,warmth:0,released:0,ended:false,
+       glyphs:[],ripples:[],sparks:[],lastReleaseT:0,idleHint:0,mantra:'在'};
+var MANTRAS=['在','安','好','息','缓'];
+var RELEASE_NEEDED=22;
+var COOL_TOP=[40,52,74], COOL_BOT=[20,26,42];
+var WARM_TOP=[98,70,55], WARM_BOT=[54,38,40];
+
+function lerp(a,b,t){return a+(b-a)*t;}
+function lerpC(a,b,t){return [lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];}
+function rgba(c,a){return 'rgba('+(c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+','+a+')';}
+
+// ---------- 画布 / 自适应 ----------
+function resize(){
+  W=window.innerWidth; H=window.innerHeight; DPR=Math.min(2,window.devicePixelRatio||1);
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+function geo(){
+  return {cx:W/2, cy:H*0.46, word:Math.min(W,H)*0.17};
+}
+
+// ---------- 音频（WebAudio 合成，零依赖） ----------
+function note(freq){
+  if(!actx) return;
+  try{
+    var t=actx.currentTime, o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(0.11,t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0008,t+1.5);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t+1.6);
+  }catch(e){}
+}
+var PENTA=[261.63,293.66,329.63,392.00,440.00];
+
+// ---------- 核心动作：把那一句念出来 ----------
+function release(x,y){
+  if(!S.started) return;
+  S.released++;
+  S.warmth=Math.min(1,S.warmth+1/RELEASE_NEEDED);
+  S.lastReleaseT=NOW; S.idleHint=0;
+  var g=geo();
+  // 从你说话的地方，升起一个同样的字
+  S.glyphs.push({x:x,y:y,vx:(Math.random()-0.5)*8,vy:-22-Math.random()*14,
+    a:0,t:0,life:5.4+Math.random()*1.6,
+    s:g.word*(0.34+Math.random()*0.22),rot:(Math.random()-0.5)*0.5});
+  // 涟漪
+  S.ripples.push({x:x,y:y,r:6,a:0.5,t:0,life:1.4});
+  // 火花
+  for(var i=0;i<7;i++){
+    var an=Math.random()*Math.PI*2, sp=20+Math.random()*40;
+    S.sparks.push({x:x,y:y,vx:Math.cos(an)*sp,vy:Math.sin(an)*sp-10,
+      a:1,t:0,life:0.7+Math.random()*0.5});
+  }
+  // 声音：随温暖微微升高，像被一遍遍接住
+  var idx=(S.released-1)%PENTA.length;
+  var f=PENTA[idx]*(1+0.06*S.warmth);
+  note(f);
+  if(S.warmth>=1 && !S.ended){ S.ended=true; }
+}
+
+// ---------- 开场遮罩：初始化音频，淡出必须同步解绑 ----------
+function start(){
+  if(S.started) return;
+  try{
+    if(!actx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) actx=new AC(); }
+    if(actx && actx.state==='suspended') actx.resume();
+  }catch(e){}
+  S.started=true;
+  var m=document.getElementById('mask');
+  if(m){ m.style.opacity='0';
+    // 关键：淡出期间仍会吃点击，必须同步解绑
+    setTimeout(function(){ m.style.pointerEvents='none'; },900);
+  }
+}
+function reset(){
+  S.started=true; // 重来时已经开过场
+  S.warmth=0; S.released=0; S.ended=false;
+  S.glyphs.length=0; S.ripples.length=0; S.sparks.length=0;
+  S.lastReleaseT=NOW; S.idleHint=0;
+  var m=document.getElementById('mask'); if(m){ m.style.opacity='0'; m.style.pointerEvents='none'; }
+}
+
+// ---------- 更新 ----------
+function update(dt){
+  NOW+=dt*1000;
+  // 闲置彩蛋：太久没念，字会更殷勤地呼吸，并轻荡一圈
+  if(S.started && !S.ended){
+    var idle=NOW-S.lastReleaseT;
+    if(idle>16000){
+      S.idleHint=Math.min(1,S.idleHint+dt*0.4);
+      if(idle>16000+ (S._nxt||0)){
+        S._nxt=3400; var g=geo();
+        S.ripples.push({x:g.cx,y:g.cy,r:10,a:0.28,t:0,life:2.2});
+      }
+      S._nxt=(S._nxt||3400)-dt*1000;
+    } else { S.idleHint=Math.max(0,S.idleHint-dt*0.6); }
+  }
+  // 字
+  var i;
+  for(i=S.glyphs.length-1;i>=0;i--){
+    var gl=S.glyphs[i]; gl.t+=dt;
+    gl.x+=gl.vx*dt; gl.y+=gl.vy*dt; gl.vy+=6*dt; // 缓缓减速上浮
+    gl.vx*=0.99;
+    if(gl.t<0.5) gl.a=gl.t/0.5; else gl.a=Math.max(0,1-(gl.t-0.5)/(gl.life-0.5));
+    if(gl.t>=gl.life) S.glyphs.splice(i,1);
+  }
+  if(S.glyphs.length>80) S.glyphs.splice(0,S.glyphs.length-80); // capped
+  for(i=S.ripples.length-1;i>=0;i--){
+    var rp=S.ripples[i]; rp.t+=dt; rp.r+=54*dt;
+    rp.a=Math.max(0,0.5*(1-rp.t/rp.life));
+    if(rp.t>=rp.life) S.ripples.splice(i,1);
+  }
+  for(i=S.sparks.length-1;i>=0;i--){
+    var sp=S.sparks[i]; sp.t+=dt; sp.x+=sp.vx*dt; sp.y+=sp.vy*dt;
+    sp.vy+=60*dt; sp.a=Math.max(0,1-sp.t/sp.life);
+    if(sp.t>=sp.life) S.sparks.splice(i,1);
+  }
+  if(S.sparks.length>160) S.sparks.splice(0,S.sparks.length-160);
+}
+
+// ---------- 绘制 ----------
+function draw(){
+  var g=geo();
+  // 首行硬清屏
+  var top=lerpC(COOL_TOP,WARM_TOP,S.warmth), bot=lerpC(COOL_BOT,WARM_BOT,S.warmth);
+  var grad=ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,rgba(top,1)); grad.addColorStop(1,rgba(bot,1));
+  ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
+
+  // 涟漪
+  for(var i=0;i<S.ripples.length;i++){
+    var rp=S.ripples[i];
+    ctx.beginPath(); ctx.arc(rp.x,rp.y,rp.r,0,Math.PI*2);
+    ctx.strokeStyle=rgba([245,235,215],rp.a*0.5); ctx.lineWidth=1.4; ctx.stroke();
+  }
+  // 火花
+  for(i=0;i<S.sparks.length;i++){
+    var sp=S.sparks[i];
+    ctx.beginPath(); ctx.arc(sp.x,sp.y,1.6,0,Math.PI*2);
+    ctx.fillStyle=rgba([255,222,165],sp.a*0.9); ctx.fill();
+  }
+  // 浮起的字
+  for(i=0;i<S.glyphs.length;i++){
+    var gl=S.glyphs[i];
+    ctx.save(); ctx.translate(gl.x,gl.y); ctx.rotate(gl.rot);
+    ctx.font='300 '+gl.s+'px "PingFang SC","Microsoft YaHei",serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.shadowColor=rgba([255,220,160],0.5*gl.a); ctx.shadowBlur=18*gl.a;
+    ctx.fillStyle=rgba([245,238,225],gl.a*0.85);
+    ctx.fillText(S.mantra,0,0);
+    ctx.restore();
+  }
+  // 中央那一句：呼吸 + 暖光
+  var br=1+0.045*Math.sin(NOW/1000*1.2)+0.05*S.idleHint;
+  var glow=0.35+0.5*S.warmth;
+  ctx.save(); ctx.translate(g.cx,g.cy); ctx.scale(br,br);
+  ctx.font='300 '+g.word+'px "PingFang SC","Microsoft YaHei",serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.shadowColor=rgba([255,214,150],glow); ctx.shadowBlur=(26+40*S.warmth);
+  ctx.fillStyle=rgba([247,240,226],0.92);
+  ctx.fillText(S.mantra,0,0);
+  ctx.restore();
+
+  // 开场副标题（仅在还凉的时候淡淡陪着）
+  if(S.started && S.warmth<0.2){
+    var sa=(0.2-S.warmth)/0.2*0.6;
+    ctx.font='300 '+Math.min(W,H)*0.032+'px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.textAlign='center'; ctx.fillStyle=rgba([210,202,188],sa);
+    ctx.fillText('想说的，就这一句，也够。',g.cx,g.cy+g.word*0.95);
+  }
+  // 结尾的温柔一句
+  if(S.ended && S.warmth>=0.92){
+    ctx.save();
+    ctx.globalAlpha=Math.min(1,(S.warmth-0.92)/0.08);
+    ctx.textAlign='center';
+    ctx.font='300 '+Math.min(W,H)*0.034+'px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillStyle=rgba([247,238,222],0.95);
+    var ly=H*0.74;
+    ctx.fillText('你一遍遍念的那句，',g.cx,ly);
+    ctx.fillText('不是因为你绕不出来，',g.cx,ly+Math.min(W,H)*0.05);
+    ctx.fillText('是它真的接住了你。',g.cx,ly+Math.min(W,H)*0.10);
+    ctx.restore();
+  }
+}
+
+// ---------- 主循环 ----------
+function frame(){
+  var t=performance.now();
+  var dt=(t-lastT)/1000; if(dt>0.05) dt=0.05; if(dt<0) dt=0; lastT=t;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+
+// ---------- 输入：只绑 pointerdown，70ms 防抖 ----------
+function bindInput(){
+  cv.addEventListener('pointerdown',function(e){
+    e.preventDefault();
+    var now=performance.now();
+    if(now-lastDownT<70) return; // 防抖
+    lastDownT=now;
+    var x=e.clientX, y=e.clientY;
+    if(!S.started){ start(); return; }
+    release(x,y);
+  });
+  document.getElementById('reset').addEventListener('pointerdown',function(e){
+    e.preventDefault(); e.stopPropagation(); reset();
+  });
+  var m=document.getElementById('mask');
+  m.addEventListener('pointerdown',function(e){ e.preventDefault(); start(); });
+}
+
+// ---------- 启动 ----------
+function init(){
+  cv=document.getElementById('c'); ctx=cv.getContext('2d');
+  S.mantra=MANTRAS[(Math.random()*MANTRAS.length)|0];
+  resize(); window.addEventListener('resize',resize);
+  bindInput();
+  lastT=performance.now(); NOW=lastT; S.lastReleaseT=NOW;
+  requestAnimationFrame(frame);
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init);
+else init();
+
+// ---------- 测试探针 ----------
+globalThis.__G={ get S(){return S;}, release:release, reset:reset, start:start, update:update, draw:draw };
+})();
+</script>
+</body>
+</html>

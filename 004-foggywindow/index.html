@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>窗 · 放晴</title>
+<style>
+  :root{
+    --ink: #4a5560;
+    --soft: #7c8894;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#c9d2d8; }
+  body{
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  #stage{ position:fixed; inset:0; display:block; cursor:crosshair; }
+
+  /* 角落文案 */
+  #poem{
+    position:fixed; left:50%; bottom:5.4%; transform:translateX(-50%);
+    color:var(--soft); font-size:15px; letter-spacing:.18em; font-weight:400;
+    text-align:center; line-height:1.9; pointer-events:none;
+    text-shadow:0 1px 8px rgba(255,255,255,.55);
+    opacity:0; transition:opacity 2.2s ease; white-space:nowrap;
+  }
+  #poem.show{ opacity:.92; }
+
+  /* 开场标题 */
+  #intro{
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:22px;
+    background:rgba(205,213,219,.0); pointer-events:none; z-index:6;
+    transition:opacity 1.8s ease;
+  }
+  #intro h1{
+    color:#5a6672; font-size:30px; font-weight:500; letter-spacing:.32em;
+    text-shadow:0 2px 14px rgba(255,255,255,.6);
+  }
+  #intro p{
+    color:#7f8b96; font-size:14px; letter-spacing:.2em;
+    text-shadow:0 1px 8px rgba(255,255,255,.6);
+  }
+  #intro.hide{ opacity:0; }
+
+  /* 右下角控件 */
+  #tools{
+    position:fixed; right:18px; bottom:18px; z-index:8;
+    display:flex; gap:10px; align-items:center;
+  }
+  .btn{
+    width:42px; height:42px; border-radius:50%;
+    background:rgba(255,255,255,.42); backdrop-filter:blur(6px);
+    border:1px solid rgba(255,255,255,.55);
+    display:flex; align-items:center; justify-content:center;
+    color:#5a6672; font-size:17px; cursor:pointer;
+    transition:background .3s, transform .2s; pointer-events:auto;
+  }
+  .btn:hover{ background:rgba(255,255,255,.62); transform:translateY(-1px); }
+  .btn:active{ transform:scale(.92); }
+
+  /* 天气/时刻小标 */
+  #clock{
+    position:fixed; left:20px; top:18px; z-index:7;
+    color:var(--soft); font-size:13px; letter-spacing:.16em;
+    text-shadow:0 1px 8px rgba(255,255,255,.6); pointer-events:none;
+    opacity:0; transition:opacity 1.6s ease;
+  }
+  #clock.show{ opacity:.8; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="clock"></div>
+
+<div id="intro">
+  <h1>窗 · 放晴</h1>
+  <p>用手，轻轻擦一擦这扇雾蒙蒙的窗</p>
+</div>
+
+<div id="poem"></div>
+
+<div id="tools">
+  <div class="btn" id="sound" title="声音">🔈</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var stage = document.getElementById('stage');
+  var ctx = stage.getContext('2d');
+  var poemEl = document.getElementById('poem');
+  var introEl = document.getElementById('intro');
+  var clockEl = document.getElementById('clock');
+  var soundBtn = document.getElementById('sound');
+
+  var W = 0, H = 0, DPR = 1;
+  // 离屏：窗外风景层 + 雾层
+  var scene = document.createElement('canvas');
+  var sctx = scene.getContext('2d');
+  var fog = document.createElement('canvas');
+  var fctx = fog.getContext('2d');
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    [stage, scene, fog].forEach(function(c){
+      c.width = Math.floor(W * DPR);
+      c.height = Math.floor(H * DPR);
+    });
+    stage.style.width = W + 'px';
+    stage.style.height = H + 'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    sctx.setTransform(DPR,0,0,DPR,0,0);
+    fctx.setTransform(DPR,0,0,DPR,0,0);
+    buildStatic();
+    resetFog();
+  }
+
+  // ---------- 窗外静态元素（远山 / 云 / 鸟）----------
+  var hills = [], clouds = [], birds = [];
+  function rnd(a,b){ return a + Math.random()*(b-a); }
+
+  function buildStatic(){
+    hills = [];
+    // 三层远山，低饱和青灰，近深远浅
+    for(var layer=0; layer<3; layer++){
+      var pts = [];
+      var baseY = H*0.52 + layer*H*0.11;
+      var amp = H*0.05 - layer*H*0.008;
+      var step = W/6;
+      for(var x=-step; x<=W+step; x+=step){
+        pts.push({ x:x, y: baseY - amp + Math.sin((x/W)*Math.PI*rnd(1.2,2.2) + layer)*amp });
+      }
+      hills.push({ pts:pts, layer:layer });
+    }
+    clouds = [];
+    for(var i=0;i<5;i++){
+      clouds.push({
+        x: rnd(0,W), y: rnd(H*0.10, H*0.40),
+        s: rnd(0.7,1.5), spd: rnd(0.06,0.16), a: rnd(0.5,0.9)
+      });
+    }
+    birds = [];
+  }
+
+  // ---------- 一天的流转（晨 → 昼 → 暮 → 夜微光，循环）----------
+  // dayPhase 0..1 缓慢推进；映射天空色带
+  var dayPhase = 0.08;
+  var phaseSpeed = 1/ (60*1000*5); // 约 5 分钟一轮（ms 基）
+
+  // 关键色阶：晨曦 / 上午 / 正午 / 黄昏 / 暮色
+  var skyStops = [
+    { p:0.00, top:[248,225,214], mid:[250,236,222], bot:[236,231,220] }, // 晨曦微粉
+    { p:0.28, top:[176,206,232], mid:[209,228,240], bot:[231,239,238] }, // 上午清蓝
+    { p:0.50, top:[150,193,231], mid:[198,224,243], bot:[228,240,242] }, // 正午晴蓝
+    { p:0.74, top:[247,201,160], mid:[250,222,190], bot:[236,220,206] }, // 黄昏暖金
+    { p:0.90, top:[159,150,178], mid:[196,182,196], bot:[214,206,206] }, // 暮色紫灰
+    { p:1.00, top:[248,225,214], mid:[250,236,222], bot:[236,231,220] }  // 回到晨
+  ];
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function mix(c1,c2,t){ return [ lerp(c1[0],c2[0],t), lerp(c1[1],c2[1],t), lerp(c1[2],c2[2],t) ]; }
+  function rgb(c){ return 'rgb('+ (c[0]|0)+','+(c[1]|0)+','+(c[2]|0)+')'; }
+  function sampleSky(p){
+    for(var i=0;i<skyStops.length-1;i++){
+      var a=skyStops[i], b=skyStops[i+1];
+      if(p>=a.p && p<=b.p){
+        var t=(p-a.p)/(b.p-a.p);
+        return { top:mix(a.top,b.top,t), mid:mix(a.mid,b.mid,t), bot:mix(a.bot,b.bot,t) };
+      }
+    }
+    return { top:skyStops[0].top, mid:skyStops[0].mid, bot:skyStops[0].bot };
+  }
+
+  // 太阳/月：随 dayPhase 划过天空
+  function sunPos(){
+    // 0 从左下升，0.5 顶，1 右下落
+    var ang = Math.PI * (dayPhase*0.86 + 0.07); // 0.07π..0.93π
+    var cx = W*0.5, r = Math.min(W,H)*0.62;
+    return { x: cx - Math.cos(ang)*r*0.7, y: H*0.62 - Math.sin(ang)*r*0.5 };
+  }
+
+  // ---------- 绘制窗外风景到 scene 层 ----------
+  function drawScene(now){
+    var sky = sampleSky(dayPhase);
+    var g = sctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, rgb(sky.top));
+    g.addColorStop(0.5, rgb(sky.mid));
+    g.addColorStop(1, rgb(sky.bot));
+    sctx.fillStyle = g;
+    sctx.fillRect(0,0,W,H);
+
+    // 太阳/暮光晕
+    var sp = sunPos();
+    var warm = dayPhase>0.6 ? 1 : 0.75;
+    var sunColor = dayPhase>0.82 ? [235,225,235] : (dayPhase>0.6 ? [255,214,168] : [255,247,228]);
+    var sg = sctx.createRadialGradient(sp.x,sp.y,0, sp.x,sp.y, Math.min(W,H)*0.5);
+    sg.addColorStop(0, 'rgba('+sunColor[0]+','+sunColor[1]+','+sunColor[2]+','+(0.55*warm)+')');
+    sg.addColorStop(0.25,'rgba('+sunColor[0]+','+sunColor[1]+','+sunColor[2]+',0.16)');
+    sg.addColorStop(1, 'rgba('+sunColor[0]+','+sunColor[1]+','+sunColor[2]+',0)');
+    sctx.fillStyle = sg;
+    sctx.fillRect(0,0,W,H);
+    // 太阳本体
+    sctx.beginPath();
+    sctx.arc(sp.x, sp.y, Math.min(W,H)*0.045, 0, Math.PI*2);
+    sctx.fillStyle = 'rgba('+sunColor[0]+','+sunColor[1]+','+sunColor[2]+',0.9)';
+    sctx.fill();
+
+    // 云（缓慢横移）
+    for(var i=0;i<clouds.length;i++){
+      var c = clouds[i];
+      c.x += c.spd;
+      if(c.x > W + 140*c.s) c.x = -140*c.s;
+      drawCloud(c);
+    }
+
+    // 远山（近深远浅，随天色微调）
+    for(var h=hills.length-1; h>=0; h--){
+      var hh = hills[h];
+      var shade = 0.30 + hh.layer*0.16;
+      var base = mix(sky.bot, [90,110,120], 0.5 - hh.layer*0.12);
+      sctx.beginPath();
+      sctx.moveTo(-20, H+20);
+      for(var k=0;k<hh.pts.length;k++){
+        var p0 = hh.pts[k];
+        if(k===0) sctx.lineTo(p0.x, p0.y);
+        else{
+          var pm = hh.pts[k-1];
+          var mx=(pm.x+p0.x)/2, my=(pm.y+p0.y)/2;
+          sctx.quadraticCurveTo(pm.x, pm.y, mx, my);
+        }
+      }
+      sctx.lineTo(W+20, H+20);
+      sctx.closePath();
+      sctx.fillStyle = 'rgba('+(base[0]|0)+','+(base[1]|0)+','+(base[2]|0)+','+(0.55+hh.layer*0.14)+')';
+      sctx.fill();
+    }
+
+    // 鸟：偶发一小群掠过（越擦越通透越容易出现）
+    for(var b=birds.length-1;b>=0;b--){
+      var bd = birds[b];
+      bd.x += bd.vx; bd.y += bd.vy; bd.t += 0.016;
+      var flap = Math.sin(bd.t*8)*0.5+0.5;
+      sctx.strokeStyle = 'rgba(70,80,90,'+bd.a+')';
+      sctx.lineWidth = 1.6;
+      sctx.beginPath();
+      var w = 9*bd.s;
+      sctx.moveTo(bd.x-w, bd.y + flap*3);
+      sctx.quadraticCurveTo(bd.x, bd.y - 3, bd.x+w, bd.y+flap*3);
+      sctx.stroke();
+      if(bd.x < -30 || bd.x > W+30) birds.splice(b,1);
+    }
+  }
+
+  function drawCloud(c){
+    sctx.save();
+    sctx.translate(c.x, c.y);
+    sctx.scale(c.s, c.s);
+    var cg = sctx.createRadialGradient(0,0,4, 0,0,70);
+    cg.addColorStop(0,'rgba(255,255,255,'+(c.a*0.9)+')');
+    cg.addColorStop(1,'rgba(255,255,255,0)');
+    sctx.fillStyle = cg;
+    var lobes = [[0,0,46],[38,6,34],[-40,8,32],[16,-14,30],[-18,-10,26]];
+    for(var i=0;i<lobes.length;i++){
+      sctx.beginPath();
+      sctx.arc(lobes[i][0], lobes[i][1], lobes[i][2], 0, Math.PI*2);
+      sctx.fill();
+    }
+    sctx.restore();
+  }
+
+  // ---------- 雾层 ----------
+  function resetFog(){
+    fctx.clearRect(0,0,W,H);
+    // 冷暖交织的雾白，带极淡竖向纹理
+    var fg = fctx.createLinearGradient(0,0,0,H);
+    fg.addColorStop(0,'rgba(236,240,243,0.96)');
+    fg.addColorStop(0.5,'rgba(228,233,237,0.95)');
+    fg.addColorStop(1,'rgba(232,235,236,0.96)');
+    fctx.fillStyle = fg;
+    fctx.fillRect(0,0,W,H);
+    // 竖向水汽条纹
+    fctx.globalAlpha = 0.05;
+    for(var i=0;i<40;i++){
+      var x = Math.random()*W;
+      fctx.fillStyle = Math.random()>0.5 ? '#ffffff' : '#c7ced3';
+      fctx.fillRect(x, 0, rnd(1,3), H);
+    }
+    fctx.globalAlpha = 1;
+    cleared = 0; clearedSamples = 0;
+  }
+
+  // 擦拭：在雾层用 destination-out 抹除
+  var lastPt = null;
+  var drips = []; // 水珠
+  var cleared = 0, clearedSamples = 0; // 累计通透度
+
+  function wipeAt(x, y, hard){
+    var r = Math.min(W,H) * (hard?0.075:0.062);
+    fctx.save();
+    fctx.globalCompositeOperation = 'destination-out';
+    var grd = fctx.createRadialGradient(x,y,0, x,y,r);
+    grd.addColorStop(0,'rgba(0,0,0,0.55)');
+    grd.addColorStop(0.6,'rgba(0,0,0,0.28)');
+    grd.addColorStop(1,'rgba(0,0,0,0)');
+    fctx.fillStyle = grd;
+    fctx.beginPath();
+    fctx.arc(x,y,r,0,Math.PI*2);
+    fctx.fill();
+    fctx.restore();
+
+    cleared++; // 简单累计（越擦越通透）
+    if(cleared % 6 === 0 && drips.length < 60){
+      drips.push({ x: x + rnd(-r*0.5,r*0.5), y: y + rnd(-r*0.4,r*0.2),
+                   vy: 0, r: rnd(1.4,3.2), life: 1, trail: rnd(0.6,1) });
+    }
+  }
+
+  function strokeWipe(x0,y0,x1,y1){
+    var dx=x1-x0, dy=y1-y0;
+    var dist = Math.hypot(dx,dy);
+    var steps = Math.max(1, Math.floor(dist/10));
+    for(var i=0;i<=steps;i++){
+      wipeAt(x0+dx*i/steps, y0+dy*i/steps, false);
+    }
+    // 擦得越多，越可能引来一只鸟
+    if(Math.random() < 0.012 && birds.length < 6 && cleared > 40){
+      var fromL = Math.random()>0.5;
+      var n = 1 + (Math.random()*3|0);
+      for(var b=0;b<n;b++){
+        birds.push({
+          x: fromL? -20 - b*24 : W+20 + b*24,
+          y: rnd(H*0.14, H*0.34) + b*6,
+          vx: fromL? rnd(0.8,1.5) : -rnd(0.8,1.5),
+          vy: rnd(-0.05,0.05), s: rnd(0.7,1.1), a: rnd(0.4,0.7), t: Math.random()*6
+        });
+      }
+    }
+  }
+
+  // 水珠下滑：在雾层再抹出一条细痕
+  function updateDrips(){
+    for(var i=drips.length-1;i>=0;i--){
+      var d = drips[i];
+      d.vy += 0.06;
+      if(d.vy > 2.4) d.vy = 2.4;
+      var ny = d.y + d.vy;
+      // 沿途抹除细痕
+      fctx.save();
+      fctx.globalCompositeOperation='destination-out';
+      fctx.strokeStyle='rgba(0,0,0,'+(0.22*d.trail)+')';
+      fctx.lineWidth = d.r*1.3;
+      fctx.lineCap='round';
+      fctx.beginPath();
+      fctx.moveTo(d.x, d.y);
+      fctx.lineTo(d.x, ny);
+      fctx.stroke();
+      fctx.restore();
+      d.y = ny;
+      d.life -= 0.006;
+      if(d.y > H+10 || d.life <= 0) drips.splice(i,1);
+    }
+  }
+
+  // 极轻回雾（呼吸感，不惩罚）——只补极淡一层
+  var refogTick = 0;
+  function refog(){
+    refogTick++;
+    if(refogTick % 3 !== 0) return;
+    fctx.save();
+    fctx.globalCompositeOperation='source-over';
+    fctx.globalAlpha = 0.0016;
+    var fg = fctx.createLinearGradient(0,0,0,H);
+    fg.addColorStop(0,'rgba(236,240,243,1)');
+    fg.addColorStop(1,'rgba(232,235,236,1)');
+    fctx.fillStyle = fg;
+    fctx.fillRect(0,0,W,H);
+    fctx.restore();
+  }
+
+  // 画水珠高光（在主画布上，营造玻璃上的水珠）
+  function drawDripHighlights(){
+    for(var i=0;i<drips.length;i++){
+      var d = drips[i];
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r*1.4, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(255,255,255,'+(0.10*d.life)+')';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(d.x - d.r*0.4, d.y - d.r*0.4, d.r*0.5, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(255,255,255,'+(0.4*d.life)+')';
+      ctx.fill();
+    }
+  }
+
+  // 窗框（内景暗示：四周柔和暗角 + 细窗棂）
+  function drawFrame(){
+    var vg = ctx.createRadialGradient(W/2,H/2, Math.min(W,H)*0.35, W/2,H/2, Math.max(W,H)*0.72);
+    vg.addColorStop(0,'rgba(0,0,0,0)');
+    vg.addColorStop(1,'rgba(60,66,74,0.22)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  // ---------- 音频（懒加载，可静音）----------
+  var actx=null, ambNode=null, ambGain=null, wipeGain=null, wipeNode=null, soundOn=false;
+  function makeNoiseBuffer(){
+    var len = actx.sampleRate*2;
+    var buf = actx.createBuffer(1, len, actx.sampleRate);
+    var data = buf.getChannelData(0);
+    for(var i=0;i<len;i++) data[i] = Math.random()*2-1;
+    return buf;
+  }
+  function initAudio(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      // 环境细雨/风：白噪声 + 低通
+      var buf = makeNoiseBuffer();
+      ambNode = actx.createBufferSource();
+      ambNode.buffer = buf; ambNode.loop = true;
+      var lp = actx.createBiquadFilter();
+      lp.type='lowpass'; lp.frequency.value = 480;
+      ambGain = actx.createGain(); ambGain.gain.value = 0.0;
+      ambNode.connect(lp); lp.connect(ambGain); ambGain.connect(actx.destination);
+      ambNode.start();
+      // 擦拭摩擦声：另一路噪声 + 带通 + 增益（擦时短暂拉高）
+      wipeNode = actx.createBufferSource();
+      wipeNode.buffer = makeNoiseBuffer(); wipeNode.loop = true;
+      var bp = actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1400; bp.Q.value=0.6;
+      wipeGain = actx.createGain(); wipeGain.gain.value = 0.0;
+      wipeNode.connect(bp); bp.connect(wipeGain); wipeGain.connect(actx.destination);
+      wipeNode.start();
+    }catch(e){ actx=null; }
+  }
+  function setSound(on){
+    soundOn = on;
+    soundBtn.textContent = on ? '🔊' : '🔈';
+    if(on){
+      initAudio();
+      if(actx && actx.state==='suspended') actx.resume();
+      if(ambGain) ambGain.gain.setTargetAtTime(0.10, actx.currentTime, 1.2);
+    }else{
+      if(ambGain) ambGain.gain.setTargetAtTime(0.0, actx.currentTime, 0.6);
+      if(wipeGain) wipeGain.gain.setTargetAtTime(0.0, actx.currentTime, 0.2);
+    }
+  }
+  soundBtn.addEventListener('click', function(){ setSound(!soundOn); });
+
+  var wipeSoundDecay = 0;
+  function pokeWipeSound(){
+    if(!soundOn || !actx || !wipeGain) return;
+    wipeSoundDecay = 1;
+    wipeGain.gain.setTargetAtTime(0.05, actx.currentTime, 0.05);
+  }
+
+  // ---------- 交互 ----------
+  var pressing = false, started = false;
+  function pt(e){
+    var t = (e.touches && e.touches[0]) ? e.touches[0] : e;
+    return { x: t.clientX, y: t.clientY };
+  }
+  function onDown(e){
+    e.preventDefault();
+    pressing = true;
+    var p = pt(e); lastPt = p;
+    firstTouch();
+    wipeAt(p.x, p.y, true);
+    pokeWipeSound();
+  }
+  function onMove(e){
+    if(!pressing) return;
+    e.preventDefault();
+    var p = pt(e);
+    if(lastPt) strokeWipe(lastPt.x, lastPt.y, p.x, p.y);
+    lastPt = p;
+    pokeWipeSound();
+  }
+  function onUp(){ pressing = false; lastPt = null; }
+
+  function firstTouch(){
+    if(started) return;
+    started = true;
+    introEl.classList.add('hide');
+    setTimeout(function(){ if(introEl.parentNode) introEl.style.display='none'; }, 1900);
+    setTimeout(function(){
+      poemEl.textContent = '擦到哪里，天就亮到哪里。';
+      poemEl.classList.add('show');
+    }, 2600);
+    clockEl.classList.add('show');
+  }
+
+  stage.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  stage.addEventListener('touchstart', onDown, {passive:false});
+  stage.addEventListener('touchmove', onMove, {passive:false});
+  window.addEventListener('touchend', onUp);
+
+  // 时刻文字
+  function phaseLabel(){
+    var p = dayPhase;
+    if(p<0.18) return '清晨';
+    if(p<0.42) return '上午';
+    if(p<0.60) return '正午';
+    if(p<0.80) return '黄昏';
+    return '暮色';
+  }
+
+  // ---------- 主循环 ----------
+  var last = performance.now();
+  function frame(now){
+    var dt = now - last; last = now;
+    dayPhase += dt * phaseSpeed;
+    if(dayPhase >= 1) dayPhase -= 1;
+
+    // 擦拭音渐弱
+    if(wipeSoundDecay > 0 && actx && wipeGain && soundOn){
+      wipeSoundDecay -= 0.02;
+      if(wipeSoundDecay <= 0) wipeGain.gain.setTargetAtTime(0.0, actx.currentTime, 0.15);
+    }
+
+    drawScene(now);      // 窗外风景 → scene
+    updateDrips();       // 水珠沿途抹痕
+    refog();             // 极轻回雾
+
+    // 合成：先窗外，再雾层，再水珠高光，再窗框暗角
+    ctx.clearRect(0,0,W,H);
+    ctx.drawImage(scene, 0,0, W, H);
+    ctx.drawImage(fog, 0,0, W, H);
+    drawDripHighlights();
+    drawFrame();
+
+    // 时刻标签
+    if(clockEl.classList.contains('show')) clockEl.textContent = phaseLabel();
+
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+  requestAnimationFrame(frame);
+
+  // 供运行时测试探针使用（无害）
+  window.__game = {
+    wipe: function(x,y){ wipeAt(x,y,false); },
+    stroke: strokeWipe,
+    state: function(){ return { W:W, H:H, cleared:cleared, drips:drips.length, birds:birds.length, dayPhase:dayPhase }; }
+  };
+})();
+</script>
+</body>
+</html>

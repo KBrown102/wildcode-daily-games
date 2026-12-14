@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>星象 · 十二宫</title>
+<style>
+  :root{
+    --bg0:#05060f; --bg1:#0a0c1d; --ink:#e9ecff; --muted:#8b90b8;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg0);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif;
+    overflow:hidden; user-select:none; -webkit-user-select:none;}
+  #game{position:fixed;inset:0;display:block;touch-action:none;}
+
+  /* ===== 关卡选择页（星盘轮盘） ===== */
+  #select{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    overflow:hidden;background:radial-gradient(circle at 50% 50%,#0c0f24 0%,#05060f 72%);}
+  #select.hidden{display:none;}
+  .wheel{position:absolute;inset:0;}
+  .wheel-ring{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    border:1px solid rgba(255,255,255,.06);border-radius:50%;pointer-events:none;
+    width:calc(var(--r, 160px)*2);height:calc(var(--r, 160px)*2);}
+  .wheel-ring:nth-child(2){width:calc(var(--r, 160px)*1.42);height:calc(var(--r, 160px)*1.42);border-color:rgba(255,255,255,.035);}
+  .wheel-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;z-index:2;
+    max-width:min(62vw,260px);pointer-events:none;}
+  .wheel-center .title{font-size:24px;font-weight:600;letter-spacing:8px;}
+  .wheel-center .sub{font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.7;letter-spacing:.5px;}
+  .wheel-center .prog{font-size:13px;color:var(--muted);margin-top:14px;letter-spacing:1px;}
+  .wheel-item{position:absolute;left:50%;top:50%;z-index:3;width:min(66px,13.5vw);height:min(66px,13.5vw);
+    border-radius:50%;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);
+    transform:translate(-50%,-50%) rotate(var(--a)) translateY(calc(-1*var(--r))) rotate(calc(-1*var(--a)));
+    transition:transform .18s,border-color .25s,background .25s,box-shadow .3s;--c:#9aa0d0;}
+  .wheel-item:active{transform:translate(-50%,-50%) rotate(var(--a)) translateY(calc(-1*var(--r))) rotate(calc(-1*var(--a))) scale(.92);}
+  .wheel-item .sym{font-size:min(24px,5.5vw);line-height:1;color:#cfd3ff;transition:color .3s,text-shadow .3s;}
+  .wheel-item .cn{font-size:min(10px,2.4vw);color:var(--muted);margin-top:4px;letter-spacing:.5px;}
+  .wheel-item.done{background:color-mix(in srgb,var(--c) 14%,transparent);border-color:var(--c);
+    box-shadow:0 0 18px color-mix(in srgb,var(--c) 45%,transparent);}
+  .wheel-item.done .sym{color:#fff;text-shadow:0 0 10px var(--c);}
+  .wheel-item.done .cn{color:#e8eaff;}
+  .wheel-item.locked{opacity:.38;cursor:pointer;}
+  .wheel-item.locked .sym{filter:grayscale(1);}
+
+  /* ===== 游戏内 HUD ===== */
+  #hud{position:fixed;top:0;left:0;right:0;z-index:15;display:flex;align-items:center;
+    justify-content:space-between;padding:max(14px,env(safe-area-inset-top)) 16px 10px;
+    pointer-events:none;}
+  #hud.hidden{display:none;}
+  .hud-left{display:flex;align-items:center;gap:10px;}
+  .hud-sym{font-size:22px;}
+  .hud-name{font-size:15px;letter-spacing:2px;}
+  .hud-prog{font-size:12px;color:var(--muted);margin-top:2px;letter-spacing:1px;}
+  .hud-btns{display:flex;gap:8px;pointer-events:auto;}
+  .icon-btn{width:38px;height:38px;border-radius:50%;border:1px solid rgba(255,255,255,.12);
+    background:rgba(10,12,29,.5);color:var(--ink);font-size:15px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);}
+  .icon-btn:active{transform:scale(.92);}
+  .hud-hint{position:fixed;left:0;right:0;bottom:max(20px,env(safe-area-inset-bottom));
+    text-align:center;color:var(--muted);font-size:12.5px;letter-spacing:2px;z-index:15;
+    pointer-events:none;transition:opacity .6s;}
+  .hud-hint.hidden{display:none;}
+
+  /* ===== 结算卡片 ===== */
+  #result{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;
+    padding:20px;opacity:0;pointer-events:none;transition:opacity .5s;}
+  #result.show{opacity:1;pointer-events:auto;}
+  .card{width:100%;max-width:340px;border-radius:24px;padding:30px 26px 24px;text-align:center;
+    background:rgba(14,16,34,.82);border:1px solid rgba(255,255,255,.12);
+    box-shadow:0 20px 60px rgba(0,0,0,.5);backdrop-filter:blur(10px);
+    transform:translateY(14px) scale(.98);transition:transform .5s;}
+  #result.show .card{transform:translateY(0) scale(1);}
+  .card .bigSym{font-size:62px;line-height:1;margin-bottom:6px;}
+  .card .rTitle{font-size:20px;font-weight:600;letter-spacing:3px;margin-top:4px;}
+  .card .rMeta{font-size:12.5px;color:var(--muted);margin-top:9px;letter-spacing:1px;}
+  .card .rPoem{font-size:14px;color:#dfe2ff;margin:16px 6px 4px;line-height:1.8;letter-spacing:1px;}
+  .card .rBtns{display:flex;gap:10px;margin-top:22px;justify-content:center;flex-wrap:wrap;}
+  .rBtns button{flex:1;min-width:84px;padding:12px 0;border-radius:14px;border:none;cursor:pointer;
+    font-size:13.5px;letter-spacing:1px;font-family:inherit;transition:transform .15s,filter .2s;}
+  .rBtns button:active{transform:scale(.95);}
+  .btn-ghost{background:rgba(255,255,255,.08);color:var(--ink);}
+  .btn-main{background:linear-gradient(135deg,#7b8cff,#a97bff);color:#fff;font-weight:600;}
+
+  /* ===== 轻提示 ===== */
+  #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(10px);
+    background:rgba(20,22,44,.92);color:#dfe2ff;padding:10px 18px;border-radius:30px;
+    font-size:13px;letter-spacing:1px;z-index:40;opacity:0;pointer-events:none;
+    transition:opacity .3s,transform .3s;border:1px solid rgba(255,255,255,.1);}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+</style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- 关卡选择页 -->
+  <div id="select">
+    <div class="wheel" id="wheel">
+      <div class="wheel-ring"></div>
+      <div class="wheel-ring"></div>
+      <div class="wheel-center">
+        <div class="title">星象 · 十二宫</div>
+        <div class="sub">点亮每一座星座的星，<br>唤醒它沉睡的形状。</div>
+        <div class="prog" id="selFoot">已唤醒 0 / 12 座星座</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 游戏内 HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-left">
+      <div class="hud-sym" id="hudSym">♈</div>
+      <div>
+        <div class="hud-name" id="hudName">白羊座</div>
+        <div class="hud-prog" id="hudProg">已点亮 0 / 4</div>
+      </div>
+    </div>
+    <div class="hud-btns">
+      <button class="icon-btn" id="btnMute" title="静音">♪</button>
+      <button class="icon-btn" id="btnExit" title="返回">✕</button>
+    </div>
+  </div>
+  <div class="hud-hint hidden" id="hint">轻触图中暗淡的星，把它们一一唤醒</div>
+
+  <!-- 结算卡片 -->
+  <div id="result">
+    <div class="card" id="card">
+      <div class="bigSym" id="rSym">♈</div>
+      <div class="rTitle" id="rTitle">白羊座 激活成功</div>
+      <div class="rMeta" id="rMeta">3.21 - 4.19 · 火象</div>
+      <div class="rPoem" id="rPoem"></div>
+      <div class="rBtns">
+        <button class="btn-ghost" id="btnReplay">重玩</button>
+        <button class="btn-ghost" id="btnBack">返回关卡</button>
+        <button class="btn-main" id="btnNext">下一个星座</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+<script>
+"use strict";
+(function(){
+  // ===================== 星座数据 =====================
+  // stars: 归一化坐标 [x,y] ∈ [0,1]（y 向下）；edges: 连线（用 stars 序号对）
+  const ZODIAC = [
+    {cn:"白羊座",en:"Aries",sym:"♈",date:"3.21 - 4.19",elem:"火",color:"#ff7a59",
+     poem:"先迈出一步，路就在脚下。",
+     stars:[[0.20,0.60],[0.40,0.45],[0.60,0.50],[0.80,0.35]],
+     edges:[[0,1],[1,2],[2,3]]},
+    {cn:"金牛座",en:"Taurus",sym:"♉",date:"4.20 - 5.20",elem:"土",color:"#8fd19e",
+     poem:"慢一点，也要把根扎稳。",
+     stars:[[0.20,0.75],[0.40,0.55],[0.55,0.55],[0.75,0.75],[0.75,0.25],[0.85,0.30],[0.80,0.35]],
+     edges:[[0,1],[1,2],[2,3],[2,4],[4,5],[5,6],[6,4]]},
+    {cn:"双子座",en:"Gemini",sym:"♊",date:"5.21 - 6.21",elem:"风",color:"#9ad0ff",
+     poem:"两个声音，也可以是一首歌。",
+     stars:[[0.35,0.25],[0.60,0.25],[0.35,0.55],[0.60,0.55],[0.35,0.80],[0.60,0.80]],
+     edges:[[0,2],[2,4],[1,3],[3,5],[0,1]]},
+    {cn:"巨蟹座",en:"Cancer",sym:"♋",date:"6.22 - 7.22",elem:"水",color:"#7fd4e8",
+     poem:"家不是地方，是被记得。",
+     stars:[[0.50,0.25],[0.50,0.50],[0.30,0.70],[0.70,0.70],[0.50,0.75]],
+     edges:[[0,1],[1,2],[1,3],[1,4]]},
+    {cn:"狮子座",en:"Leo",sym:"♌",date:"7.23 - 8.22",elem:"火",color:"#ffb24d",
+     poem:"你亮的时候，不必道歉。",
+     stars:[[0.70,0.25],[0.62,0.30],[0.57,0.40],[0.52,0.50],[0.55,0.62],[0.35,0.65],[0.20,0.55]],
+     edges:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[4,6]]},
+    {cn:"处女座",en:"Virgo",sym:"♍",date:"8.23 - 9.22",elem:"土",color:"#c7e9b0",
+     poem:"把一件事做好，本身就是光。",
+     stars:[[0.65,0.25],[0.55,0.40],[0.45,0.55],[0.55,0.75],[0.30,0.60],[0.75,0.55]],
+     edges:[[0,1],[1,2],[2,3],[2,4],[2,5]]},
+    {cn:"天秤座",en:"Libra",sym:"♎",date:"9.23 - 10.23",elem:"风",color:"#c4b5ff",
+     poem:"平衡不是不动，是一次次轻轻找回。",
+     stars:[[0.50,0.20],[0.30,0.45],[0.70,0.45],[0.30,0.75],[0.70,0.75],[0.50,0.50]],
+     edges:[[0,5],[5,1],[5,2],[1,3],[2,4]]},
+    {cn:"天蝎座",en:"Scorpio",sym:"♏",date:"10.24 - 11.22",elem:"水",color:"#d98cff",
+     poem:"深一点的感情，才装得下认真。",
+     stars:[[0.20,0.25],[0.32,0.28],[0.42,0.38],[0.48,0.52],[0.52,0.66],[0.65,0.75],[0.72,0.62],[0.62,0.48]],
+     edges:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,2]]},
+    {cn:"射手座",en:"Sagittarius",sym:"♐",date:"11.23 - 12.21",elem:"火",color:"#ff8c6b",
+     poem:"箭头朝着远方，脚步才轻盈。",
+     stars:[[0.55,0.20],[0.35,0.35],[0.45,0.52],[0.70,0.50],[0.75,0.35],[0.60,0.30],[0.82,0.20]],
+     edges:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,0],[5,6]]},
+    {cn:"摩羯座",en:"Capricornus",sym:"♑",date:"12.22 - 1.19",elem:"土",color:"#d9c2a0",
+     poem:"一步一步，山自己会让路。",
+     stars:[[0.25,0.30],[0.50,0.20],[0.75,0.35],[0.65,0.65],[0.35,0.60]],
+     edges:[[0,1],[1,2],[2,3],[3,4],[4,0],[1,4]]},
+    {cn:"水瓶座",en:"Aquarius",sym:"♒",date:"1.20 - 2.18",elem:"风",color:"#8be0ff",
+     poem:"不一样，也可以很温柔。",
+     stars:[[0.20,0.25],[0.35,0.30],[0.30,0.50],[0.50,0.55],[0.45,0.75],[0.65,0.70],[0.60,0.45],[0.75,0.40]],
+     edges:[[0,1],[1,2],[2,3],[3,4],[4,5],[1,6],[6,7]]},
+    {cn:"双鱼座",en:"Pisces",sym:"♓",date:"2.19 - 3.20",elem:"水",color:"#ff9ecf",
+     poem:"两条鱼朝不同方向，也被同一根线牵着。",
+     stars:[[0.25,0.35],[0.35,0.50],[0.50,0.50],[0.65,0.50],[0.75,0.35],[0.65,0.70],[0.35,0.70]],
+     edges:[[0,1],[1,2],[2,3],[3,4],[2,6],[6,0],[2,5],[5,4]]}
+  ];
+
+  const PENTA = [523.25,587.33,659.25,783.99,880.00]; // C5 D5 E5 G5 A5
+
+  // ===================== DOM & 状态 =====================
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const $ = id => document.getElementById(id);
+  const selectEl=$("select"), hudEl=$("hud"), hintEl=$("hint"), resultEl=$("result"),
+        wheelEl=$("wheel"), selFoot=$("selFoot"), toastEl=$("toast");
+
+  let dpr=1, W=0, H=0, fx=0, fy=0, fw=0, fh=0;
+  let state="select";          // select | play
+  let cur=-1;                   // 当前星座 index
+  let lit=[];                   // 每颗星是否点亮
+  let litCount=0;
+  let activating=false, activated=false, actStart=0, totalEdgeTime=0;
+  let bloom=null;               // {start}
+  let particles=[];
+  let hoverIdx=-1;
+  let ambient=[];               // 背景星
+  let lastT=0;
+
+  // 进度持久化
+  const KEY="zodiac_progress_v1";
+  let progress={unlocked:0, done:[]};
+  try{ const s=localStorage.getItem(KEY); if(s) progress=JSON.parse(s); }catch(e){}
+  if(typeof progress.unlocked!=="number") progress.unlocked=0;
+  if(!Array.isArray(progress.done)) progress.done=[];
+  function saveProgress(){
+    try{ localStorage.setItem(KEY, JSON.stringify(progress)); }catch(e){}
+  }
+
+  // ===================== 音频 =====================
+  let ac=null, master=null, muted=false;
+  try{ muted = localStorage.getItem("zodiac_mute")==="1"; }catch(e){}
+  function ensureAudio(){
+    if(ac) return;
+    try{
+      const AC = window.AudioContext||window.webkitAudioContext;
+      ac = new AC();
+      master = ac.createGain();
+      master.gain.value = muted?0:0.9;
+      master.connect(ac.destination);
+    }catch(e){ ac=null; }
+  }
+  function blip(freq,dur,type,gain,when){
+    if(!ac) return;
+    const t=(when||ac.currentTime);
+    const o=ac.createOscillator(), g=ac.createGain();
+    o.type=type||"sine"; o.frequency.value=freq;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(gain||0.12,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g).connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }
+  function sndLit(i){ ensureAudio(); if(!ac)return; blip(PENTA[i%PENTA.length],0.55,"sine",0.10); }
+  function sndConnect(){ ensureAudio(); if(!ac)return; blip(392,0.9,"triangle",0.07); blip(587.33,0.9,"sine",0.05,ac.currentTime+0.05); }
+  function sndSuccess(){
+    ensureAudio(); if(!ac)return;
+    const base=[523.25,659.25,783.99,1046.5];
+    base.forEach((f,i)=> blip(f,1.1,"sine",0.10, ac.currentTime+i*0.12));
+  }
+
+  // ===================== 尺寸 =====================
+  function resize(){
+    dpr = Math.min(window.devicePixelRatio||1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W*dpr); canvas.height = Math.floor(H*dpr);
+    canvas.style.width = W+"px"; canvas.style.height = H+"px";
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    const topPad = 96, botPad = 70;
+    const avail = Math.min(W*0.92, (H-topPad-botPad)*0.94);
+    fw = avail; fh = avail;
+    fx = (W-fw)/2;
+    fy = topPad + (H-topPad-botPad-fh)/2;
+    if(ambient.length===0) buildAmbient();
+    if(state === "select") buildWheel();
+  }
+  function buildAmbient(){
+    ambient=[];
+    const n=90;
+    for(let i=0;i<n;i++){
+      ambient.push({
+        x:Math.random(), y:Math.random(),
+        r:Math.random()*1.4+0.3,
+        ph:Math.random()*Math.PI*2,
+        sp:Math.random()*0.6+0.2,
+        drift:(Math.random()-0.5)*4
+      });
+    }
+  }
+
+  // ===================== 坐标换算 =====================
+  function starPos(i){
+    const z=ZODIAC[cur];
+    return {x:fx+z.stars[i][0]*fw, y:fy+z.stars[i][1]*fh};
+  }
+  function centroid(){
+    const z=ZODIAC[cur]; let cx=0,cy=0;
+    for(const s of z.stars){ cx+=fx+s[0]*fw; cy+=fy+s[1]*fh; }
+    return {x:cx/z.stars.length, y:cy/z.stars.length};
+  }
+
+  // ===================== 关卡加载 =====================
+  function loadLevel(i){
+    cur=i; const z=ZODIAC[i];
+    lit=new Array(z.stars.length).fill(false);
+    litCount=0; activating=false; activated=false; bloom=null; particles=[];
+    hoverIdx=-1;
+    state="play";
+    selectEl.classList.add("hidden");
+    resultEl.classList.remove("show");
+    hudEl.classList.remove("hidden");
+    hintEl.classList.remove("hidden");
+    $("hudSym").textContent=z.sym;
+    $("hudSym").style.color=z.color;
+    $("hudName").textContent=z.cn;
+    updateHud();
+  }
+  function updateHud(){
+    const z=ZODIAC[cur];
+    $("hudProg").textContent="已点亮 "+litCount+" / "+z.stars.length;
+  }
+
+  function exitToSelect(){
+    state="select"; cur=-1;
+    hudEl.classList.add("hidden"); hintEl.classList.add("hidden");
+    resultEl.classList.remove("show");
+    selectEl.classList.remove("hidden");
+    buildWheel();
+  }
+
+  // ===================== 点亮逻辑 =====================
+  function lightStar(i){
+    if(lit[i]||activating||activated) return;
+    lit[i]=true; litCount++;
+    sndLit(i);
+    // 点亮涟漪
+    const p=starPos(i);
+    particles.push({x:p.x,y:p.y,vx:0,vy:0,life:0.6,max:0.6,size:6,kind:"ring",color:ZODIAC[cur].color});
+    updateHud();
+    if(litCount===ZODIAC[cur].stars.length){
+      // 全部点亮 → 开始连线
+      activating=true; actStart=performance.now()/1000;
+      totalEdgeTime = ZODIAC[cur].edges.length*0.28 + 0.3;
+      sndConnect();
+      hintEl.style.opacity="0";
+    }
+  }
+
+  function spawnBloom(){
+    const c=centroid(); const col=ZODIAC[cur].color;
+    bloom={start:performance.now()/1000, x:c.x, y:c.y};
+    sndSuccess();
+    // 散射星点
+    const n=34;
+    for(let i=0;i<n;i++){
+      const a=Math.random()*Math.PI*2;
+      const sp=Math.random()*90+40;
+      particles.push({x:c.x,y:c.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
+        life:1.4,max:1.4,size:Math.random()*2+1,kind:"spark",color:col});
+    }
+  }
+
+  // ===================== 渲染 =====================
+  function drawBackground(t){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#070819"); g.addColorStop(0.5,"#0a0c1d"); g.addColorStop(1,"#05060f");
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 背景星
+    for(const s of ambient){
+      const x=s.x*W + Math.sin(t*s.sp+s.ph)*s.drift;
+      const y=s.y*H;
+      const tw=0.4+0.6*(0.5+0.5*Math.sin(t*s.sp*2+s.ph));
+      ctx.globalAlpha=0.25+tw*0.5;
+      ctx.fillStyle="#cdd3ff";
+      ctx.beginPath(); ctx.arc(x,y,s.r,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+
+  function hexRgba(hex,a){
+    const h=hex.replace("#","");
+    const r=parseInt(h.substr(0,2),16),g=parseInt(h.substr(2,2),16),b=parseInt(h.substr(4,2),16);
+    return "rgba("+r+","+g+","+b+","+a+")";
+  }
+
+  function drawConstellation(t){
+    const z=ZODIAC[cur];
+    // 连线（激活时）
+    if(activating||activated){
+      const now=performance.now()/1000;
+      ctx.save();
+      ctx.lineCap="round"; ctx.lineJoin="round";
+      ctx.shadowColor=z.color; ctx.shadowBlur=14;
+      for(let e=0;e<z.edges.length;e++){
+        const [a,b]=z.edges[e];
+        const pa=starPos(a), pb=starPos(b);
+        let p=0;
+        if(activating){
+          const start=e*0.28, local=(now-actStart-start)/0.28;
+          p=Math.max(0,Math.min(1,local));
+        } else p=1;
+        const ex=pa.x+(pb.x-pa.x)*p, ey=pa.y+(pb.y-pa.y)*p;
+        ctx.strokeStyle=hexRgba(z.color, 0.55+0.35*p);
+        ctx.lineWidth=2.2;
+        ctx.beginPath(); ctx.moveTo(pa.x,pa.y); ctx.lineTo(ex,ey); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 星点
+    for(let i=0;i<z.stars.length;i++){
+      const p=starPos(i);
+      const breathe=1+0.12*Math.sin(t*1.6+i);
+      if(lit[i]){
+        // 光晕
+        const rg=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,26);
+        rg.addColorStop(0,hexRgba(z.color,0.9));
+        rg.addColorStop(0.4,hexRgba(z.color,0.35));
+        rg.addColorStop(1,hexRgba(z.color,0));
+        ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(p.x,p.y,26,0,Math.PI*2); ctx.fill();
+        // 核心
+        ctx.fillStyle="#ffffff";
+        ctx.beginPath(); ctx.arc(p.x,p.y,4.2,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle=hexRgba(z.color,0.9);
+        ctx.beginPath(); ctx.arc(p.x,p.y,7,0,Math.PI*2); ctx.fill();
+      } else {
+        const hover=(i===hoverIdx);
+        ctx.fillStyle=hover?"rgba(220,225,255,.9)":"rgba(180,190,230,.5)";
+        ctx.beginPath(); ctx.arc(p.x,p.y,3.2*breathe,0,Math.PI*2); ctx.fill();
+        if(hover){
+          ctx.strokeStyle="rgba(200,210,255,.5)"; ctx.lineWidth=1;
+          ctx.beginPath(); ctx.arc(p.x,p.y,12,0,Math.PI*2); ctx.stroke();
+        }
+      }
+    }
+    // 激活后：符号水印 + 光晕
+    if(activated){
+      const c=centroid();
+      ctx.save();
+      ctx.globalAlpha=0.16;
+      ctx.fillStyle=z.color;
+      ctx.font="bold "+(fw*0.62)+"px serif";
+      ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.fillText(z.sym,c.x,c.y);
+      ctx.restore();
+    }
+  }
+
+  function drawBloom(){
+    if(!bloom) return;
+    const now=performance.now()/1000;
+    const k=(now-bloom.start)/1.3;
+    if(k>=1){ bloom=null; return; }
+    const r=20+k*fw*0.7;
+    const a=(1-k)*0.5;
+    const rg=ctx.createRadialGradient(bloom.x,bloom.y,0,bloom.x,bloom.y,r);
+    rg.addColorStop(0,hexRgba(ZODIAC[cur].color,a));
+    rg.addColorStop(0.6,hexRgba(ZODIAC[cur].color,a*0.4));
+    rg.addColorStop(1,hexRgba(ZODIAC[cur].color,0));
+    ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(bloom.x,bloom.y,r,0,Math.PI*2); ctx.fill();
+  }
+
+  function drawParticles(dt){
+    for(let i=particles.length-1;i>=0;i--){
+      const p=particles[i];
+      p.life-=dt;
+      if(p.life<=0){ particles.splice(i,1); continue; }
+      if(p.kind==="ring"){
+        const k=1-p.life/p.max;
+        ctx.strokeStyle=hexRgba(p.color,(1-k)*0.6);
+        ctx.lineWidth=2;
+        ctx.beginPath(); ctx.arc(p.x,p.y,6+k*22,0,Math.PI*2); ctx.stroke();
+      } else {
+        p.x+=p.vx*dt; p.y+=p.vy*dt; p.vx*=0.97; p.vy*=0.97;
+        const a=Math.max(0,p.life/p.max);
+        ctx.globalAlpha=a;
+        ctx.fillStyle=p.color;
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+        ctx.globalAlpha=1;
+      }
+    }
+  }
+
+  function frame(ts){
+    const t=ts/1000;
+    const dt=Math.min(0.05,(ts-(lastT||ts))/1000); lastT=ts;
+    ctx.clearRect(0,0,W,H);
+    drawBackground(t);
+    if(state==="play" && cur>=0){
+      drawConstellation(t);
+      drawBloom();
+      drawParticles(dt);
+      // 激活完成 → 触发绽放
+      if(activating && !activated){
+        const now=performance.now()/1000;
+        if(now-actStart>=totalEdgeTime){
+          activating=false; activated=true;
+          spawnBloom();
+          setTimeout(showResult, 950);
+        }
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ===================== 结算 =====================
+  function showResult(){
+    const z=ZODIAC[cur];
+    // 记录进度
+    if(!progress.done.includes(cur)) progress.done.push(cur);
+    if(cur+1<ZODIAC.length) progress.unlocked=Math.max(progress.unlocked,cur+1);
+    saveProgress();
+    $("rSym").textContent=z.sym;
+    $("rSym").style.color=z.color;
+    $("rSym").style.textShadow="0 0 26px "+hexRgba(z.color,0.7);
+    $("rTitle").textContent=z.cn+" 激活成功";
+    $("rMeta").textContent=z.date+" · "+z.elem+"象";
+    $("rPoem").textContent=z.poem;
+    const isLast = cur>=ZODIAC.length-1;
+    $("btnNext").style.display = isLast?"none":"block";
+    resultEl.classList.add("show");
+  }
+
+  // ===================== 关卡选择轮盘 =====================
+  function buildWheel(force=false){
+    const radius = Math.min(W, H) * 0.34;
+    wheelEl.style.setProperty("--r", radius + "px");
+    const existing = wheelEl.querySelectorAll(".wheel-item");
+    // 若尺寸变化但节点已在，只更新半径和状态，避免频繁重建
+    if(existing.length === 12 && !force){
+      existing.forEach(cell=>{
+        cell.style.setProperty("--r", radius + "px");
+        const idx = +cell.dataset.idx;
+        const locked = idx > progress.unlocked;
+        const done = progress.done.includes(idx);
+        cell.classList.toggle("locked", locked);
+        cell.classList.toggle("done", done);
+      });
+      selFoot.textContent = "已唤醒 " + progress.done.length + " / 12 座星座";
+      return;
+    }
+    existing.forEach(e=>e.remove());
+    ZODIAC.forEach((z,i)=>{
+      const locked = i > progress.unlocked;
+      const done = progress.done.includes(i);
+      const cell=document.createElement("div");
+      cell.className="wheel-item"+(locked?" locked":"")+(done?" done":"");
+      cell.dataset.idx = i;
+      cell.style.setProperty("--c", z.color);
+      cell.style.setProperty("--r", radius + "px");
+      // 白羊座从顶部（12点钟）开始，顺时针排列，与标准星盘一致
+      const deg = -90 + i*30;
+      cell.style.setProperty("--a", deg + "deg");
+      cell.innerHTML = '<div class="sym">' + z.sym + '</div><div class="cn">' + z.cn + '</div>';
+      cell.addEventListener("click", ()=>{
+        if(locked){ toast("先唤醒前一个星座 ✦"); return; }
+        ensureAudio();
+        loadLevel(i);
+      });
+      wheelEl.appendChild(cell);
+    });
+    selFoot.textContent = "已唤醒 " + progress.done.length + " / 12 座星座";
+  }
+
+  let toastTimer=null;
+  function toast(msg){
+    toastEl.textContent=msg; toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>toastEl.classList.remove("show"),1600);
+  }
+
+  // ===================== 输入 =====================
+  function pointerToCanvas(ev){
+    const rect=canvas.getBoundingClientRect();
+    const cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-rect.left;
+    const cy=(ev.touches?ev.touches[0].clientY:ev.clientY)-rect.top;
+    return {x:cx,y:cy};
+  }
+  function hitTest(x,y){
+    const z=ZODIAC[cur];
+    let best=-1,bd=1e9;
+    for(let i=0;i<z.stars.length;i++){
+      const p=starPos(i);
+      const d=Math.hypot(p.x-x,p.y-y);
+      if(d<bd){ bd=d; best=i; }
+    }
+    return bd<=26 ? best : -1;
+  }
+  function onDown(ev){
+    if(state!=="play"||cur<0) return;
+    ev.preventDefault();
+    ensureAudio();
+    const {x,y}=pointerToCanvas(ev);
+    const i=hitTest(x,y);
+    if(i>=0) lightStar(i);
+  }
+  function onMove(ev){
+    if(state!=="play"||cur<0) return;
+    const {x,y}=pointerToCanvas(ev);
+    hoverIdx=hitTest(x,y);
+  }
+  canvas.addEventListener("mousedown",onDown);
+  canvas.addEventListener("mousemove",onMove);
+  canvas.addEventListener("touchstart",onDown,{passive:false});
+  canvas.addEventListener("touchmove",e=>{e.preventDefault();onMove(e);},{passive:false});
+
+  $("btnExit").addEventListener("click",exitToSelect);
+  $("btnMute").addEventListener("click",()=>{
+    muted=!muted;
+    try{ localStorage.setItem("zodiac_mute",muted?"1":"0"); }catch(e){}
+    if(master) master.gain.value=muted?0:0.9;
+    $("btnMute").textContent=muted?"♬̸":"♪";
+    $("btnMute").style.opacity=muted?0.5:1;
+  });
+  $("btnMute").textContent=muted?"♬̸":"♪";
+  $("btnMute").style.opacity=muted?0.5:1;
+
+  $("btnReplay").addEventListener("click",()=>loadLevel(cur));
+  $("btnBack").addEventListener("click",exitToSelect);
+  $("btnNext").addEventListener("click",()=>{
+    if(cur+1<ZODIAC.length) loadLevel(cur+1);
+  });
+
+  window.addEventListener("resize",resize);
+
+  // ===================== 启动 =====================
+  resize();
+  buildWheel(true);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

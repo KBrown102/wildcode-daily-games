@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>檐 · 让过</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;overflow:hidden;background:#1a1c2e;}
+  body{font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;}
+  #c{display:block;touch-action:none;cursor:default;}
+  .hud{position:fixed;top:18px;left:20px;color:rgba(232,224,210,.72);
+    font-size:13px;letter-spacing:2px;font-weight:300;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.5);}
+  .hint{position:fixed;top:20px;left:50%;transform:translateX(-50%);
+    color:rgba(232,224,210,.5);font-size:12.5px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;transition:opacity 1.2s ease;text-shadow:0 1px 8px rgba(0,0,0,.5);}
+  .poem{position:fixed;bottom:42px;left:50%;transform:translateX(-50%);
+    color:rgba(255,228,190,.9);font-size:15px;letter-spacing:3px;font-weight:300;
+    pointer-events:none;text-align:center;opacity:0;transition:opacity 1.6s ease;
+    text-shadow:0 2px 16px rgba(0,0,0,.55);max-width:88vw;}
+  .snd{position:fixed;right:18px;top:18px;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+    color:rgba(232,224,210,.7);font-size:12px;letter-spacing:2px;font-weight:300;
+    padding:7px 13px;border-radius:999px;cursor:pointer;backdrop-filter:blur(4px);
+    transition:background .3s,color .3s,border-color .3s;user-select:none;}
+  .snd:hover{background:rgba(255,255,255,.12);}
+  .snd.on{background:rgba(255,210,150,.16);border-color:rgba(255,210,150,.4);color:rgba(255,228,190,.95);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud" id="hud">今日让过的雨 · 0</div>
+<div class="hint" id="hint">雨落下来。把光移过去，让想落的，落去别处就好。</div>
+<div class="poem" id="poem">你不必接住每一场雨；屋檐，本就是让你站干的地方。</div>
+<div class="snd" id="snd">♪ 声</div>
+<script>
+(function(){
+  'use strict';
+  var cv = document.getElementById('c');
+  var ctx = cv.getContext('2d');
+  var hud = document.getElementById('hud');
+  var hint = document.getElementById('hint');
+  var poem = document.getElementById('poem');
+  var sndBtn = document.getElementById('snd');
+
+  var W=0, H=0, DPR=1;
+  function rgba(r,g,b,a){ return 'rgba('+r+','+g+','+b+','+a+')'; }
+
+  var cx=0, eaveY=0, cornerX=0, cornerY=0, RX=0, RY=0;
+  function layout(){
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    cx = W/2;
+    RX = Math.min(W*0.24, 300);
+    eaveY = H*0.60;
+    cornerX = cx; cornerY = H*0.86;
+    RY = Math.max(60, H*0.12);
+  }
+  window.addEventListener('resize', layout);
+  layout();
+
+  // ── state ──
+  var peace = 0;          // 0..1, only rises via tending (never punished)
+  var count = 0;          // 今日让过的雨
+  var light = { x:-999, y:-999, active:false, r:30 };
+  var lastT = (typeof performance!=='undefined'?performance.now():Date.now());
+  var drops = [], ripples = [];
+  var spawnAcc = 0;
+  var soundOn = false;
+  var chimeAt = -1;
+  var hintFaded = false;
+
+  // ── audio (lazy) ──
+  var actx=null, ambSrc=null, ambGain=null;
+  function initAudio(){
+    if(actx) return;
+    try { actx = new (window.AudioContext||window.webkitAudioContext)(); }
+    catch(e){ actx = null; }
+  }
+  function startAmb(){
+    if(!actx || ambSrc) return;
+    var len = Math.floor(actx.sampleRate*2);
+    var buf = actx.createBuffer(1, len, actx.sampleRate);
+    var ch = buf.getChannelData(0);
+    for(var i=0;i<len;i++) ch[i] = Math.random()*2-1;
+    ambSrc = actx.createBufferSource(); ambSrc.buffer = buf; ambSrc.loop = true;
+    var bp = actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1100; bp.Q.value=0.6;
+    ambGain = actx.createGain(); ambGain.gain.value = 0.04;
+    ambSrc.connect(bp); bp.connect(ambGain); ambGain.connect(actx.destination);
+    ambSrc.start();
+  }
+  function stopAmb(){
+    if(ambSrc){ try{ ambSrc.stop(); }catch(e){} try{ ambSrc.disconnect(); }catch(e){} ambSrc=null; }
+  }
+  function tryChime(){
+    if(!soundOn || !actx) return;
+    var now = actx.currentTime;
+    if(chimeAt>0 && now - chimeAt < 0.09) return;
+    chimeAt = now;
+    var fr = [523.25, 587.33, 659.25, 783.99, 880.0];
+    var f = fr[(Math.random()*fr.length)|0];
+    var o = actx.createOscillator(); o.type='sine'; o.frequency.value=f;
+    var g = actx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.07, now+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+0.7);
+    var lp = actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2200;
+    o.connect(lp); lp.connect(g); g.connect(actx.destination);
+    o.start(now); o.stop(now+0.75);
+  }
+
+  // ── rain ──
+  function spawnDrop(){
+    drops.push({
+      x: Math.random()*W,
+      y: -20,
+      vx: (Math.random()-0.5)*10,
+      vy: 110 + Math.random()*95,
+      len: 8 + Math.random()*11,
+      a: 0.10 + Math.random()*0.16,
+      deflected: false,
+      warm: 0
+    });
+  }
+
+  function addRipple(x,y,warm){
+    ripples.push({ x:x, y:y, r:4, max: warm?46:22, a: warm?0.5:0.20, warm:warm });
+  }
+
+  function fadeHint(){
+    if(hintFaded) return;
+    hintFaded = true;
+    hint.style.opacity = '0';
+  }
+
+  // ── update ──
+  function updateDrops(dt){
+    for(var i=drops.length-1;i>=0;i--){
+      var d = drops[i];
+      d.y += d.vy*dt; d.x += d.vx*dt;
+      if(d.warm>0) d.warm -= dt*1.5;
+      // tend: light touching a drop lets it pass
+      if(!d.deflected && light.active){
+        var dx = d.x-light.x, dy = d.y-light.y;
+        var rr = light.r+12;
+        if(dx*dx+dy*dy < rr*rr){
+          d.deflected = true;
+          var dir = dx>=0 ? 1 : -1;
+          d.vx = dir*(70 + Math.random()*60);
+          d.vy = Math.max(40, d.vy*0.55);
+          d.warm = 1;
+          count++;
+          peace = Math.min(1, peace + 0.012);
+          addRipple(d.x, d.y, true);
+          tryChime();
+          fadeHint();
+        }
+      }
+      // reached the quiet corner pool (a drop found your space — that's all right)
+      if(!d.deflected && d.y > cornerY && Math.abs(d.x-cornerX) < RX*0.92 && d.vy>0){
+        addRipple(d.x, cornerY - (cornerY-d.y)*0.4, false);
+        drops.splice(i,1); continue;
+      }
+      if(d.y > H+30 || d.x < -50 || d.x > W+50){ drops.splice(i,1); }
+    }
+  }
+  function updateRipples(dt){
+    for(var i=ripples.length-1;i>=0;i--){
+      var r = ripples[i];
+      r.r += (r.max - r.r) * dt * 3.2;
+      r.a -= dt*0.85;
+      if(r.a <= 0) ripples.splice(i,1);
+    }
+  }
+
+  // ── draw ──
+  function drawBg(){
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, rgba(26,28,46,1));
+    g.addColorStop(0.55, rgba(38,32,52,1));
+    g.addColorStop(0.80, rgba(52,38,48,1));
+    g.addColorStop(1, rgba(60,42,46,1));
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    var hg = ctx.createRadialGradient(cornerX, H*0.80, 10, cornerX, H*0.80, W*0.55);
+    hg.addColorStop(0, rgba(255,200,150, 0.05 + 0.11*peace));
+    hg.addColorStop(1, rgba(255,200,150, 0));
+    ctx.fillStyle = hg; ctx.fillRect(0,0,W,H);
+  }
+  function drawRoof(){
+    var span = RX*1.7;
+    var peak = eaveY - RX*0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx-span, eaveY);
+    ctx.quadraticCurveTo(cx, peak, cx+span, eaveY);
+    ctx.lineTo(cx+span, eaveY+11);
+    ctx.quadraticCurveTo(cx, peak+11, cx-span, eaveY+11);
+    ctx.closePath();
+    var g = ctx.createLinearGradient(0, peak, 0, eaveY+11);
+    g.addColorStop(0, rgba(42,38,56,0.92));
+    g.addColorStop(1, rgba(28,26,42,0.96));
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = rgba(255,210,150, 0.22 + 0.42*peace);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx-span, eaveY);
+    ctx.quadraticCurveTo(cx, peak, cx+span, eaveY);
+    ctx.stroke();
+    // short posts
+    ctx.strokeStyle = rgba(34,30,46,0.9);
+    ctx.lineWidth = Math.max(4, RX*0.04);
+    ctx.beginPath();
+    ctx.moveTo(cx-span, eaveY+11); ctx.lineTo(cx-span, eaveY+RY*0.6);
+    ctx.moveTo(cx+span, eaveY+11); ctx.lineTo(cx+span, eaveY+RY*0.6);
+    ctx.stroke();
+  }
+  function drawCorner(){
+    var g = ctx.createRadialGradient(cornerX, cornerY, 4, cornerX, cornerY, RX*1.12);
+    var a = 0.16 + 0.52*peace;
+    g.addColorStop(0, rgba(255,214,160, a));
+    g.addColorStop(0.5, rgba(240,178,138, a*0.5));
+    g.addColorStop(1, rgba(240,178,138, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(cornerX, cornerY, RX*1.05, RY, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+  function drawLeaf(x,y,dir,size){
+    ctx.save();
+    ctx.translate(x,y); ctx.scale(dir,1);
+    var g = ctx.createLinearGradient(0,0,size,0);
+    g.addColorStop(0, rgba(120,162,120,0.62));
+    g.addColorStop(1, rgba(162,192,142,0.5));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.quadraticCurveTo(size*0.5, -size*0.55, size, -size*0.12);
+    ctx.quadraticCurveTo(size*0.5, size*0.2, 0,0);
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawFlower(x,y,fo){
+    var r = 5 + 8*fo;
+    var petals = 5;
+    for(var i=0;i<petals;i++){
+      var ang = (i/petals)*Math.PI*2 - Math.PI/2;
+      var px = x + Math.cos(ang)*r*0.7;
+      var py = y + Math.sin(ang)*r*0.7;
+      var g = ctx.createRadialGradient(px,py,1,px,py,r);
+      g.addColorStop(0, rgba(255,202,172, 0.85*fo));
+      g.addColorStop(1, rgba(255,168,150, 0.7*fo));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(px,py,r*0.7,0,Math.PI*2); ctx.fill();
+    }
+    ctx.fillStyle = rgba(255,230,160, 0.9*fo);
+    ctx.beginPath(); ctx.arc(x,y,r*0.45,0,Math.PI*2); ctx.fill();
+  }
+  function drawPlant(){
+    if(peace < 0.02) return;
+    var gy = cornerY + RY*0.12;
+    var h = peace * (RY*1.15);
+    ctx.strokeStyle = rgba(150,182,140, 0.5 + 0.4*peace);
+    ctx.lineWidth = 2 + peace*2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cornerX, gy);
+    ctx.quadraticCurveTo(cornerX+6, gy-h*0.5, cornerX, gy-h);
+    ctx.stroke();
+    var leaves = Math.floor(peace*4 + 0.001);
+    for(var i=1;i<=leaves;i++){
+      var t = i/(leaves+1);
+      var ly = gy - h*t;
+      drawLeaf(cornerX, ly, -1, 10 + peace*9);
+      drawLeaf(cornerX, ly, 1, 10 + peace*9);
+    }
+    if(peace > 0.45){
+      var fo = (peace-0.45)/0.55;
+      drawFlower(cornerX, gy-h, fo);
+    }
+  }
+  function drawRain(){
+    ctx.lineCap = 'round';
+    for(var i=0;i<drops.length;i++){
+      var d = drops[i];
+      ctx.strokeStyle = d.warm>0 ? rgba(255,226,182, 0.25 + 0.5*d.warm) : rgba(200,212,235, d.a);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x - d.vx*0.04, d.y - d.len);
+      ctx.stroke();
+    }
+  }
+  function drawRipples(){
+    for(var i=0;i<ripples.length;i++){
+      var r = ripples[i];
+      ctx.strokeStyle = r.warm ? rgba(255,220,160, r.a) : rgba(220,210,200, r.a*0.7);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI*2);
+      ctx.stroke();
+    }
+  }
+  function drawLight(){
+    if(!light.active) return;
+    var g = ctx.createRadialGradient(light.x, light.y, 2, light.x, light.y, light.r*2.3);
+    g.addColorStop(0, rgba(255,226,172, 0.34));
+    g.addColorStop(1, rgba(255,226,172, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(light.x, light.y, light.r*2.3, 0, Math.PI*2); ctx.fill();
+  }
+
+  // ── loop ──
+  function frame(now){
+    var dt = Math.min(0.05, (now - lastT)/1000); lastT = now;
+    spawnAcc += dt;
+    var step = 1/55;
+    while(spawnAcc > step){ spawnDrop(); spawnAcc -= step; }
+    if(drops.length > 420) drops.splice(0, drops.length-420);
+    updateDrops(dt);
+    updateRipples(dt);
+
+    drawBg();
+    drawRoof();
+    drawCorner();
+    drawPlant();
+    drawRain();
+    drawRipples();
+    drawLight();
+
+    hud.textContent = '今日让过的雨 · ' + count;
+    var po = Math.max(0, Math.min(1, (peace - 0.82)/0.12));
+    poem.style.opacity = po.toFixed(3);
+
+    requestAnimationFrame(frame);
+  }
+
+  // ── input ──
+  function setLight(x,y){ light.x = x; light.y = y; light.active = true; }
+  cv.addEventListener('pointermove', function(e){ setLight(e.clientX, e.clientY); });
+  cv.addEventListener('pointerdown', function(e){ initAudio(); setLight(e.clientX, e.clientY); fadeHint(); });
+  cv.addEventListener('pointerleave', function(){ light.active = false; });
+
+  sndBtn.addEventListener('click', function(){
+    initAudio();
+    soundOn = !soundOn;
+    if(soundOn){
+      if(actx && actx.state === 'suspended') actx.resume();
+      startAmb();
+      sndBtn.textContent = '♪ 声·开';
+      sndBtn.classList.add('on');
+    } else {
+      stopAmb();
+      sndBtn.textContent = '♪ 声';
+      sndBtn.classList.remove('on');
+    }
+  });
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

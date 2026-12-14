@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>松 · 卸力</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#0b0e16; }
+  #stage { position:fixed; inset:0; touch-action:none; display:block; }
+  .ui { position:fixed; z-index:5; color:#cdd6e6; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; -webkit-user-select:none; user-select:none; pointer-events:none; }
+  #count { top:24px; left:0; right:0; text-align:center; font-size:13px; letter-spacing:.22em; color:#7f8aa6; opacity:.85; }
+  #count b { color:#e8d2bf; font-weight:500; }
+  #poem { bottom:14%; left:0; right:0; text-align:center; font-size:14.5px; letter-spacing:.16em; line-height:2.1; color:#ead3c4; opacity:0; transition:opacity 2.6s ease; padding:0 24px; white-space:pre-line; }
+  #hint { bottom:48px; left:0; right:0; text-align:center; font-size:12.5px; letter-spacing:.12em; color:#6a7592; opacity:.9; transition:opacity 1.4s ease; padding:0 24px; }
+  #snd { position:fixed; right:16px; top:16px; z-index:6; width:38px; height:38px; border-radius:50%; border:1px solid rgba(150,170,200,.22); background:rgba(20,26,40,.4); color:#9fb0c6; font-size:16px; line-height:36px; text-align:center; cursor:pointer; -webkit-user-select:none; user-select:none; transition:opacity .4s; }
+  #snd:active { transform:scale(.94); }
+  #reset { position:fixed; left:16px; bottom:16px; z-index:6; height:38px; padding:0 16px; border-radius:999px; border:1px solid rgba(150,170,200,.22); background:rgba(20,26,40,.4); color:#9fb0c6; font-size:12px; letter-spacing:.12em; cursor:pointer; -webkit-user-select:none; user-select:none; }
+  #reset:active { transform:scale(.96); }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="count" class="ui">松开的紧绷 · <b id="n">0</b>%</div>
+<div id="poem" class="ui"></div>
+<div id="hint" class="ui">一直绷着，也累了吧。轻轻按住它，让它松一松。</div>
+<div id="snd" title="声音">♪</div>
+<button id="reset">再松一次</button>
+<script>
+(function(){
+  "use strict";
+  var cv = document.getElementById('stage');
+  var ctx = cv.getContext('2d');
+  var W=0,H=0,DPR=1;
+  function rgba(r,g,b,a){ return 'rgba('+ (r|0) +','+ (g|0) +','+ (b|0) +','+ a +')'; }
+  var TAU=Math.PI*2;
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- state ----
+  var tension = 1;            // 1 = 紧绷，0 = 完全松开
+  var soft = 0;               // 1 - tension
+  var touching = false;       // 指针正按在它身上
+  var down = false;
+  var cx = 0, cy = 0, R = 0;
+  var ripples = [];
+  var motes = [];
+  var dings = [];             // 五声叮的视觉涟漪（钟形）
+  var lastDingStep = 1;       // 上一次响过的 soft 台阶
+  var t = 0;
+  var verseOp = 0;
+  var hintHidden = false;
+
+  function layoutXY(){
+    cx = W/2;
+    cy = H*0.50 + (1-soft)*0;   // 起始居中，松开时轻微下沉由 draw 处理
+    R = Math.min(W,H)*0.155;
+  }
+
+  // 初始化漂浮光尘
+  function buildMotes(){
+    motes = [];
+    var n = Math.max(26, Math.min(64, Math.round(W*H/24000)));
+    for(var i=0;i<n;i++){
+      motes.push({
+        x: Math.random()*W, y: Math.random()*H,
+        vx:(Math.random()-0.5)*0.25, vy:-0.06-Math.random()*0.22,
+        r:1+Math.random()*1.8, a:0.10+Math.random()*0.30,
+        warm: Math.random()*0.4
+      });
+    }
+  }
+  buildMotes();
+  layoutXY();
+
+  // ---- 颜色：冷(紧绷) → 暖(松开) ----
+  function lerp(a,b,k){ return a+(b-a)*k; }
+  function coreColor(s){
+    // 冷：钢蓝灰(112,130,154) → 暖：蜜桃(246,206,172)
+    return [ lerp(112,246,s), lerp(130,206,s), lerp(154,172,s) ];
+  }
+  function edgeColor(s){
+    return [ lerp(76,224,s), lerp(94,150,s), lerp(124,120,s) ];
+  }
+
+  // ---- audio (lazy, default off) ----
+  var actx=null, master=null, sndOn=false, amb=null;
+  var penta=[523.25,587.33,659.25,783.99,880.00]; // C5 D5 E5 G5 A5
+  function ensureAudio(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value = 0.0; master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function bell(freq){
+    if(!sndOn||!actx) return;
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    var o2=actx.createOscillator(), g2=actx.createGain();
+    o2.type='sine'; o2.frequency.value=freq*2.01; // 极轻泛音
+    var lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1400;
+    o.connect(lp); o2.connect(lp); lp.connect(g); g.connect(master);
+    var now=actx.currentTime;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.16, now+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+1.6);
+    g2.gain.setValueAtTime(0.0001, now);
+    g2.gain.exponentialRampToValueAtTime(0.05, now+0.03);
+    g2.gain.exponentialRampToValueAtTime(0.0001, now+1.0);
+    o.start(now); o.stop(now+1.7); o2.start(now); o2.stop(now+1.1);
+  }
+  function startAmb(){
+    if(!actx||amb) return;
+    var g=actx.createGain(); g.gain.value=0; g.connect(master);
+    var lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=460; lp.connect(g);
+    var o1=actx.createOscillator(); o1.type='sine'; o1.frequency.value=110;
+    var o2=actx.createOscillator(); o2.type='sine'; o2.frequency.value=116;
+    o1.connect(lp); o2.connect(lp); o1.start(); o2.start();
+    g.gain.linearRampToValueAtTime(0.05, actx.currentTime+2);
+    amb={g:g,o1:o1,o2:o2};
+  }
+  function stopAmb(){
+    if(!amb) return; var a=amb; amb=null;
+    try{ a.g.gain.linearRampToValueAtTime(0, actx.currentTime+0.6);
+      a.o1.stop(actx.currentTime+0.7); a.o2.stop(actx.currentTime+0.7); }catch(e){}
+  }
+  var sndBtn = document.getElementById('snd');
+  sndBtn.addEventListener('click', function(){
+    ensureAudio();
+    sndOn = !sndOn;
+    if(actx && actx.state==='suspended') actx.resume();
+    if(master) master.gain.setTargetAtTime(sndOn?0.9:0.0, actx?actx.currentTime:0, 0.2);
+    if(sndOn) startAmb(); else stopAmb();
+    sndBtn.textContent = sndOn ? '♫' : '♪';
+    sndBtn.style.color = sndOn ? '#e8d2bf' : '#9fb0c6';
+  });
+
+  // ---- pointer ----
+  function inForm(x,y){
+    var dx=(x-cx)/(R*1.25), dy=(y-cy)/(R*1.05);
+    return dx*dx+dy*dy <= 1;
+  }
+  function pos(e){ var r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; }
+  function touchNow(x,y){
+    touching = inForm(x,y);
+    if(touching) registerTouch(x,y);
+  }
+  var lastTouchT=0;
+  function registerTouch(x,y){
+    ripples.push({x:x,y:y,r:R*0.2,max:R*1.4,a:0.5,life:1});
+    for(var i=0;i<3;i++){
+      dings.push({x:x+(Math.random()-0.5)*R*0.5, y:y+(Math.random()-0.5)*R*0.5,
+        vy:0.2+Math.random()*0.4, a:0.5, r:1+Math.random()*1.6});
+    }
+    // 五声叮：按 soft 台阶触发
+    var step = Math.floor(soft/0.16);
+    if(step > lastDingStep){
+      lastDingStep = step;
+      bell(penta[Math.min(penta.length-1, step % penta.length)]);
+    }
+  }
+  cv.addEventListener('pointerdown', function(e){
+    down=true; ensureAudio();
+    if(actx && actx.state==='suspended') actx.resume();
+    touchNow(pos(e).x, pos(e).y); hideHintSoon();
+  });
+  cv.addEventListener('pointermove', function(e){
+    if(!down) return;
+    var p=pos(e);
+    if(inForm(p.x,p.y)){
+      var nowT=performance.now();
+      if(nowT-lastTouchT>140){ registerTouch(p.x,p.y); lastTouchT=nowT; }
+      touching=true;
+    } else touching=false;
+  });
+  window.addEventListener('pointerup', function(){ down=false; touching=false; });
+  window.addEventListener('pointercancel', function(){ down=false; touching=false; });
+
+  var hintEl = document.getElementById('hint');
+  function hideHintSoon(){ if(hintHidden) return; hintHidden=true; setTimeout(function(){ hintEl.style.opacity='0'; }, 4600); }
+
+  // ---- update ----
+  function update(dt){
+    t += dt;
+    // 按住时缓缓卸力（约 8 秒松到底），松开则保持
+    if(touching){
+      tension = Math.max(0, tension - dt*0.125);
+    }
+    soft = 1 - tension;
+
+    // 涟漪
+    for(var i=ripples.length-1;i>=0;i--){
+      var rp=ripples[i];
+      rp.r += (rp.max-rp.r)*Math.min(1,2.0*dt);
+      rp.life -= dt*0.5; rp.a=Math.max(0,rp.life*0.5);
+      if(rp.life<=0) ripples.splice(i,1);
+    }
+    // 松脱光屑（上浮暖尘）
+    for(var j=dings.length-1;j>=0;j--){
+      var d=dings[j];
+      d.y -= d.vy; d.a -= dt*0.4;
+      if(d.a<=0) dings.splice(j,1);
+    }
+    // 环境光尘
+    for(var m=0;m<motes.length;m++){
+      var mo=motes[m];
+      var sf = 1 - soft*0.55;
+      mo.x += mo.vx*sf; mo.y += mo.vy*sf + soft*0.04;
+      if(mo.y<-10){ mo.y=H+10; mo.x=Math.random()*W; }
+      if(mo.x<-10) mo.x=W+10; else if(mo.x>W+10) mo.x=-10;
+    }
+
+    // 诗句：松够多浮现
+    var target = soft>0.82 ? 1 : 0;
+    verseOp += (target-verseOp)*Math.min(1,0.5*dt);
+
+    // 计数
+    document.getElementById('n').textContent = Math.round(soft*100);
+  }
+
+  // ---- draw ----
+  function draw(){
+    var w=W,h=H;
+    // 背景：深蓝紫渐暖
+    var warm = soft;
+    var g = ctx.createLinearGradient(0,0,0,h);
+    g.addColorStop(0, rgba(11+warm*8, 14+warm*10, 24+warm*10, 1));
+    g.addColorStop(0.55, rgba(13+warm*14, 16+warm*12, 30+warm*10, 1));
+    g.addColorStop(1, rgba(8+warm*10, 10+warm*8, 20+warm*8, 1));
+    ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+
+    // 远处极淡光雾
+    var fog=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.max(w,h)*0.7);
+    fog.addColorStop(0, rgba(70+warm*40, 90+warm*40, 120+warm*30, 0.08+warm*0.07));
+    fog.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=fog; ctx.fillRect(0,0,w,h);
+
+    // 星点
+    for(var s=0;s<46;s++){
+      var sx=(s*97.13)%w, sy=(s*57.31)%(h*0.7);
+      var tw=0.3+0.3*Math.sin(t*0.8+s);
+      ctx.fillStyle=rgba(200,215,235, 0.05+tw*0.05);
+      ctx.fillRect(sx,sy,1.4,1.4);
+    }
+
+    // 暖尘
+    for(var m=0;m<motes.length;m++){
+      var mo=motes[m];
+      var aa = mo.a*(0.5+mo.warm*soft*1.2);
+      ctx.fillStyle=rgba(240,225,185, aa);
+      ctx.beginPath(); ctx.arc(mo.x,mo.y,mo.r,0,TAU); ctx.fill();
+    }
+
+    drawForm();
+
+    // 涟漪
+    for(var i=0;i<ripples.length;i++){
+      var rp=ripples[i];
+      ctx.strokeStyle=rgba(230,200,175, rp.a*0.55);
+      ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(rp.x,rp.y,rp.r,0,TAU); ctx.stroke();
+    }
+    // 松脱光屑
+    for(var d=0;d<dings.length;d++){
+      var dd=dings[d];
+      ctx.fillStyle=rgba(245,222,185, dd.a*0.9);
+      ctx.beginPath(); ctx.arc(dd.x,dd.y,dd.r,0,TAU); ctx.fill();
+    }
+
+    // 诗句
+    var poemEl=document.getElementById('poem');
+    poemEl.style.opacity=verseOp.toFixed(3);
+    if(verseOp>0.05 && !poemEl.dataset.set){
+      poemEl.textContent='一直绷着，很累吧。\n今天，可以松一下了。';
+      poemEl.dataset.set='1';
+    }
+  }
+
+  function drawForm(){
+    var w=W,h=H;
+    var breathe = Math.sin(t*0.0014*(0.5+soft*0.8));
+    var bs = 1 + breathe*0.03*(0.4+soft*0.8);
+    // 松开时整体轻微下沉、放大一点，像终于坐下来
+    var yOff = soft*R*0.18;
+    var cX=cx, cY=cy+yOff;
+    var rr = R*(1+soft*0.06)*bs;
+
+    // 暖光晕（随松开加深）
+    var ga = soft*0.55;
+    if(ga>0.01){
+      ctx.save();
+      ctx.globalCompositeOperation='lighter';
+      var halo=ctx.createRadialGradient(cX,cY,rr*0.3,cX,cY,rr*2.8);
+      halo.addColorStop(0, rgba(246,206,168, ga*0.45));
+      halo.addColorStop(1, rgba(0,0,0,0));
+      ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(cX,cY,rr*2.8,0,TAU); ctx.fill();
+      ctx.restore();
+    }
+    // 落地柔影
+    ctx.fillStyle=rgba(40,46,66,0.14);
+    ctx.beginPath(); ctx.ellipse(cX,cY+rr*1.02,rr*1.3,rr*0.32,0,0,TAU); ctx.fill();
+
+    // 轮廓点：紧绷=尖角+颤，松开=圆润
+    var N=16;
+    var pts=[], seed=[];
+    for(var i=0;i<N;i++){
+      var a=i/N*TAU;
+      var spike = Math.sin(a*3 + t*0.0009*(1+soft))*0.5+0.5; // 0..1
+      var amp = rr*(0.20*tension)*spike;
+      var jit = Math.sin(t*0.02 + i*1.7)*rr*0.05*tension;   // 连续颤动
+      var rad = rr + amp + jit;
+      pts.push({x:Math.cos(a)*rad, y:Math.sin(a)*rad});
+    }
+    // 平滑闭合曲线（二次中点法）
+    function tracePath(scaleX, scaleY, ox, oy){
+      ctx.beginPath();
+      var mid0x=(pts[0].x+pts[N-1].x)/2, mid0y=(pts[0].y+pts[N-1].y)/2;
+      ctx.moveTo(ox+mid0x*scaleX, oy+mid0y*scaleY);
+      for(var k=0;k<N;k++){
+        var p=pts[k], pn=pts[(k+1)%N];
+        var mx=(p.x+pn.x)/2, my=(p.y+pn.y)/2;
+        ctx.quadraticCurveTo(ox+p.x*scaleX, oy+p.y*scaleY, ox+mx*scaleX, oy+my*scaleY);
+      }
+      ctx.closePath();
+    }
+
+    var cc=coreColor(soft), ec=edgeColor(soft);
+    // 主体
+    var body=ctx.createRadialGradient(cX-rr*0.25,cY-rr*0.28,rr*0.1,cX,cY,rr);
+    body.addColorStop(0, rgba(cc[0],cc[1],cc[2], 0.96));
+    body.addColorStop(0.6, rgba(lerp(cc[0],ec[0],0.5),lerp(cc[1],ec[1],0.5),lerp(cc[2],ec[2],0.5), 0.85));
+    body.addColorStop(1, rgba(ec[0],ec[1],ec[2], 0.5));
+    ctx.fillStyle=body;
+    tracePath(1,1,cX,cY); ctx.fill();
+
+    // 铠甲线（紧绷时裹着，松开时淡去）
+    if(tension>0.04){
+      ctx.save();
+      ctx.globalAlpha = tension*0.5;
+      ctx.strokeStyle=rgba(150,166,190, 0.9);
+      ctx.lineWidth=Math.max(1.2, rr*0.022);
+      ctx.lineCap='round';
+      var rot = t*0.0002*(0.5+tension);
+      for(var p=0;p<5;p++){
+        var ang = rot + p*TAU/5;
+        var lx=Math.cos(ang)*rr*0.92, ly=Math.sin(ang)*rr*0.92;
+        var nx=Math.cos(ang+Math.PI*0.5), ny=Math.sin(ang+Math.PI*0.5);
+        ctx.beginPath();
+        ctx.moveTo(cX - nx*rr*0.5, cY - ny*rr*0.5);
+        ctx.quadraticCurveTo(cX + nx*rr*0.1, cY + ny*rr*0.1, cX + nx*rr*0.5, cY + ny*rr*0.5);
+        // 端点小甲片
+        ctx.stroke();
+        ctx.fillStyle=rgba(170,186,210,0.8);
+        ctx.beginPath(); ctx.arc(cX+nx*rr*0.5,cY+ny*rr*0.5,rr*0.06,0,TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(cX-nx*rr*0.5,cY-ny*rr*0.5,rr*0.06,0,TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 内呼吸环
+    ctx.strokeStyle=rgba(cc[0],cc[1],cc[2], 0.25+soft*0.25);
+    ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.arc(cX,cY,rr*0.7,0,TAU); ctx.stroke();
+
+    // 柔和脸（松开才出现）：闭着的眼 + 松一口气的弧
+    if(soft>0.55){
+      var fa = Math.min(1,(soft-0.55)/0.4);
+      ctx.strokeStyle=rgba(70,50,46, 0.5*fa);
+      ctx.lineWidth=Math.max(1.4,rr*0.03); ctx.lineCap='round';
+      // 闭眼（两段向下弧）
+      var ey=cY-rr*0.04, exs=rr*0.22;
+      ctx.beginPath(); ctx.arc(cX-exs,ey,rr*0.10,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cX+exs,ey,rr*0.10,0.15*Math.PI,0.85*Math.PI); ctx.stroke();
+      // 松一口气的嘴（平缓上弧）
+      ctx.beginPath(); ctx.arc(cX,cY+rr*0.16,rr*0.12,1.15*Math.PI,1.85*Math.PI); ctx.stroke();
+      // 腮红
+      ctx.fillStyle=rgba(232,150,140, 0.28*fa);
+      ctx.beginPath(); ctx.ellipse(cX-exs*1.3,cY+rr*0.10,rr*0.09,rr*0.06,0,0,TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cX+exs*1.3,cY+rr*0.10,rr*0.09,rr*0.06,0,0,TAU); ctx.fill();
+    }
+  }
+
+  // ---- loop ----
+  var last=performance.now();
+  function frame(now){
+    var dt=Math.min(0.05,(now-last)/1000); last=now;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // 重置
+  document.getElementById('reset').addEventListener('click', function(){
+    tension=1; soft=0; lastDingStep=1;
+    ripples=[]; dings=[]; verseOp=0;
+    var poemEl=document.getElementById('poem'); poemEl.style.opacity='0'; poemEl.dataset.set='';
+    hintEl.style.opacity=''; hintHidden=false;
+  });
+})();
+</script>
+</body></html>

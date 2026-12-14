@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0E1330">
+<title>坠握 · 一手一手往上</title>
+<style>
+  :root{
+    --ink:#F3E9D8; --dim:#8E93B8; --line:rgba(255,255,255,.10);
+    --warm:#E8A15C; --warm-l:#FFD9A0;
+    --cy:#6FD8E8; --hi:#8FD9A8; --mid:#E8C46A; --lo:#E86A5C;
+    --panel:rgba(24,20,44,.74); --panel2:rgba(14,19,34,.90);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{
+    background:#0B0F26;color:var(--ink);
+    font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;
+  }
+  #app{
+    position:relative;width:100%;max-width:460px;height:100%;
+    display:flex;flex-direction:column;padding:8px 10px 10px;gap:7px;
+  }
+
+  /* —— 顶部 HUD —— */
+  #hud{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+  .chip{
+    background:var(--panel);border:1px solid var(--line);border-radius:11px;
+    padding:5px 9px;font-size:11px;line-height:1.25;backdrop-filter:blur(8px);
+    display:flex;align-items:baseline;gap:4px;white-space:nowrap;
+  }
+  .chip b{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+  .chip span{color:var(--dim);font-size:10px}
+  #bestChip{margin-left:auto}
+  #bestChip b{color:var(--warm-l)}
+
+  /* —— 抓握耐久条 —— */
+  #gripWrap{flex:0 0 auto;display:flex;align-items:center;gap:7px;padding:0 2px}
+  #gripWrap .lb{font-size:10px;color:var(--dim);flex:0 0 auto;letter-spacing:.5px}
+  #gripBar{
+    flex:1;height:9px;border-radius:5px;overflow:hidden;
+    background:rgba(255,255,255,.08);border:1px solid var(--line);position:relative;
+  }
+  #gripFill{
+    height:100%;width:100%;border-radius:4px;background:var(--hi);
+    transition:background .25s;transform-origin:left center;
+  }
+  #gripWrap .vv{font-size:11px;color:var(--dim);flex:0 0 auto;font-variant-numeric:tabular-nums;min-width:30px;text-align:right}
+
+  /* —— 舞台 —— */
+  #stage{position:relative;flex:1 1 auto;min-height:0}
+  canvas{display:block;width:100%;height:100%;border-radius:12px;touch-action:none;
+    box-shadow:0 8px 34px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.06)}
+
+  /* —— 坠落提示 —— */
+  #rescue{
+    position:absolute;left:50%;top:14%;transform:translateX(-50%);
+    background:rgba(232,106,92,.16);border:1px solid rgba(232,106,92,.5);
+    color:#FFC9C2;border-radius:9px;padding:4px 11px;font-size:12px;
+    opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap;
+  }
+  #rescue.on{opacity:1}
+
+  /* —— 营地文案 —— */
+  #camp{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    color:var(--warm-l);font-size:15px;letter-spacing:2px;text-align:center;
+    text-shadow:0 2px 14px rgba(0,0,0,.8);opacity:0;transition:opacity .5s;
+    pointer-events:none;white-space:nowrap;
+  }
+  #camp.on{opacity:1}
+
+  /* —— 底部：背包 —— */
+  #tray{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:0 2px}
+  #tray .lb{font-size:10px;color:var(--dim);flex:0 0 auto;letter-spacing:.5px}
+  #bag{display:flex;gap:5px;flex:1}
+  .slot{
+    flex:1;height:30px;border-radius:7px;background:rgba(255,255,255,.05);
+    border:1px solid var(--line);display:flex;align-items:center;justify-content:center;
+    font-size:13px;font-weight:700;color:var(--dim);font-variant-numeric:tabular-nums;
+    transition:transform .14s, box-shadow .14s, background .14s;
+  }
+  .slot.fill{background:rgba(255,255,255,.09)}
+  .slot.pop{transform:scale(1.16)}
+
+  /* —— 遮罩 —— */
+  #mask{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 80% at 50% 40%, rgba(14,19,52,.86) 0%, rgba(8,10,26,.95) 100%);
+    backdrop-filter:blur(7px);border-radius:12px;z-index:5;padding:22px;
+    text-align:center;transition:opacity .3s;
+  }
+  #mask.hide{opacity:0;pointer-events:none}
+  #mask .inner{max-width:330px}
+  #mask h1{margin:0 0 4px;font-size:27px;letter-spacing:5px;font-weight:700}
+  #mask .sub{color:var(--warm);font-size:12px;letter-spacing:2px;margin-bottom:16px}
+  #mask p{margin:0 0 12px;font-size:13px;line-height:1.75;color:#C7CBE6}
+  #mask .keys{font-size:11px;color:var(--dim);line-height:1.9;margin-bottom:16px}
+  #mask .keys b{color:var(--warm-l);font-weight:600}
+  #stats{
+    display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:0 0 15px;
+  }
+  #stats .st{
+    background:rgba(255,255,255,.05);border:1px solid var(--line);
+    border-radius:9px;padding:7px 4px;
+  }
+  #stats .st i{display:block;font-style:normal;font-size:10px;color:var(--dim);margin-bottom:2px}
+  #stats .st b{font-size:18px;font-variant-numeric:tabular-nums;color:var(--warm-l)}
+  #stats .st.big b{font-size:23px;color:#FFF}
+  #btn{
+    border:1px solid rgba(232,161,92,.55);background:rgba(232,161,92,.16);
+    color:var(--warm-l);border-radius:11px;padding:11px 26px;font-size:15px;
+    font-weight:600;letter-spacing:2px;cursor:pointer;font-family:inherit;
+    transition:background .18s, transform .12s;
+  }
+  #btn:hover{background:rgba(232,161,92,.3)}
+  #btn:active{transform:scale(.96)}
+  #egg{font-size:11px;color:var(--dim);margin-top:11px;line-height:1.7;min-height:16px}
+  #egg b{color:var(--warm)}
+
+  @media (max-height:620px){
+    #mask h1{font-size:22px}
+    #mask p{font-size:12px;margin-bottom:9px}
+    #mask .keys{margin-bottom:11px}
+    #stats .st b{font-size:16px}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="hud">
+    <div class="chip"><b id="hNow">0</b><span>米</span></div>
+    <div class="chip"><b id="hTier">—</b><span>最高晶</span></div>
+    <div class="chip" id="bestChip"><b id="hBest">0</b><span>最佳</span></div>
+  </div>
+
+  <div id="gripWrap">
+    <span class="lb">抓握</span>
+    <div id="gripBar"><div id="gripFill"></div></div>
+    <span class="vv" id="gripV">100</span>
+  </div>
+
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="rescue">下坠中 · 左右拖动 / ←→ 抢救</div>
+    <div id="camp"></div>
+
+    <div id="mask">
+      <div class="inner">
+        <div id="mHead">
+          <h1>坠 握</h1>
+          <div class="sub">一手一手往上</div>
+          <p>你抓着一面没有尽头的岩壁。<br>手劲会慢慢流走，抓得越远，流得越快。</p>
+          <div class="keys">
+            按住拖动瞄准 → <b>松手荡过去</b><br>
+            键盘 <b>↑</b> 上方最佳点 · <b>← →</b> 左右 · <b>空格</b> 最优<br>
+            <b>捡水晶</b> 同级自动合成，六阶净化回满手劲<br>
+            <b>营地</b> 每千米一处，歇一口 · 掉下去也能被接住
+          </div>
+        </div>
+        <div id="stats" style="display:none"></div>
+        <button id="btn">开 始 攀 爬</button>
+        <div id="egg"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tray">
+    <span class="lb">手中</span>
+    <div id="bag">
+      <div class="slot">·</div><div class="slot">·</div><div class="slot">·</div>
+      <div class="slot">·</div><div class="slot">·</div><div class="slot">·</div>
+    </div>
+  </div>
+
+</div>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var cv = $('cv'), mask = $('mask'), btn = $('btn');
+  var elH = $('hNow'), elTier = $('hTier'), elBest = $('hBest');
+  var elGrip = $('gripFill'), elGripV = $('gripV');
+  var elRescue = $('rescue'), elCamp = $('camp'), elEgg = $('egg');
+  var elStats = $('stats'), elMHead = $('mHead');
+  var slots = Array.prototype.slice.call(document.querySelectorAll('#bag .slot'));
+
+  var KEY_BEST = 'gripfall.best';
+  var KEY_EGG = 'gripfall.eggs';
+
+  var best = parseInt(localStorage.getItem(KEY_BEST) || '0', 10) || 0;
+  var eggs = {};
+  try { eggs = JSON.parse(localStorage.getItem(KEY_EGG) || '{}') || {}; } catch (e) { eggs = {}; }
+
+  var API = window.GripGame.createGame({});
+  var S = API.state, CFG = API.CFG;
+  var R = window.GripRender.create(cv, API);
+
+  // —— 音频：五声音阶 ——
+  var AC = null;
+  function ac() {
+    if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+    if (AC && AC.state === 'suspended') AC.resume();
+    return AC;
+  }
+  var PENTA = [0, 2, 4, 7, 9];
+  function tone(freq, dur, type, vol, slide) {
+    var a = ac(); if (!a) return;
+    var o = a.createOscillator(), gn = a.createGain();
+    o.type = type || 'triangle';
+    o.frequency.setValueAtTime(freq, a.currentTime);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq * slide), a.currentTime + dur);
+    gn.gain.setValueAtTime(0, a.currentTime);
+    gn.gain.linearRampToValueAtTime(vol || 0.07, a.currentTime + 0.008);
+    gn.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
+    o.connect(gn); gn.connect(a.destination);
+    o.start(); o.stop(a.currentTime + dur + 0.02);
+  }
+  function note(deg, oct, dur, type, vol) {
+    var n = PENTA[((deg % 5) + 5) % 5] + 12 * (oct || 0);
+    tone(261.63 * Math.pow(2, n / 12), dur || 0.16, type, vol);
+  }
+  function noise(dur, vol) {
+    var a = ac(); if (!a) return;
+    var len = Math.floor(a.sampleRate * dur);
+    var buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    var src = a.createBufferSource(); src.buffer = buf;
+    var gn = a.createGain(); gn.gain.value = vol || 0.05;
+    var f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400;
+    src.connect(f); f.connect(gn); gn.connect(a.destination); src.start();
+  }
+
+  // —— 事件 → 音 + 特效 ——
+  var CY = ['#6FD8E8', '#79C6F0', '#A98CE8', '#F2A0D8', '#FFD97A', '#FFF4D6', '#FFFFFF'];
+  function hookAudio() {
+    var orig = S.events.push.bind(S.events);
+    // 用轻量轮询：每帧扫描 events（render 已消费清空，故在此前拦截）
+  }
+
+  var lastEvLen = 0;
+  function playEvents() {
+    var ev = S.events;
+    for (var i = 0; i < ev.length; i++) {
+      var e = ev[i];
+      switch (e.t) {
+        case 'grab': note(0, -1, 0.09, 'square', 0.035); noise(0.05, 0.02); break;
+        case 'pick': note(e.tier - 1, 1, 0.2, 'triangle', 0.06); break;
+        case 'merge': note(e.tier - 1, 1, 0.13, 'triangle', 0.055); setTimeout(function (t2) { return function () { note(t2, 1, 0.16, 'triangle', 0.05); }; }(e.tier), 70); break;
+        case 'pure':
+          [0, 2, 4, 7].forEach(function (d, k) { setTimeout(function () { note(d, 1, 0.34, 'triangle', 0.06); }, k * 78); });
+          break;
+        case 'break': noise(0.2, 0.09); tone(120, 0.22, 'sawtooth', 0.05, 0.5); break;
+        case 'slip': tone(340, 0.34, 'sawtooth', 0.05, 0.34); break;
+        case 'slipfail': note(1, -1, 0.08, 'square', 0.025); break;
+        case 'ledge': [0, 4, 7].forEach(function (d, k) { setTimeout(function () { note(d, 0, 0.5, 'sine', 0.05); }, k * 105); }); break;
+        case 'bird': note(4, 2, 0.22, 'sine', 0.05); setTimeout(function () { note(2, 2, 0.3, 'sine', 0.04); }, 110); break;
+        case 'egg': note(4, 1, 0.5, 'sine', 0.05); break;
+        case 'over': tone(180, 0.7, 'sine', 0.05, 0.45); break;
+      }
+    }
+  }
+
+  // —— HUD ——
+  var shownBag = [0, 0, 0, 0, 0, 0];
+  function syncBag() {
+    for (var i = 0; i < slots.length; i++) {
+      var v = S.bag[i] || 0;
+      if (v === shownBag[i]) continue;
+      shownBag[i] = v;
+      var s = slots[i];
+      if (v) {
+        s.textContent = v;
+        s.style.color = CY[Math.min(6, v)];
+        s.style.borderColor = 'rgba(255,255,255,.22)';
+        s.classList.add('fill', 'pop');
+        (function (el) { setTimeout(function () { el.classList.remove('pop'); }, 150); })(s);
+      } else {
+        s.textContent = '·';
+        s.style.color = '';
+        s.style.borderColor = '';
+        s.classList.remove('fill');
+      }
+    }
+  }
+
+  var campTxt = '';
+  function syncHUD() {
+    elH.textContent = Math.max(0, Math.round(S.best / 10));
+    elTier.textContent = S.maxTier ? ('T' + S.maxTier) : '—';
+    elBest.textContent = best;
+    var r = S.gripMax > 0 ? S.grip / S.gripMax : 0;
+    elGrip.style.width = (r * 100).toFixed(1) + '%';
+    elGrip.style.background = r > 0.5 ? 'var(--hi)' : (r > 0.25 ? 'var(--mid)' : 'var(--lo)');
+    elGripV.textContent = Math.max(0, Math.round(S.grip));
+    syncBag();
+    elRescue.classList.toggle('on', S.phase === 'play' && S.player.mode === 'fall');
+    var c = S.camp ? window.GripGame.CAMP_LINES[S.camp.n % window.GripGame.CAMP_LINES.length] : '';
+    if (c !== campTxt) {
+      campTxt = c;
+      if (c) { elCamp.textContent = c; elCamp.classList.add('on'); }
+      else elCamp.classList.remove('on');
+    }
+  }
+
+  // —— 遮罩 ——
+  function showMenu() {
+    elMHead.style.display = '';
+    elStats.style.display = 'none';
+    btn.textContent = '开 始 攀 爬';
+    mask.classList.remove('hide');
+    var e = [];
+    if (eggs.pause) e.push('<b>停一停</b> · 你在半空停了很久');
+    if (eggs.wind) e.push('<b>借风</b> · 有一只鸟托了你一把');
+    elEgg.innerHTML = e.join('<br>');
+  }
+  function showOver() {
+    var o = S.over || {};
+    var h = o.height || 0;
+    if (h > best) { best = h; localStorage.setItem(KEY_BEST, String(best)); }
+    if (S.badges.pause) eggs.pause = true;
+    if (S.badges.wind) eggs.wind = true;
+    localStorage.setItem(KEY_EGG, JSON.stringify(eggs));
+
+    elMHead.style.display = 'none';
+    elStats.style.display = '';
+    var isFall = o.reason === 'floor';
+    elStats.innerHTML =
+      '<div class="st big"><i>这一趟到过</i><b>' + h + ' <span style="font-size:12px">米</span></b></div>' +
+      '<div class="st"><i>最佳纪录</i><b>' + best + '</b></div>' +
+      '<div class="st"><i>抓握次数</i><b>' + (o.grabs || 0) + '</b></div>' +
+      '<div class="st"><i>合成次数</i><b>' + (o.merges || 0) + '</b></div>' +
+      '<div class="st"><i>最高晶阶</i><b>' + (o.maxTier ? 'T' + o.maxTier : '—') + '</b></div>' +
+      '<div class="st"><i>脱手</i><b>' + (o.slips || 0) + '</b></div>';
+    btn.textContent = isFall ? '再 爬 一 次' : '再 来 一 趟';
+    // 在 stats 上方补一句
+    var tip = document.createElement('p');
+    tip.style.cssText = 'font-size:12px;color:#9AA0C4;margin:0 0 12px;line-height:1.7';
+    tip.innerHTML = isFall
+      ? '手劲用尽，你落回了这一趟的起点之下。<br>岩壁还在，上去的路也还在。'
+      : '你停在了 ' + h + ' 米。';
+    elStats.parentNode.insertBefore(tip, elStats);
+    mask.classList.remove('hide');
+  }
+  function hideMask() { mask.classList.add('hide'); }
+
+  // —— 输入 ——
+  function localPt(ev) {
+    var r = cv.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+  cv.addEventListener('pointerdown', function (ev) {
+    ev.preventDefault();
+    ac();
+    if (S.phase !== 'play') return;
+    var p = localPt(ev), w = R.toWorld(p.x, p.y);
+    cv.setPointerCapture && cv.setPointerCapture(ev.pointerId);
+    API.pointerDown(w.x, w.y);
+  });
+  cv.addEventListener('pointermove', function (ev) {
+    if (!S.aiming) return;
+    var p = localPt(ev), w = R.toWorld(p.x, p.y);
+    API.pointerMove(w.x, w.y);
+  });
+  function up(ev) {
+    if (!S.aiming) return;
+    var p = localPt(ev), w = R.toWorld(p.x, p.y);
+    API.pointerUp(w.x, w.y);
+  }
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', function () { API.cancelAim(); });
+
+  var keyDown = {};
+  window.addEventListener('keydown', function (ev) {
+    var k = ev.key;
+    if (k === 'r' || k === 'R') { restart(); return; }
+    if (S.phase !== 'play') {
+      if (k === ' ' || k === 'Enter') { ev.preventDefault(); begin(); }
+      return;
+    }
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A') { ev.preventDefault(); API.setAimDir(-1); if (!keyDown[k]) API.keyGrab(-1); }
+    else if (k === 'ArrowRight' || k === 'd' || k === 'D') { ev.preventDefault(); API.setAimDir(1); if (!keyDown[k]) API.keyGrab(1); }
+    else if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ') { ev.preventDefault(); if (!keyDown[k]) API.keyGrab(0); }
+    keyDown[k] = 1;
+    ac();
+  });
+  window.addEventListener('keyup', function (ev) {
+    var k = ev.key;
+    keyDown[k] = 0;
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A' || k === 'ArrowRight' || k === 'd' || k === 'D') {
+      if (S.player.mode === 'hang') API.setAimDir(0);
+    }
+  });
+
+  btn.addEventListener('click', function () {
+    ac();
+    if (S.phase === 'over') restart(); else begin();
+  });
+
+  function begin() {
+    API.start();
+    hideMask();
+    R.clearFx();
+  }
+  function restart() {
+    API.restart();
+    S.phase = 'play';
+    hideMask();
+    R.clearFx();
+    shownBag = [-1, -1, -1, -1, -1, -1];
+    campTxt = '';
+    elCamp.classList.remove('on');
+    var tips = document.querySelectorAll('#mask p');
+    for (var i = 0; i < tips.length; i++) {
+      if (tips[i].style && tips[i].style.cssText) { tips[i].parentNode.removeChild(tips[i]); }
+    }
+  }
+
+  // —— 尺寸 ——
+  function doResize() { R.resize(); }
+  window.addEventListener('resize', doResize);
+  if (window.ResizeObserver) new ResizeObserver(doResize).observe(cv);
+  doResize();
+
+  // —— 主循环 ——
+  var last = 0;
+  function frame(ts) {
+    if (!last) last = ts;
+    var dt = Math.min(0.05, (ts - last) / 1000);
+    last = ts;
+
+    playEvents();
+    API.update(dt);
+    R.draw(dt);
+    syncHUD();
+
+    if (S.phase === 'over' && mask.classList.contains('hide')) showOver();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  showMenu();
+  window.__GRIP = { API: API, R: R, begin: begin, restart: restart, get best() { return best; } };
+})();
+</script>
+</body>
+</html>

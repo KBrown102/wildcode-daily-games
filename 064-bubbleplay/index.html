@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>泡 · 慢慢吹</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#080b16;overflow:hidden;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#dfe8f5}
+  #c{display:block;position:fixed;inset:0;touch-action:none}
+  /* 铁律#13：所有交互开关统一右上角 */
+  #mute{position:fixed;right:16px;top:16px;z-index:6;width:42px;height:42px;border-radius:50%;
+        border:1px solid rgba(160,190,230,.35);background:rgba(10,16,28,.55);color:#cfe0f5;
+        font-size:18px;line-height:1;cursor:pointer;backdrop-filter:blur(6px);transition:.2s}
+  #mute:hover{background:rgba(30,44,70,.7)}
+  #overlay{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        text-align:center;padding:24px;background:radial-gradient(ellipse at center,rgba(8,12,22,.15),rgba(6,9,18,.82));
+        transition:opacity .7s;backdrop-filter:blur(2px)}
+  #overlay.hide{opacity:0;pointer-events:none}
+  #overlay h1{font-weight:300;font-size:clamp(28px,7vw,52px);letter-spacing:.18em;margin-bottom:14px;color:#eaf2ff}
+  #overlay .sub{font-size:clamp(13px,3.4vw,16px);line-height:2;color:#9fb2cc;max-width:520px;font-weight:300}
+  #overlay .start{margin-top:30px;padding:12px 34px;border:1px solid rgba(150,190,235,.5);border-radius:40px;
+        background:rgba(20,30,50,.4);color:#e6f0ff;font-size:15px;letter-spacing:.12em;cursor:pointer;transition:.25s}
+  #overlay .start:hover{background:rgba(40,60,95,.6);box-shadow:0 0 24px rgba(110,150,220,.4)}
+  #hud{position:fixed;left:0;right:0;top:16px;z-index:4;text-align:center;font-size:13px;letter-spacing:.14em;color:rgba(200,220,245,.6);pointer-events:none;font-weight:300;transition:opacity .8s}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="mute" title="声音">♪</button>
+<div id="hud"></div>
+<div id="overlay">
+  <h1>泡 · 慢慢吹</h1>
+  <div class="sub">不用赶，也不用为了什么。<br>按住任意处，慢慢吹一个泡泡，看它自己飘上去。<br>飘着的，轻轻一点，就碎成一捧星点。</div>
+  <div class="start" id="startBtn">按住吹一个</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const muteBtn = document.getElementById('mute');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const hud = document.getElementById('hud');
+
+  let W=0,H=0,DPR=1,oldW=0,oldH=0;
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio||1, 2);
+    oldW=W||window.innerWidth; oldH=H||window.innerHeight;
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    // 铁律#16：resize 时按新旧尺寸比例重算所有动态坐标
+    if(oldW>0 && oldW!==W){
+      const sx=W/oldW, sy=H/oldH;
+      for(const b of state.bubbles){ b.x*=sx; b.y*=sy; if(b.fx!==undefined) b.fx*=sx; }
+      for(const p of state.spark){ p.x*=sx; p.y*=sy; }
+      for(const m of state.motes){ m.x*=sx; m.y*=sy; }
+      if(state.form && state.form.active){ state.form.x*=sx; state.form.y*=sy; }
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  // ---- 音频（WebAudio 合成，柔和）----
+  let actx=null, master=null, ambGain=null, ambOsc=[];
+  function audioInit(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value=0.5; master.connect(actx.destination);
+      // 环境垫音：A 系柔和持续音，随温暖度渐起
+      ambGain = actx.createGain(); ambGain.gain.value=0.0; ambGain.connect(master);
+      const freqs=[110, 164.81, 220, 277.18]; // A2 E3 A3 C#4 柔和挂留
+      for(const f of freqs){
+        const o=actx.createOscillator(); o.type='sine'; o.frequency.value=f;
+        const og=actx.createGain(); og.gain.value=0.25;
+        o.connect(og); og.connect(ambGain); o.start();
+        ambOsc.push(o);
+      }
+    }catch(e){ actx=null; }
+  }
+  const SCALE=[261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.25]; // 五声跨八度
+  function tone(freq, when, dur, vol, type){
+    if(!actx||state.muted) return;
+    const t=actx.currentTime+(when||0);
+    const o=actx.createOscillator(); o.type=type||'sine'; o.frequency.value=freq;
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.25,t+0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||1.2));
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+(dur||1.2)+0.05);
+  }
+  function playPuff(r){ // 放飞：气声上滑
+    if(!actx||state.muted) return;
+    const t=actx.currentTime;
+    const o=actx.createOscillator(); o.type='sine';
+    o.frequency.setValueAtTime(280,t); o.frequency.exponentialRampToValueAtTime(520+ (r||0)*2,t+0.18);
+    const g=actx.createGain(); g.gain.setValueAtTime(0.10,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.22);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+0.25);
+  }
+  function playPop(note){ // 戳破：清亮铃音
+    if(!actx||state.muted) return;
+    const f=SCALE[((note%SCALE.length)+SCALE.length)%SCALE.length];
+    tone(f,0,0.7,0.26,'sine');
+    tone(f*2.0,0,0.5,0.10,'triangle');
+  }
+  function playChime(){ // 触顶化作微光：低柔音
+    if(!actx||state.muted) return;
+    tone(196.00,0,1.6,0.18,'sine'); // G3
+  }
+
+  // ---- 颜色插值（冷夜 -> 暖暮）----
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function mix(c1,c2,t){
+    return [Math.round(lerp(c1[0],c2[0],t)),Math.round(lerp(c1[1],c2[1],t)),Math.round(lerp(c1[2],c2[2],t))];
+  }
+  const SKY_TOP_C=[10,14,28], SKY_TOP_W=[34,22,46];
+  const SKY_BOT_C=[14,18,33], SKY_BOT_W=[52,30,40];
+  function rgb(a){ return 'rgb('+a[0]+','+a[1]+','+a[2]+')'; }
+
+  // ---- 状态 ----
+  const state = {
+    scene:'menu',
+    bubbles:[],
+    spark:[],
+    motes:[],
+    t:0,
+    muted:false,
+    warmth:0,        // 0..1 缓慢变暖
+    bloom:false,
+    bloomed:false,
+    msg:null,        // {text, a, life, t}
+    released:0,
+    form:null,       // 正在吹的泡泡 {x,y,r,hold}
+    golden:false      // 彩蛋：绽放后的下一枚为金色
+  };
+
+  function startGame(){
+    state.scene='play';
+    overlay.classList.add('hide');
+    hud.style.opacity=1; hud.textContent='按住任意处，慢慢吹一个';
+  }
+
+  function addWarmth(v){
+    const before=state.warmth;
+    state.warmth=Math.min(1, state.warmth+v);
+    if(!state.bloomed && before<1 && state.warmth>=0.999){
+      state.bloomed=true; state.bloom=true;
+      state.msg={text:'这片天，被你吹热了。',a:0,life:6,t:0};
+      // 绽放和弦
+      for(let i=0;i<SCALE.length;i++) tone(SCALE[i],i*0.12,2.4,0.16,'sine');
+      state.golden=true;
+    }
+  }
+
+  function releaseBubble(x,y,r){
+    const golden = state.golden;
+    if(golden) state.golden=false;
+    state.bubbles.push({
+      x, y, r, vy:-(14+r*0.22), fx:x, sway:0,
+      phase:Math.random()*Math.PI*2, t:Math.random()*10,
+      golden, born:state.t
+    });
+    if(state.bubbles.length>120) state.bubbles.shift();
+    playPuff(r);
+    state.released++;
+    addWarmth(0.055);
+    if(hud.style.opacity!=='0'){ hud.style.opacity=0; }
+  }
+
+  function popBubble(b,idx){
+    b.popped=true;
+    const n=state.spark.length;
+    const cnt=12+Math.floor(b.r/6);
+    for(let i=0;i<cnt;i++){
+      const a=Math.random()*Math.PI*2, sp=20+Math.random()*70;
+      state.spark.push({ x:b.x,y:b.y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp - 10,
+        age:0, life:0.7+Math.random()*0.5, size:1.5+Math.random()*2.2,
+        hue: b.golden?48:200+Math.random()*60 });
+    }
+    if(state.spark.length>260) state.spark.splice(0, state.spark.length-260);
+    playPop(idx);
+    addWarmth(0.04);
+    state.bubbles.splice(idx,1);
+  }
+
+  function dissolveBubble(b,idx){
+    // 触顶化作微光
+    for(let i=0;i<6;i++){
+      state.spark.push({ x:b.x,y:b.y, vx:(Math.random()-0.5)*16, vy:-10-Math.random()*20,
+        age:0, life:1.0+Math.random()*0.6, size:1.5+Math.random()*2, hue: b.golden?48:210 });
+    }
+    if(b.golden){ for(let i=0;i<10;i++){ state.spark.push({x:b.x,y:b.y,vx:(Math.random()-0.5)*30,vy:-20-Math.random()*30,age:0,life:1.4,size:2+Math.random()*2,hue:46}); } }
+    playChime();
+    addWarmth(0.05);
+    state.bubbles.splice(idx,1);
+  }
+
+  // ---- 输入 ----
+  let mode=null; // 'form' | 'pop'
+  function ptr(e){
+    const r=cv.getBoundingClientRect();
+    const t=e.touches&&e.touches[0]?e.touches[0]:e;
+    return { x:t.clientX-r.left, y:t.clientY-r.top };
+  }
+  function bubbleAt(x,y){
+    for(let i=state.bubbles.length-1;i>=0;i--){
+      const b=state.bubbles[i];
+      const rr=b.r+8;
+      if(Math.hypot(b.x-x,b.y-y)<rr) return i;
+    }
+    return -1;
+  }
+  function onDown(e){
+    audioInit();
+    if(actx&&actx.state==='suspended') actx.resume();
+    if(state.scene==='menu'){ startGame(); return; }
+    if(state.scene==='win'){ return; }
+    const p=ptr(e);
+    const hi=bubbleAt(p.x,p.y);
+    if(hi>=0){ mode='pop'; popBubble(state.bubbles[hi],hi); return; }
+    mode='form';
+    const maxR=Math.min(W,H)*0.17;
+    state.form={ x:p.x, y:p.y, r:Math.max(10,maxR*0.16), hold:0, maxR };
+  }
+  function onMove(e){
+    if(mode!=='form'||!state.form) return;
+    const p=ptr(e);
+    state.form.x=p.x; state.form.y=p.y;
+  }
+  function onUp(){
+    if(mode==='form'&&state.form){
+      const f=state.form;
+      releaseBubble(f.x,f.y,f.r);
+      state.form=null;
+    }
+    mode=null;
+  }
+  cv.addEventListener('pointerdown', onDown);
+  cv.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  cv.addEventListener('touchstart', function(e){ e.preventDefault(); onDown(e); }, {passive:false});
+  cv.addEventListener('touchmove', function(e){ e.preventDefault(); onMove(e); }, {passive:false});
+  window.addEventListener('touchend', onUp);
+
+  muteBtn.addEventListener('click', function(){
+    state.muted=!state.muted;
+    muteBtn.textContent = state.muted ? '🔇' : '♪';
+    muteBtn.style.opacity = state.muted ? 0.5 : 1;
+  });
+  startBtn.addEventListener('click', function(e){ e.stopPropagation(); audioInit(); if(actx&&actx.state==='suspended') actx.resume(); startGame(); });
+  window.addEventListener('keydown', function(e){
+    if(e.key==='m'||e.key==='M'){ state.muted=!state.muted; muteBtn.textContent=state.muted?'🔇':'♪'; }
+  });
+
+  // ---- 更新 ----
+  function update(dt){
+    state.t += dt;
+    // 正在吹的泡泡生长
+    if(state.form){ state.form.hold+=dt; const f=state.form; f.r=Math.min(f.maxR, f.r + f.maxR*0.9*dt); }
+
+    // 泡泡上升
+    const topLine = -40;
+    for(let i=state.bubbles.length-1;i>=0;i--){
+      const b=state.bubbles[i];
+      b.t+=dt;
+      b.vy += (-26 - b.r*0.12)*dt; // 浮力渐强
+      if(b.vy < -70) b.vy=-70;     // 门限，避免无限加速（铁律#5）
+      b.y += b.vy*dt;
+      b.sway += dt;
+      b.x = b.fx + Math.sin(b.sway*0.8 + b.phase)* (10 + b.r*0.18);
+      if(b.y < topLine + b.r){ dissolveBubble(b,i); }
+    }
+
+    // 星点
+    for(let i=state.spark.length-1;i>=0;i--){
+      const p=state.spark[i];
+      p.age+=dt;
+      p.x+=p.vx*dt; p.y+=p.vy*dt;
+      p.vx*=Math.pow(0.12,dt); p.vy*=Math.pow(0.12,dt); p.vy+=6*dt; // 轻微回落
+      if(p.age>p.life) state.spark.splice(i,1);
+    }
+
+    // 微光虫（随温暖度出现）
+    const targetMotes=Math.floor(state.warmth*16);
+    while(state.motes.length<targetMotes){
+      state.motes.push({ x:Math.random()*W, y:Math.random()*H*0.85+H*0.05,
+        phase:Math.random()*Math.PI*2, sp:0.2+Math.random()*0.4, amp:8+Math.random()*22, base:Math.random()*H });
+    }
+    while(state.motes.length>targetMotes) state.motes.pop();
+    for(const m of state.motes){ m.phase+=dt*m.sp; m.x+=Math.sin(m.phase)*m.amp*dt; m.y+=Math.cos(m.phase*0.7)*m.amp*0.5*dt; }
+
+    // 环境垫音随温暖度
+    if(ambGain) ambGain.gain.setTargetAtTime(state.warmth*0.05, actx.currentTime, 0.5);
+
+    // 结局文案淡入淡出
+    if(state.msg){ state.msg.t+=dt; if(state.msg.t<1) state.msg.a=state.msg.t; else if(state.msg.t>state.msg.life-1.5) state.msg.a=Math.max(0,(state.msg.life-state.msg.t)/1.5); if(state.msg.t>=state.msg.life) state.msg=null; }
+  }
+
+  // ---- 绘制 ----
+  function draw(){
+    // 铁律#1：首行硬清屏
+    ctx.fillStyle='#080b16'; ctx.fillRect(0,0,W,H);
+    const w=state.warmth;
+    // 天空渐变（冷->暖）
+    const tg=ctx.createLinearGradient(0,0,0,H);
+    tg.addColorStop(0, rgb(mix(SKY_TOP_C,SKY_TOP_W,w)));
+    tg.addColorStop(0.62, rgb(mix([16,20,36],[40,26,40],w)));
+    tg.addColorStop(1, rgb(mix(SKY_BOT_C,SKY_BOT_W,w)));
+    ctx.fillStyle=tg; ctx.fillRect(0,0,W,H);
+
+    // 地平微光带
+    const hb=ctx.createLinearGradient(0,H*0.78,0,H);
+    hb.addColorStop(0,'rgba(0,0,0,0)');
+    hb.addColorStop(1, w>0.01? 'rgba('+Math.round(120*w+30)+','+Math.round(70*w+30)+','+Math.round(60*w+40)+','+(0.10+0.18*w)+')' : 'rgba(30,40,60,0.06)');
+    ctx.fillStyle=hb; ctx.fillRect(0,H*0.78,W,H*0.22);
+
+    // 微光虫
+    for(const m of state.motes){
+      const a=0.25+0.2*Math.sin(m.phase*2);
+      const g=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,5);
+      g.addColorStop(0,'rgba(255,225,180,'+a+')');
+      g.addColorStop(1,'rgba(255,200,150,0)');
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(m.x,m.y,5,0,7); ctx.fill();
+    }
+
+    // 正在吹的泡泡
+    if(state.form) drawBubble(state.form.x,state.form.y,state.form.r,state.form.phase||0,state.t,false);
+
+    // 泡泡
+    for(const b of state.bubbles) drawBubble(b.x,b.y,b.r,b.phase,b.t,b.golden);
+
+    // 星点
+    for(const p of state.spark){
+      const a=1-p.age/p.life;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,7);
+      if(p.hue>=40){ ctx.fillStyle='rgba(255,'+Math.round(200+40*a)+',120,'+a+')'; }
+      else { ctx.fillStyle='rgba('+Math.round(180+40*a)+',220,255,'+a+')'; }
+      ctx.fill();
+    }
+
+    // 结局文案
+    if(state.msg && state.msg.a>0.01){
+      ctx.save();
+      ctx.globalAlpha=state.msg.a;
+      ctx.fillStyle='rgba(255,240,225,0.92)';
+      ctx.font='300 '+Math.round(Math.min(W,H)*0.045+14)+'px -apple-system,"PingFang SC",sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(state.msg.text, W/2, H*0.5);
+      ctx.restore();
+    }
+  }
+
+  function drawBubble(x,y,r,phase,t,golden){
+    const rr=r*(1+Math.sin(t*2+phase)*0.03); // 呼吸微抖
+    // 膜体
+    const g=ctx.createRadialGradient(x-rr*0.3,y-rr*0.3,rr*0.1,x,y,rr);
+    if(golden){ g.addColorStop(0,'rgba(255,245,210,0.30)'); g.addColorStop(0.7,'rgba(255,210,140,0.08)'); g.addColorStop(1,'rgba(255,190,110,0.20)'); }
+    else { g.addColorStop(0,'rgba(255,255,255,0.18)'); g.addColorStop(0.7,'rgba(205,228,255,0.05)'); g.addColorStop(1,'rgba(180,210,255,0.13)'); }
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,rr,0,7); ctx.fill();
+    // 膜缘
+    ctx.strokeStyle= golden? 'rgba(255,220,150,'+(0.45+0.25*Math.sin(t+phase))+')' : 'rgba(220,240,255,'+(0.35+0.2*Math.sin(t+phase))+')';
+    ctx.lineWidth=1.4; ctx.beginPath(); ctx.arc(x,y,rr,0,7); ctx.stroke();
+    // 折射虹彩弧
+    ctx.strokeStyle= golden? 'rgba(255,200,140,0.20)' : 'rgba(255,200,235,0.16)';
+    ctx.lineWidth=1.1; ctx.beginPath(); ctx.arc(x,y,rr*0.86, phase+t, phase+t+1.6); ctx.stroke();
+    // 高光
+    ctx.beginPath(); ctx.arc(x-rr*0.34,y-rr*0.40,Math.max(1.4,rr*0.12),0,7);
+    ctx.fillStyle='rgba(255,255,255,0.6)'; ctx.fill();
+  }
+
+  // ---- 主循环 ----
+  let last=performance.now();
+  function tick(now){
+    let dt=(now-last)/1000; last=now;
+    if(dt>0.05) dt=0.05;
+    if(state.scene!=='menu') update(dt);
+    draw();
+    requestAnimationFrame(tick);
+  }
+  resize(); requestAnimationFrame(tick);
+
+  // ---- 测试钩子（无头烟雾测试用）----
+  globalThis.__G = {
+    state, SCALE,
+    startGame, releaseBubble, popBubble, dissolveBubble, addWarmth, update, draw,
+    get bubbles(){ return state.bubbles; },
+    get spark(){ return state.spark; },
+    get motes(){ return state.motes; },
+    warmth(){ return state.warmth; }
+  };
+})();
+</script>
+</body>
+</html>

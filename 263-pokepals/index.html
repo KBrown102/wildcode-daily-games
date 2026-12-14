@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>戳戳乐 · pokepals</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0c1120;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body { display: flex; justify-content: center; align-items: center; }
+  #stage {
+    display: block;
+    background: #141a2e;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+  }
+  .corner {
+    position: fixed;
+    bottom: 8px; right: 12px;
+    color: rgba(255,255,255,0.3);
+    font-size: 10px;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="corner">pokepals · 263</div>
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function(){
+  'use strict';
+
+  const canvas = document.getElementById('stage');
+  const storage = (function(){
+    try { return window.localStorage; } catch(e){ return null; }
+  })();
+
+  const game = GameLib.createGame({ storage: storage });
+  const render = RenderLib.createRender(canvas, game);
+
+  // 五声音阶音效
+  const audio = (function(){
+    let ctx = null, muted = false;
+    function getCtx(){
+      if (ctx) return ctx;
+      try{
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        ctx = new AC();
+      }catch(e){ return null; }
+      return ctx;
+    }
+    function ensure(){
+      const c = getCtx();
+      if (c && c.state === 'suspended' && c.resume){ try{ c.resume(); }catch(e){} }
+      return c;
+    }
+    function beep(freq, dur, type, vol){
+      if (muted) return;
+      const c = ensure(); if (!c) return;
+      try{
+        const t = c.currentTime;
+        const osc = c.createOscillator();
+        const g = c.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(vol == null ? 0.10 : vol, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(g); g.connect(c.destination);
+        osc.start(t); osc.stop(t + dur + 0.03);
+      }catch(e){}
+    }
+    return {
+      get muted(){ return muted; },
+      setMute(v){ muted = !!v; },
+      poke:   function(){ beep(720, 0.07, 'triangle', 0.12); },
+      gold:   function(){ beep(1046, 0.07, 'sine', 0.12); setTimeout(()=>beep(1318, 0.09, 'sine', 0.10), 50); },
+      bomb:   function(){ beep(140, 0.30, 'sawtooth', 0.16); beep(90, 0.35, 'sine', 0.10); },
+      miss:   function(){ beep(300, 0.10, 'sine', 0.05); },
+      end:    function(){ beep(660, 0.12, 'sine', 0.10); setTimeout(()=>beep(440, 0.16, 'sine', 0.10), 90); setTimeout(()=>beep(330, 0.22, 'sine', 0.10), 200); },
+      start:  function(){ beep(560, 0.10, 'sine', 0.10); }
+    };
+  })();
+
+  window.__POKE = { game: game, render: render, audio: audio };
+
+  // 屏幕坐标 → 逻辑坐标 → 命中洞
+  function holeAt(clientX, clientY){
+    const rect = canvas.getBoundingClientRect();
+    const lx = (clientX - rect.left) / (rect.width / game.W);
+    const ly = (clientY - rect.top) / (rect.height / game.H);
+    for (const h of game.holes){
+      const dx = lx - h.x, dy = ly - h.y;
+      if (dx*dx + dy*dy <= (h.r * 0.98) * (h.r * 0.98)) return h.idx;
+    }
+    return -1;
+  }
+
+  function handlePointer(clientX, clientY){
+    const ph = game.state.phase;
+    if (ph === 'idle'){ game.start(); audio.start(); return; }
+    if (ph === 'result'){
+      if (game.state.elapsed - game.state.resultAt > 28){ game.start(); audio.start(); }
+      return;
+    }
+    const idx = holeAt(clientX, clientY);
+    if (idx >= 0) game.bonkHole(idx);
+  }
+
+  // 桌面鼠标
+  canvas.addEventListener('mousedown', function(e){
+    e.preventDefault();
+    handlePointer(e.clientX, e.clientY);
+  });
+  // 移动端触摸
+  canvas.addEventListener('touchstart', function(e){
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    handlePointer(t.clientX, t.clientY);
+  }, { passive: false });
+
+  // 键盘（桌面 4×3 网格映射）
+  const KEYMAP = {
+    'KeyQ':0,'KeyW':1,'KeyE':2,'KeyR':3,
+    'KeyA':4,'KeyS':5,'KeyD':6,'KeyF':7,
+    'KeyZ':8,'KeyX':9,'KeyC':10,'KeyV':11
+  };
+  window.addEventListener('keydown', function(e){
+    if (e.code === 'Space' || e.code === 'Enter'){
+      e.preventDefault();
+      const ph = game.state.phase;
+      if (ph === 'idle'){ game.start(); audio.start(); }
+      else if (ph === 'result'){ if (game.state.elapsed - game.state.resultAt > 28){ game.start(); audio.start(); } }
+      else { /* 空格在游戏中也随机戳一个活动怪？不，保留为开始/重开 */ }
+      return;
+    }
+    if (e.code === 'KeyM'){ audio.setMute(!audio.muted); return; }
+    if (game.state.phase === 'play' && KEYMAP[e.code] !== undefined){
+      e.preventDefault();
+      game.bonkHole(KEYMAP[e.code]);
+    }
+  });
+
+  window.addEventListener('resize', () => render.fitCanvas());
+  window.addEventListener('orientationchange', () => render.fitCanvas());
+
+  // 音效触发（监听瞬时事件）
+  function watchAudio(){
+    const ev = game.state.lastEvent;
+    if (ev === 'poke') audio.poke();
+    else if (ev === 'gold') audio.gold();
+    else if (ev === 'bomb') audio.bomb();
+    else if (ev === 'miss') audio.miss();
+    else if (ev === 'end') audio.end();
+    requestAnimationFrame(watchAudio);
+  }
+
+  function loop(){
+    game.tick();
+    render.render();
+    requestAnimationFrame(loop);
+  }
+
+  render.fitCanvas();
+  loop();
+  watchAudio();
+})();
+</script>
+</body>
+</html>

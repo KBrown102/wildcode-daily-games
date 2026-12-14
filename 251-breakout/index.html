@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>弹球 · 碎砖闯关</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;background:#0b1020;overflow:hidden;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;}
+  canvas{display:block;background:#0b1020;touch-action:none;cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script>
+(function(){
+  "use strict";
+  var canvas=document.getElementById('c');
+  var ctx=canvas.getContext('2d');
+  var W=0,H=0,DPR=1;
+
+  // ---- 布局参数（每帧/每次 resize 重算） ----
+  var L={ ox:0, oy:0, cols:9, rows:5, bw:0, bh:0, gap:4, brickTop:0, paddleW:0, paddleH:0, paddleY:0, ballR:0 };
+
+  // ---- 游戏状态 ----
+  var G={
+    phase:'menu',          // menu / ready / play / dead / clear
+    score:0, best:0, level:1, lives:3,
+    time:0, last:0,
+    bricks:[],             // {row,col,alive,color}
+    ball:null,             // {x,y,vx,vy,ox,oy}
+    paddle:{x:0.5},        // 以宽度比例存储，resize 不漂
+    msg:'', msgT:0,
+    shake:0
+  };
+  try{ G.best=parseInt(localStorage.getItem('breakout_best')||'0',10)||0; }catch(e){ G.best=0; }
+
+  var ROW_COLORS=['#ff6b6b','#ffa94d','#ffd43b','#69db7c','#4dabf7','#b197fc','#f783ac'];
+
+  function speed(){ return (H*0.62) * (1 + (G.level-1)*0.10); }
+
+  function resize(){
+    var maxW=Math.min(window.innerWidth, 560);
+    var maxH=window.innerHeight;
+    // 竖屏优先：宽不超过 560，高占满
+    var cw=maxW, ch=maxH;
+    DPR=Math.min(window.devicePixelRatio||1, 2.5);
+    canvas.style.width=cw+'px';
+    canvas.style.height=ch+'px';
+    canvas.width=Math.round(cw*DPR);
+    canvas.height=Math.round(ch*DPR);
+    var oldW=W, oldH=H;
+    W=cw; H=ch;
+    if(oldW>0 && oldH>0){
+      var rx=W/oldW, ry=H/oldH;
+      if(G.ball){ G.ball.x*=rx; G.ball.y*=ry; G.ball.vx*=rx; G.ball.vy*=ry; }
+    }
+    computeLayout();
+    if(G.ball){ G.ball.x=Math.max(G.ball.r,Math.min(W-G.ball.r,G.ball.x)); }
+  }
+
+  function computeLayout(){
+    L.gap=Math.max(3,Math.round(W*0.008));
+    L.cols=9;
+    var side=Math.round(W*0.05);
+    var usableW=W-side*2;
+    L.bw=(usableW-(L.cols-1)*L.gap)/L.cols;
+    L.brickTop=Math.round(H*0.12);
+    var areaH=Math.round(H*0.40);
+    L.rows=Math.min(8, 4+G.level-1);
+    L.bh=(areaH-(L.rows-1)*L.gap)/L.rows;
+    L.ox=side;
+    L.paddleW=Math.max(48,Math.round(W*0.20));
+    L.paddleH=Math.max(10,Math.round(H*0.022));
+    L.paddleY=Math.round(H*0.88);
+    L.ballR=Math.max(6,Math.round(W*0.016));
+  }
+
+  function brickRect(b){
+    var x=L.ox + b.col*(L.bw+L.gap);
+    var y=L.brickTop + b.row*(L.bh+L.gap);
+    return {x:x,y:y,w:L.bw,h:L.bh};
+  }
+  function paddleRect(){
+    var w=L.paddleW, x=G.paddle.x*W - w/2;
+    x=Math.max(0,Math.min(W-w,x));
+    return {x:x,y:L.paddleY,w:w,h:L.paddleH};
+  }
+
+  // ---- 关卡 / 开局 ----
+  function buildBricks(){
+    G.bricks=[];
+    for(var r=0;r<L.rows;r++){
+      for(var c=0;c<L.cols;c++){
+        G.bricks.push({row:r,col:c,alive:true,color:ROW_COLORS[r%ROW_COLORS.length]});
+      }
+    }
+  }
+  function aliveCount(){ var n=0; for(var i=0;i<G.bricks.length;i++) if(G.bricks[i].alive) n++; return n; }
+
+  function resetBall(){
+    var pr=paddleRect();
+    G.ball={ x:pr.x+pr.w/2, y:L.paddleY-L.ballR-1, vx:0, vy:0, ox:0, oy:0, r:L.ballR };
+  }
+
+  function startGame(){
+    G.score=0; G.level=1; G.lives=3;
+    computeLayout();
+    buildBricks();
+    G.paddle.x=0.5;
+    resetBall();
+    G.phase='ready';
+    G.msg='点一下 / 按空格 发射'; G.msgT=2.5;
+  }
+  function launch(){
+    if(G.phase!=='ready') return;
+    var s=speed();
+    var ang=(-Math.PI/2) + (Math.random()*0.5-0.25); // 朝上偏一点
+    G.ball.vx=Math.cos(ang)*s;
+    G.ball.vy=Math.sin(ang)*s;
+    G.phase='play';
+  }
+  function nextLevel(){
+    G.level++;
+    computeLayout();
+    buildBricks();
+    G.paddle.x=0.5;
+    resetBall();
+    G.phase='ready';
+    G.msg='第 '+G.level+' 关'; G.msgT=1.6;
+  }
+  function loseLife(){
+    G.lives--;
+    G.shake=0.4;
+    if(G.lives<=0){
+      G.phase='dead';
+      if(G.score>G.best){ G.best=G.score; try{localStorage.setItem('breakout_best',String(G.best));}catch(e){} }
+      G.msg='游戏结束'; G.msgT=99;
+    }else{
+      resetBall();
+      G.phase='ready';
+      G.msg='剩 '+G.lives+' 条命'; G.msgT=1.4;
+    }
+  }
+
+  // ---- 输入 ----
+  function pointerX(clientX){
+    var r=canvas.getBoundingClientRect();
+    return (clientX-r.left);
+  }
+  function onDown(clientX){
+    if(G.phase==='menu'){ startGame(); return; }
+    if(G.phase==='ready'){ G.paddle.x=Math.max(0,Math.min(1, pointerX(clientX)/W)); launch(); return; }
+    if(G.phase==='dead'){ G.phase='menu'; return; }
+    if(G.phase==='clear'){ nextLevel(); return; }
+    G.paddle.x=Math.max(0,Math.min(1, pointerX(clientX)/W));
+  }
+  function onMove(clientX){
+    if(G.phase==='play'||G.phase==='ready') G.paddle.x=Math.max(0,Math.min(1, pointerX(clientX)/W));
+  }
+  canvas.addEventListener('mousedown',function(e){ onDown(e.clientX); });
+  canvas.addEventListener('mousemove',function(e){ onMove(e.clientX); });
+  canvas.addEventListener('touchstart',function(e){ e.preventDefault(); if(e.touches[0]) onDown(e.touches[0].clientX); },{passive:false});
+  canvas.addEventListener('touchmove',function(e){ e.preventDefault(); if(e.touches[0]) onMove(e.touches[0].clientX); },{passive:false});
+  window.addEventListener('keydown',function(e){
+    if(e.code==='Space'){ e.preventDefault(); if(G.phase==='ready') launch(); else if(G.phase==='menu') startGame(); else if(G.phase==='dead') G.phase='menu'; else if(G.phase==='clear') nextLevel(); }
+    else if(e.code==='ArrowLeft'){ G.paddle.x=Math.max(0,G.paddle.x-0.06); }
+    else if(e.code==='ArrowRight'){ G.paddle.x=Math.min(1,G.paddle.x+0.06); }
+  });
+  window.addEventListener('resize',resize);
+
+  // ---- 更新 ----
+  function update(dt){
+    G.time+=dt;
+    if(G.msgT>0) G.msgT-=dt;
+    if(G.shake>0) G.shake-=dt;
+    if(G.phase!=='play'){
+      // ready 时球跟着挡板
+      if(G.phase==='ready' && G.ball){ var pr=paddleRect(); G.ball.x=pr.x+pr.w/2; G.ball.y=L.paddleY-G.ball.r-1; }
+      return;
+    }
+    var b=G.ball;
+    b.ox=b.x; b.oy=b.y;
+    b.x+=b.vx*dt; b.y+=b.vy*dt;
+
+    // 墙
+    if(b.x-b.r<0){ b.x=b.r; b.vx=Math.abs(b.vx); }
+    else if(b.x+b.r>W){ b.x=W-b.r; b.vx=-Math.abs(b.vx); }
+    if(b.y-b.r<0){ b.y=b.r; b.vy=Math.abs(b.vy); }
+
+    // 砖块（每帧处理第一个碰撞）
+    for(var i=0;i<G.bricks.length;i++){
+      var br=G.bricks[i];
+      if(!br.alive) continue;
+      var rc=brickRect(br);
+      var cx=Math.max(rc.x,Math.min(b.x,rc.x+rc.w));
+      var cy=Math.max(rc.y,Math.min(b.y,rc.y+rc.h));
+      var dx=b.x-cx, dy=b.y-cy;
+      if(dx*dx+dy*dy <= b.r*b.r){
+        // 用上一帧位置判断反弹轴
+        if(b.oy+b.r <= rc.y){ b.vy=-Math.abs(b.vy); b.y=rc.y-b.r; }
+        else if(b.oy-b.r >= rc.y+rc.h){ b.vy=Math.abs(b.vy); b.y=rc.y+rc.h+b.r; }
+        else if(b.ox+b.r <= rc.x){ b.vx=-Math.abs(b.vx); b.x=rc.x-b.r; }
+        else if(b.ox-b.r >= rc.x+rc.w){ b.vx=Math.abs(b.vx); b.x=rc.x+rc.w+b.r; }
+        else { b.vy=-b.vy; }
+        br.alive=false;
+        G.score+=10*G.level;
+        G.shake=Math.max(G.shake,0.08);
+        break;
+      }
+    }
+
+    // 挡板
+    var pr=paddleRect();
+    if(b.vy>0 && b.y+b.r>=pr.y && b.y-b.r<=pr.y+pr.h && b.x>=pr.x-b.r && b.x<=pr.x+pr.w+b.r){
+      b.y=pr.y-b.r;
+      var hit=(b.x-(pr.x+pr.w/2))/(pr.w/2); // -1..1
+      hit=Math.max(-1,Math.min(1,hit));
+      var ang=-Math.PI/2 + hit*(Math.PI/3); // 最多 60°
+      var s=speed();
+      b.vx=Math.cos(ang)*s;
+      b.vy=Math.sin(ang)*s;
+    }
+
+    // 掉底
+    if(b.y-b.r>H){ loseLife(); return; }
+
+    // 清关
+    if(aliveCount()===0){ G.phase='clear'; G.msg='过关！'; G.msgT=1.6; }
+  }
+
+  // ---- 绘制 ----
+  function roundRect(x,y,w,h,r){
+    if(r>w/2)r=w/2; if(r>h/2)r=h/2;
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  function render(){
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    // 背景
+    var bg=ctx.createLinearGradient(0,0,0,H);
+    bg.addColorStop(0,'#0e1530'); bg.addColorStop(1,'#070b18');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+    var sx=0,sy=0;
+    if(G.shake>0){ sx=(Math.random()*2-1)*G.shake*8; sy=(Math.random()*2-1)*G.shake*8; }
+    ctx.save(); ctx.translate(sx,sy);
+
+    // 砖块
+    for(var i=0;i<G.bricks.length;i++){
+      var br=G.bricks[i];
+      if(!br.alive) continue;
+      var rc=brickRect(br);
+      ctx.fillStyle=br.color;
+      roundRect(rc.x,rc.y,rc.w,rc.h,Math.min(6,rc.h*0.3));
+      ctx.fill();
+      ctx.fillStyle='rgba(255,255,255,0.18)';
+      roundRect(rc.x,rc.y,rc.w,rc.h*0.4,Math.min(6,rc.h*0.3));
+      ctx.fill();
+    }
+
+    // 挡板
+    var pr=paddleRect();
+    ctx.fillStyle='#cfe8ff';
+    roundRect(pr.x,pr.y,pr.w,pr.h,pr.h/2); ctx.fill();
+    ctx.fillStyle='#7fd8ff';
+    roundRect(pr.x+2,pr.y+2,pr.w-4,pr.h*0.4,pr.h*0.2); ctx.fill();
+
+    // 球
+    if(G.ball){
+      var b=G.ball;
+      ctx.fillStyle='#fff';
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(127,216,255,0.5)';
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r*0.6,0,Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+
+    // HUD
+    ctx.fillStyle='#cfe0ff';
+    ctx.font='bold '+Math.round(H*0.022)+'px sans-serif';
+    ctx.textAlign='left'; ctx.textBaseline='top';
+    ctx.fillText('分数 '+G.score, 12, 10);
+    ctx.textAlign='right';
+    ctx.fillText('最高 '+G.best, W-12, 10);
+    ctx.textAlign='center';
+    ctx.fillText('第 '+G.level+' 关', W/2, 10);
+    // 命
+    for(var k=0;k<3;k++){
+      ctx.fillStyle = k<G.lives ? '#ff6b6b' : 'rgba(255,255,255,0.15)';
+      ctx.beginPath(); ctx.arc(W-18-k*22, 10+Math.round(H*0.03), Math.round(H*0.012), 0, Math.PI*2); ctx.fill();
+    }
+
+    // 文案（仅在准备发射 / 过关间显示）
+    if(G.msgT>0 && (G.phase==='ready' || G.phase==='clear')){
+      ctx.fillStyle='rgba(255,255,255,0.92)';
+      ctx.font='bold '+Math.round(H*0.035)+'px sans-serif';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(G.msg, W/2, H*0.5);
+    }
+
+    // 菜单
+    if(G.phase==='menu'){
+      ctx.fillStyle='rgba(8,12,26,0.72)';
+      ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#eaf2ff';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.font='bold '+Math.round(H*0.055)+'px sans-serif';
+      ctx.fillText('弹球 · 碎砖闯关', W/2, H*0.34);
+      ctx.font=Math.round(H*0.026)+'px sans-serif';
+      ctx.fillStyle='#bcd0f0';
+      ctx.fillText('移动鼠标 / 手指 控制挡板', W/2, H*0.46);
+      ctx.fillText('别让球掉下去，敲光所有砖块进下一关', W/2, H*0.51);
+      ctx.fillStyle='#7fd8ff';
+      ctx.font='bold '+Math.round(H*0.032)+'px sans-serif';
+      ctx.fillText('点击 / 空格 开始', W/2, H*0.62);
+      ctx.fillStyle='#8aa0c8';
+      ctx.font=Math.round(H*0.022)+'px sans-serif';
+      ctx.fillText('最高分 '+G.best, W/2, H*0.70);
+    }
+    if(G.phase==='dead'){
+      ctx.fillStyle='rgba(8,12,26,0.78)';
+      ctx.fillRect(0,0,W,H);
+      ctx.fillStyle='#ff8a8a';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.font='bold '+Math.round(H*0.05)+'px sans-serif';
+      ctx.fillText('游戏结束', W/2, H*0.38);
+      ctx.fillStyle='#eaf2ff';
+      ctx.font=Math.round(H*0.03)+'px sans-serif';
+      ctx.fillText('本局 '+G.score+' · 最高 '+G.best, W/2, H*0.47);
+      ctx.fillStyle='#7fd8ff';
+      ctx.font='bold '+Math.round(H*0.03)+'px sans-serif';
+      ctx.fillText('点击 / 空格 回主菜单', W/2, H*0.58);
+    }
+  }
+
+  // ---- 主循环 ----
+  function loop(ts){
+    if(!G.last) G.last=ts;
+    var dt=(ts-G.last)/1000; G.last=ts;
+    if(dt>0.05) dt=0.05; // 防卡顿穿透
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  resize(); // 先拿到真实尺寸，再执行 auto 钩子
+
+  // ---- 自测钩（截图用，不影响正常玩家） ----
+  try{
+    var hs=String(window.location.hash||'');
+    if(hs.indexOf('auto=play')>=0){ startGame(); launch(); }
+    if(hs.indexOf('auto=bot')>=0){
+      startGame(); launch();
+      var botID=setInterval(function(){
+        if(G.phase==='menu'){ clearInterval(botID); return; }
+        if(G.phase==='ready'){ launch(); }
+        // 挡板超前球运动方向 9% 宽度，让球从侧沿反弹、扫过砖块区（仅截图验证用）
+        if(G.ball){
+          var off=0.09 * (G.ball.vx>0?1:-1);
+          G.paddle.x=Math.max(0.12,Math.min(0.88,G.ball.x/W+off));
+        }
+      },16);
+    }
+  }catch(e){}
+
+  requestAnimationFrame(loop);
+
+  window.__GAME={
+    start:function(){ startGame(); },
+    launch:function(){ launch(); },
+    startPlay:function(){ startGame(); launch(); },
+    reset:function(){ G.phase='menu'; },
+    movePaddleFrac:function(f){ G.paddle.x=Math.max(0,Math.min(1,f)); },
+    setLevel:function(lv){ G.level=lv; computeLayout(); buildBricks(); G.paddle.x=0.5; resetBall(); G.phase='ready'; },
+    clearBricks:function(){ for(var i=0;i<G.bricks.length;i++) G.bricks[i].alive=false; },
+    update:function(dt){ update(dt); },
+    render:function(){ render(); },
+    state:function(){ return {phase:G.phase,score:G.score,best:G.best,level:G.level,lives:G.lives,alive:aliveCount(),total:G.bricks.length,W:W,H:H,ball:G.ball?{x:G.ball.x,y:G.ball.y,vx:G.ball.vx,vy:G.ball.vy,r:G.ball.r}:null,paddle:G.paddle.x}; },
+    colsRows:function(){ return {cols:L.cols,rows:L.rows,bw:L.bw,bh:L.bh}; }
+  };
+})();
+</script>
+</body>
+</html>

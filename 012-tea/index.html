@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>茶 · 慢慢来</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#e7d8c0;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#6b5842;}
+  #c{display:block;touch-action:none;}
+  /* 左侧动作栏 */
+  .tools{position:fixed;left:16px;top:50%;transform:translateY(-50%);
+    display:flex;flex-direction:column;gap:14px;z-index:5;}
+  .tools button{min-width:52px;height:52px;padding:0 6px;border-radius:16px;font-size:22px;
+    background:rgba(255,250,242,.5);border:1px solid rgba(120,95,66,.22);
+    color:#6b5842;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);transition:.25s;line-height:1;}
+  .tools button:hover{border-color:rgba(120,95,66,.5);background:rgba(255,250,242,.72);}
+  .tools button:active{transform:scale(.94);}
+  .tools button .lb{font-size:9.5px;letter-spacing:1px;margin-top:4px;opacity:.75;}
+  /* 顶部提示 */
+  .hint{position:fixed;left:0;right:0;top:24px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.5;pointer-events:none;transition:opacity 1.6s;z-index:4;color:#7a6650;}
+  /* 右上计时 */
+  .quota{position:fixed;right:18px;top:24px;font-size:12px;letter-spacing:1px;
+    color:#8a745c;opacity:.7;z-index:4;text-align:right;line-height:1.7;}
+  /* 底部重置 */
+  .reset{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);
+    background:rgba(255,250,242,.5);color:#7a6650;border:1px solid rgba(120,95,66,.2);
+    border-radius:999px;padding:8px 20px;font-size:12px;letter-spacing:1px;cursor:pointer;
+    backdrop-filter:blur(6px);z-index:5;}
+  .reset:hover{border-color:rgba(120,95,66,.48);}
+  /* 声音 */
+  .snd{position:fixed;right:18px;top:22px;width:40px;height:40px;border-radius:50%;
+    background:rgba(255,250,242,.5);border:1px solid rgba(120,95,66,.2);color:#7a6650;
+    font-size:17px;cursor:pointer;z-index:5;backdrop-filter:blur(6px);}
+  .snd:hover{border-color:rgba(120,95,66,.48);}
+  /* 底部诗句 */
+  .poem{position:fixed;left:0;right:0;bottom:56px;text-align:center;font-size:14px;
+    letter-spacing:3px;color:#6b5842;opacity:0;transition:opacity 3s;pointer-events:none;z-index:4;}
+  .poem.show{opacity:.66;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="tools">
+  <button id="bPour">🫖<span class="lb">注温水</span></button>
+  <button id="bLeaf">🍃<span class="lb">撒茶叶</span></button>
+</div>
+<div class="hint" id="hint">给自己，慢慢候一盏茶</div>
+<div class="quota" id="quota"></div>
+<div class="poem" id="poem"></div>
+<button class="reset" id="reset">换一盏新茶</button>
+<button class="snd" id="snd">🔇</button>
+
+<script>
+"use strict";
+(function(){
+var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+var W=0,H=0,DPR=1;
+function rgba(r,g,b,a){return 'rgba('+r+','+g+','+b+','+a+')';}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function lerp(a,b,t){return a+(b-a)*t;}
+
+// 杯子几何（随屏幕重算）
+var cup={};
+function layout(){
+  var m=Math.min(W,H);
+  var cx=W*0.5, cy=H*0.53;
+  var rx=m*0.205, ry=rx*0.40;       // 杯口椭圆
+  var depth=m*0.30;                  // 杯身高度
+  cup={cx:cx, cy:cy, rx:rx, ry:ry, depth:depth,
+       botrx:rx*0.72, boty:cy+depth};
+}
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=W*DPR; cv.height=H*DPR; cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  layout();
+}
+window.addEventListener('resize',resize);
+
+// 状态
+var S;
+function fresh(){
+  S={ water:0,        // 水位 0..1
+      steep:0,        // 茶色浓度 0..1
+      warmth:0,       // 温度 0..1
+      leaves:[],      // 茶叶
+      ripples:[],     // 涟漪
+      steam:[],       // 蒸汽
+      drops:[],       // 溅起水珠
+      pourT:0,        // 注水动画剩余(秒)
+      calm:0,         // 静置弧线 0..1
+      satT:0,         // 已候时长(秒)
+      startedT:0,     // 首次注水时刻
+      pours:0 };
+}
+fresh();
+
+// —— 动作 ——
+function pour(){
+  S.pourT=1.4;
+  S.pours++;
+  if(S.startedT===0) S.startedT=performance.now();
+  fadeHint();
+  sound('pour');
+}
+function stepPour(dt){
+  if(S.pourT<=0) return;
+  S.pourT-=dt;
+  S.water=clamp(S.water+dt*0.62,0,1);
+  S.warmth=clamp(S.warmth+dt*0.85,0,1);
+  // 落点涟漪
+  if(Math.random()<0.55) addRipple(cup.cx+(Math.random()-.5)*cup.rx*0.5, 0, 0.9);
+  if(Math.random()<0.5){
+    S.drops.push({x:cup.cx+(Math.random()-.5)*cup.rx*0.6, y:surfaceY()-2,
+      vx:(Math.random()-.5)*40, vy:-40-Math.random()*40, life:0.5+Math.random()*0.3, t:0});
+  }
+}
+function dropLeaves(){
+  if(S.water<0.08){ pour(); } // 空杯先注一点水
+  var n=2+(Math.random()*3|0);
+  for(var i=0;i<n;i++){
+    var a=Math.random()*Math.PI*2, r=Math.sqrt(Math.random())*0.82;
+    S.leaves.push({u:Math.cos(a)*r, v:Math.sin(a)*r, ang:Math.random()*Math.PI,
+      spin:(Math.random()-.5)*0.6, unfurl:0, sink:0, hue:Math.random(),
+      len:1+Math.random()*0.5, drift:Math.random()*Math.PI*2});
+  }
+  addRipple(cup.cx,0,0.7);
+  fadeHint();
+  sound('leaf');
+}
+function stir(px,py){
+  // 点杯面：轻搅一下，茶色更匀，荡开涟漪
+  var u=(px-cup.cx)/cup.rx;
+  addRipple(px, (py-surfaceY()), 1.0);
+  if(S.leaves.length>0) S.steep=clamp(S.steep+0.015,0,1);
+  for(var i=0;i<S.leaves.length;i++){
+    S.leaves[i].drift+=u*0.6;
+    S.leaves[i].spin+=(Math.random()-.5)*0.4;
+  }
+  sound('stir');
+}
+function addRipple(x,offy,str){
+  S.ripples.push({x:x, offy:offy||0, r:2, max:cup.rx*(0.7+Math.random()*0.4), life:0, dur:1.8+Math.random()*0.6, str:str||1});
+}
+
+function surfaceY(){ return cup.cy - cup.ry*0.06; }
+
+// —— 每帧更新 ——
+function update(dt,now){
+  stepPour(dt);
+  // 茶叶舒展 + 缓沉
+  for(var i=0;i<S.leaves.length;i++){
+    var lf=S.leaves[i];
+    lf.unfurl=clamp(lf.unfurl+dt*0.18,0,1);
+    lf.sink=clamp(lf.sink+dt*0.03*lf.unfurl,0,1);
+    lf.ang+=lf.spin*dt;
+    lf.spin*=Math.pow(0.6,dt);
+    lf.drift+=dt*0.25;
+  }
+  // 冲泡：有茶叶且有水，茶色随时间加深（封顶由茶叶量决定）
+  var cap=clamp(S.leaves.length*0.13,0,1);
+  if(S.water>0.1 && S.leaves.length>0){
+    var rate=0.035*(0.4+S.warmth*0.6);
+    S.steep=clamp(S.steep+dt*rate,0,Math.max(S.steep,cap));
+  }
+  // 温度缓慢流失
+  S.warmth=clamp(S.warmth-dt*0.018,0,1);
+  // 蒸汽
+  var steamRate=S.warmth*S.water*7;
+  if(Math.random()<steamRate*dt){
+    S.steam.push({x:cup.cx+(Math.random()-.5)*cup.rx*1.1, y:surfaceY()-4,
+      t:0, life:2.4+Math.random()*1.6, sway:Math.random()*Math.PI*2, r0:6+Math.random()*6});
+  }
+  for(var i=S.steam.length-1;i>=0;i--){ S.steam[i].t+=dt; if(S.steam[i].t>S.steam[i].life) S.steam.splice(i,1); }
+  // 涟漪
+  for(var i=S.ripples.length-1;i>=0;i--){ var rp=S.ripples[i]; rp.life+=dt; rp.r=lerp(2,rp.max,rp.life/rp.dur); if(rp.life>rp.dur) S.ripples.splice(i,1); }
+  // 水珠
+  for(var i=S.drops.length-1;i>=0;i--){ var d=S.drops[i]; d.t+=dt; d.vy+=180*dt; d.x+=d.vx*dt; d.y+=d.vy*dt; if(d.t>d.life){S.drops.splice(i,1);} }
+  // 静置弧线：有茶且不动时缓缓积累
+  if(S.startedT>0){
+    S.satT+=dt;
+    S.calm=clamp(S.calm+dt*0.012,0,1);
+  }
+  updateHUD();
+}
+
+// —— 绘制 ——
+function drawBg(now){
+  var g=ctx.createLinearGradient(0,0,0,H);
+  var warm=S.calm;
+  g.addColorStop(0, rgba(247,238,224, 1));
+  g.addColorStop(0.5, rgba(238-warm*4,222,201, 1));
+  g.addColorStop(1, rgba(224-warm*6,205-warm*4,178, 1));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // 左上暖窗光（大量留白里的一束）
+  var lx=W*0.26, ly=H*0.20, lr=Math.max(W,H)*0.66;
+  var gl=ctx.createRadialGradient(lx,ly,0,lx,ly,lr);
+  gl.addColorStop(0, rgba(255,249,232, 0.55+warm*0.2));
+  gl.addColorStop(0.4, rgba(255,244,220, 0.22));
+  gl.addColorStop(1, rgba(255,240,214, 0));
+  ctx.fillStyle=gl; ctx.fillRect(0,0,W,H);
+  // 桌面（下半，木色）
+  var tableY=cup.boty+cup.ry*0.4;
+  var tg=ctx.createLinearGradient(0,tableY-40,0,H);
+  tg.addColorStop(0, rgba(196,170,136, 0));
+  tg.addColorStop(0.25, rgba(176,146,110, 0.5));
+  tg.addColorStop(1, rgba(150,120,86, 0.7));
+  ctx.fillStyle=tg; ctx.fillRect(0,tableY-40,W,H-(tableY-40));
+}
+
+function drawCupShadow(){
+  var sy=cup.boty+cup.ry*0.55;
+  var g=ctx.createRadialGradient(cup.cx,sy,0,cup.cx,sy,cup.rx*1.5);
+  g.addColorStop(0, rgba(90,68,44, 0.32));
+  g.addColorStop(1, rgba(90,68,44, 0));
+  ctx.save(); ctx.translate(cup.cx,sy); ctx.scale(1,0.32); ctx.translate(-cup.cx,-sy);
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cup.cx,sy,cup.rx*1.5,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function drawCupBody(){
+  var c=cup;
+  // 杯身（陶瓷暖白）
+  ctx.beginPath();
+  ctx.moveTo(c.cx-c.rx, c.cy);
+  ctx.lineTo(c.cx-c.botrx, c.boty);
+  ctx.quadraticCurveTo(c.cx, c.boty+c.ry*0.7, c.cx+c.botrx, c.boty);
+  ctx.lineTo(c.cx+c.rx, c.cy);
+  ctx.closePath();
+  var bg=ctx.createLinearGradient(c.cx-c.rx,0,c.cx+c.rx,0);
+  bg.addColorStop(0, rgba(214,200,182, 1));
+  bg.addColorStop(0.3, rgba(248,242,232, 1));
+  bg.addColorStop(0.62, rgba(255,251,245, 1));
+  bg.addColorStop(1, rgba(206,190,170, 1));
+  ctx.fillStyle=bg; ctx.fill();
+  // 杯身高光竖带
+  ctx.beginPath();
+  ctx.ellipse(c.cx-c.rx*0.34, c.cy+c.depth*0.42, c.rx*0.12, c.depth*0.42, 0,0,Math.PI*2);
+  ctx.fillStyle=rgba(255,255,255,0.28); ctx.fill();
+}
+
+function drawWater(now){
+  if(S.water<0.02) return;
+  var c=cup, sy=surfaceY();
+  var rx=c.rx*0.90, ry=c.ry*0.90;
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(c.cx,sy,rx,ry,0,0,Math.PI*2); ctx.clip();
+  // 底色（清水）
+  var wg=ctx.createLinearGradient(0,sy-ry,0,sy+ry);
+  wg.addColorStop(0, rgba(224,214,188, 0.9));
+  wg.addColorStop(1, rgba(196,182,150, 0.9));
+  ctx.fillStyle=wg; ctx.fillRect(c.cx-rx,sy-ry,rx*2,ry*2);
+  // 茶色叠加
+  if(S.steep>0.01){
+    var a=clamp(S.steep,0,1);
+    var tg=ctx.createRadialGradient(c.cx,sy,ry*0.1,c.cx,sy,rx);
+    tg.addColorStop(0, rgba(150,88,38, 0.55*a+0.25*a));
+    tg.addColorStop(0.7, rgba(126,72,30, 0.7*a));
+    tg.addColorStop(1, rgba(96,54,22, 0.78*a));
+    ctx.fillStyle=tg; ctx.fillRect(c.cx-rx,sy-ry,rx*2,ry*2);
+  }
+  // 沉底茶叶（在水色下、涟漪上之前）
+  for(var i=0;i<S.leaves.length;i++){ if(S.leaves[i].sink>0.15) drawLeaf(S.leaves[i],sy,rx,ry,true); }
+  // 涟漪
+  for(var i=0;i<S.ripples.length;i++){
+    var rp=S.ripples[i], k=rp.life/rp.dur, al=(1-k)*0.4*rp.str;
+    if(al<=0) continue;
+    ctx.beginPath();
+    ctx.ellipse(rp.x, sy+rp.offy, rp.r, rp.r*(ry/rx), 0,0,Math.PI*2);
+    ctx.strokeStyle=rgba(255,250,240, al); ctx.lineWidth=1.4; ctx.stroke();
+  }
+  // 浮面茶叶
+  for(var i=0;i<S.leaves.length;i++){ if(S.leaves[i].sink<=0.15) drawLeaf(S.leaves[i],sy,rx,ry,false); }
+  // 水面高光
+  ctx.beginPath();
+  ctx.ellipse(c.cx-rx*0.32, sy-ry*0.34, rx*0.34, ry*0.34, 0,0,Math.PI*2);
+  ctx.fillStyle=rgba(255,255,255,0.14); ctx.fill();
+  ctx.restore();
+  // 水面沿（口沿内圈暗线，增强立体）
+  ctx.beginPath(); ctx.ellipse(c.cx,sy,rx,ry,0,0,Math.PI*2);
+  ctx.strokeStyle=rgba(120,88,54,0.18); ctx.lineWidth=1; ctx.stroke();
+}
+
+function drawLeaf(lf,sy,rx,ry,sunk){
+  var x=cup.cx + lf.u*rx*0.82 + Math.cos(lf.drift)*rx*0.03;
+  var y=sy + lf.v*ry*0.82 + Math.sin(lf.drift*1.3)*ry*0.03 + lf.sink*ry*0.3;
+  var sc=(0.5+lf.unfurl*0.7)*(rx*0.055);
+  ctx.save(); ctx.translate(x,y); ctx.rotate(lf.ang); ctx.scale(1,0.62);
+  var g1=Math.floor(70+lf.hue*40), g2=Math.floor(40+lf.hue*30);
+  var col = sunk ? rgba(70+g2*0.2,52,30, 0.55) : rgba(60+g1*0.3, g1, 44, 0.9);
+  ctx.beginPath();
+  ctx.moveTo(0,-sc*1.3*lf.len);
+  ctx.quadraticCurveTo(sc*0.9, 0, 0, sc*1.3*lf.len);
+  ctx.quadraticCurveTo(-sc*0.9, 0, 0, -sc*1.3*lf.len);
+  ctx.fillStyle=col; ctx.fill();
+  // 叶脉
+  ctx.beginPath(); ctx.moveTo(0,-sc*1.1*lf.len); ctx.lineTo(0,sc*1.1*lf.len);
+  ctx.strokeStyle=rgba(40,30,18,0.35); ctx.lineWidth=0.6; ctx.stroke();
+  ctx.restore();
+}
+
+function drawRim(){
+  var c=cup, sy=c.cy;
+  // 外口沿
+  ctx.beginPath(); ctx.ellipse(c.cx,sy,c.rx,c.ry,0,0,Math.PI*2);
+  ctx.lineWidth=3.2;
+  var rg=ctx.createLinearGradient(c.cx-c.rx,0,c.cx+c.rx,0);
+  rg.addColorStop(0, rgba(190,172,150,1));
+  rg.addColorStop(0.5, rgba(255,252,246,1));
+  rg.addColorStop(1, rgba(184,166,144,1));
+  ctx.strokeStyle=rg; ctx.stroke();
+  // 内壁上缘微阴影
+  ctx.beginPath(); ctx.ellipse(c.cx,sy+1.5,c.rx-2.5,c.ry-1.5,0,0,Math.PI); 
+  ctx.strokeStyle=rgba(120,90,58,0.18); ctx.lineWidth=2; ctx.stroke();
+}
+
+function drawSteam(now){
+  for(var i=0;i<S.steam.length;i++){
+    var s=S.steam[i], k=s.t/s.life;
+    var y=s.y - k*Math.max(W,H)*0.16;
+    var x=s.x + Math.sin(now*0.001+s.sway+k*3)*(10+k*22);
+    var r=s.r0*(0.6+k*2.2);
+    var al=Math.sin(k*Math.PI)*0.16*S.warmth;
+    if(al<=0) continue;
+    var g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0, rgba(255,252,246, al));
+    g.addColorStop(1, rgba(255,252,246, 0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+}
+
+function drawPour(now){
+  if(S.pourT<=0) return;
+  var c=cup, topY=0, sy=surfaceY();
+  var x0=c.cx+c.rx*0.12;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x0-3, topY);
+  for(var y=topY;y<=sy;y+=8){
+    var wob=Math.sin((y*0.05)+now*0.02)*2.2;
+    ctx.lineTo(x0+wob-2.4, y);
+  }
+  for(var y=sy;y>=topY;y-=8){
+    var wob=Math.sin((y*0.05)+now*0.02)*2.2;
+    ctx.lineTo(x0+wob+2.4, y);
+  }
+  ctx.closePath();
+  var pg=ctx.createLinearGradient(x0,topY,x0,sy);
+  pg.addColorStop(0, rgba(255,250,238, 0.28));
+  pg.addColorStop(1, rgba(232,214,180, 0.55));
+  ctx.fillStyle=pg; ctx.fill();
+  ctx.restore();
+  // 水珠
+  for(var i=0;i<S.drops.length;i++){
+    var d=S.drops[i], a=1-d.t/d.life;
+    ctx.beginPath(); ctx.arc(d.x,d.y,2.1,0,Math.PI*2);
+    ctx.fillStyle=rgba(255,250,238, 0.5*a); ctx.fill();
+  }
+}
+
+function drawVignette(){
+  var g=ctx.createRadialGradient(W/2,H*0.5,Math.min(W,H)*0.28,W/2,H*0.5,Math.max(W,H)*0.72);
+  g.addColorStop(0, rgba(0,0,0,0));
+  g.addColorStop(1, rgba(60,40,20, 0.16));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+}
+
+var last=0;
+function frame(now){
+  var dt=Math.min((now-last)/1000||0, 0.05); last=now;
+  update(dt,now);
+  ctx.clearRect(0,0,W,H);
+  drawBg(now);
+  drawCupShadow();
+  drawCupBody();
+  drawWater(now);
+  drawRim();
+  drawSteam(now);
+  drawPour(now);
+  drawVignette();
+  requestAnimationFrame(frame);
+}
+
+// —— HUD ——
+var elQuota=document.getElementById('quota'), elPoem=document.getElementById('poem');
+var poems=["茶要慢慢候，你也值得等。","不必急着喝，坐着，就很好。","为自己沏的这一盏，是温柔的自我照顾。","慢慢来，一切都还来得及。"];
+var curPoem=-1;
+function fmt(t){ var m=Math.floor(t/60), s=Math.floor(t%60); return (m<10?'0':'')+m+':'+(s<10?'0':'')+s; }
+function updateHUD(){
+  if(S.startedT>0){
+    var warmTxt = S.warmth>0.55?'茶正温':(S.warmth>0.25?'微温':'渐凉');
+    elQuota.innerHTML='静候 · '+fmt(S.satT)+'<br>'+warmTxt+' · 茶浓 '+Math.round(S.steep*100)+'%';
+  } else {
+    elQuota.textContent='';
+  }
+  // 弧线到位 + 有茶：浮现诗句
+  if(S.calm>0.5 && S.steep>0.35){
+    if(curPoem<0){ curPoem=Math.floor(Math.random()*poems.length); elPoem.textContent=poems[curPoem]; elPoem.classList.add('show'); }
+  }
+}
+var elHint=document.getElementById('hint'); var hintGone=false;
+function fadeHint(){ if(!hintGone){ hintGone=true; elHint.style.opacity=0; } }
+
+// —— 音频（懒加载，默认静音）——
+var actx=null, sndOn=false;
+function ensureAudio(){ if(!actx){ try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } if(actx&&actx.state==='suspended') actx.resume(); }
+function sound(type){
+  if(!sndOn||!actx) return;
+  var t=actx.currentTime;
+  if(type==='pour'){
+    var buf=actx.createBuffer(1, actx.sampleRate*0.5, actx.sampleRate), d=buf.getChannelData(0);
+    for(var i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.3);
+    var src=actx.createBufferSource(); src.buffer=buf;
+    var bp=actx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=900; bp.Q.value=0.7;
+    var g=actx.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.10,t+0.05); g.gain.linearRampToValueAtTime(0.0001,t+0.5);
+    src.connect(bp); bp.connect(g); g.connect(actx.destination); src.start(t); src.stop(t+0.5);
+  } else {
+    var freqs={leaf:659.25, stir:523.25};
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.value=freqs[type]||587.33;
+    g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.06,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t+0.95);
+  }
+}
+
+// —— 交互 ——
+document.getElementById('bPour').addEventListener('click', function(){ ensureAudio(); pour(); });
+document.getElementById('bLeaf').addEventListener('click', function(){ ensureAudio(); dropLeaves(); });
+document.getElementById('reset').addEventListener('click', function(){ fresh(); curPoem=-1; elPoem.classList.remove('show'); elHint.style.opacity=.5; hintGone=false; });
+document.getElementById('snd').addEventListener('click', function(){ ensureAudio(); sndOn=!sndOn; this.textContent=sndOn?'🔊':'🔇'; });
+
+cv.addEventListener('pointerdown', function(e){
+  ensureAudio();
+  var x=e.clientX, y=e.clientY;
+  // 点在杯口范围内=轻搅
+  var dx=(x-cup.cx)/cup.rx, dy=(y-cup.cy)/(cup.depth+cup.ry);
+  if(dx*dx+ (y-surfaceY())*(y-surfaceY())/(cup.ry*cup.ry) < 1.4){
+    if(S.water>0.05) stir(x,y); else pour();
+  }
+});
+
+resize();
+requestAnimationFrame(function(t){ last=t; requestAnimationFrame(frame); });
+})();
+</script>
+</body>
+</html>

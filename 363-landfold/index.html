@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>塑地 · Landfold</title>
+<style>
+  :root{
+    --paper:#E9DCC2; --paper2:#DFCFAE; --ink:#5b4b35; --ink2:#7a6849;
+    --glass:rgba(247,239,224,0.55); --glass-b:rgba(120,96,60,0.22);
+    --accent:#C4553B; /* 唯一暖点 */
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:#cdbf9f;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink); user-select:none; -webkit-user-select:none; touch-action:none;}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column;}
+  #hud{position:absolute;top:0;left:0;right:0;height:56px;display:flex;align-items:center;
+    padding:0 14px;gap:10px;z-index:5;pointer-events:none;}
+  #hud .pill{pointer-events:auto;background:var(--glass);border:1px solid var(--glass-b);
+    border-radius:14px;padding:6px 12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    font-size:13px;line-height:1.2;box-shadow:0 2px 10px rgba(90,70,40,.12);}
+  #hud .title{font-weight:700;font-size:15px;color:var(--ink);}
+  #hud .spacer{flex:1;}
+  #hud button{pointer-events:auto;cursor:pointer;background:var(--glass);border:1px solid var(--glass-b);
+    border-radius:12px;width:40px;height:38px;font-size:17px;color:var(--ink);
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 2px 10px rgba(90,70,40,.12);
+    display:flex;align-items:center;justify-content:center;transition:transform .12s, background .12s;}
+  #hud button:active{transform:scale(.92);background:rgba(196,85,59,.18);}
+  #stage{position:absolute;inset:0;display:block;}
+  #tip{position:absolute;left:0;right:0;bottom:18px;text-align:center;z-index:5;pointer-events:none;
+    font-size:13px;color:var(--ink2);opacity:.85;text-shadow:0 1px 2px rgba(255,255,255,.4);padding:0 20px;}
+  .overlay{position:absolute;inset:0;z-index:20;display:none;align-items:center;justify-content:center;
+    background:rgba(60,46,28,0.42);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:18px;}
+  .overlay.show{display:flex;}
+  .card{background:linear-gradient(160deg,#f3e9d4,#e6d6b6);border:1px solid var(--glass-b);border-radius:22px;
+    padding:22px 20px;max-width:440px;width:100%;box-shadow:0 18px 50px rgba(60,40,20,.4);text-align:center;}
+  .card h2{margin:0 0 4px;font-size:22px;color:var(--ink);}
+  .card .sub{font-size:13px;color:var(--ink2);margin-bottom:14px;}
+  .stars{font-size:30px;letter-spacing:6px;margin:6px 0 10px;color:var(--accent);}
+  .stars .off{color:rgba(120,96,60,.28);}
+  .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px;}
+  .btn{cursor:pointer;border:none;border-radius:14px;padding:11px 18px;font-size:15px;font-weight:600;
+    background:var(--accent);color:#fff;box-shadow:0 4px 14px rgba(196,85,59,.35);transition:transform .12s;}
+  .btn.ghost{background:rgba(120,96,60,.16);color:var(--ink);box-shadow:none;}
+  .btn:active{transform:scale(.95);}
+  .lvgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:6px;}
+  .lv{position:relative;aspect-ratio:1/1;border-radius:16px;background:rgba(120,96,60,.12);
+    border:1px solid var(--glass-b);display:flex;flex-direction:column;align-items:center;justify-content:center;
+    cursor:pointer;transition:transform .12s, background .12s;padding:4px;}
+  .lv:active{transform:scale(.94);}
+  .lv .n{font-size:12px;color:var(--ink2);}
+  .lv .nm{font-size:13px;font-weight:700;color:var(--ink);margin-top:2px;}
+  .lv .s{font-size:12px;color:var(--accent);margin-top:3px;letter-spacing:1px;}
+  .lv.locked{opacity:.45;cursor:not-allowed;}
+  .lv.locked::after{content:"🔒";position:absolute;font-size:18px;opacity:.7;}
+  .lv .s.off{color:rgba(120,96,60,.3);}
+  .caption{font-size:14px;color:var(--ink);line-height:1.6;margin:4px 4px 2px;font-style:normal;}
+  .small{font-size:12px;color:var(--ink2);margin-top:10px;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="stage"></canvas>
+  <div id="hud">
+    <div class="pill title" id="hTitle">塑地</div>
+    <div class="pill" id="hLevel">第 1 关</div>
+    <div class="pill" id="hSwap">交换 0</div>
+    <div class="pill" id="hBest">最佳 —</div>
+    <div class="spacer"></div>
+    <button id="bHint" title="提示">💡</button>
+    <button id="bReset" title="重摆">↺</button>
+    <button id="bMute" title="静音">🔊</button>
+    <button id="bLevels" title="选关">☰</button>
+  </div>
+  <div id="tip">点选两块相邻地块交换，把每个区域拼成蓝图里的颜色。</div>
+
+  <div class="overlay" id="ovLevel">
+    <div class="card">
+      <h2>塑地 · 地貌图鉴</h2>
+      <div class="sub">把打乱的地块交换重排，让每片土地长成它本来的样子。</div>
+      <div class="lvgrid" id="lvGrid"></div>
+      <div class="small">零失败、随时重摆。步数越少，星越高。</div>
+    </div>
+  </div>
+
+  <div class="overlay" id="ovWin">
+    <div class="card">
+      <h2 id="winTitle">地貌成形</h2>
+      <div class="stars" id="winStars">★★★</div>
+      <div class="caption" id="winCaption"></div>
+      <div class="sub" id="winSub"></div>
+      <div class="row">
+        <button class="btn ghost" id="winRetry">重玩</button>
+        <button class="btn ghost" id="winLevels">选关</button>
+        <button class="btn" id="winNext">下一地貌 ▸</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ===================== 数据 ===================== */
+const TERRAIN = [
+  {key:'water', name:'水', fill:'#6E97A0', top:'#88B2BB', lock:'#BFE0E4'},
+  {key:'sand',  name:'沙', fill:'#D9C49A', top:'#EADBB2', lock:'#F3E6C2'},
+  {key:'grass', name:'草', fill:'#94AE6A', top:'#AAC382', lock:'#CFE2A4'},
+  {key:'forest',name:'林', fill:'#577A4C', top:'#71945F', lock:'#9CC084'},
+  {key:'rock',  name:'岩', fill:'#9E8E78', top:'#B6A78F', lock:'#CBBDA6'},
+];
+// 每关：grid 每行一个字符串，字符为区域 id；zoneColors 映射 id→地形索引；scramble 打乱步数
+const LEVELS = [
+  {name:'初垄', biome:'初垄 · 一畦新绿', scramble:8, zoneColors:{'0':2,'1':0},
+   grid:["0011","0011","0011","0011"]},
+  {name:'溪湾', biome:'溪湾 · 浅滩眠沙', scramble:14, zoneColors:{'0':1,'1':2,'2':0},
+   grid:["00000","00000","11222","11222","11222"]},
+  {name:'林麓', biome:'林麓 · 疏影临溪', scramble:20, zoneColors:{'0':2,'1':0,'2':3},
+   grid:["000111","000111","000111","222222","222222","222222"]},
+  {name:'岩阶', biome:'岩阶 · 叠嶂分野', scramble:24, zoneColors:{'0':1,'1':0,'2':2,'3':3},
+   grid:["001111","001111","001111","222333","222333","222333"]},
+  {name:'河曲', biome:'河曲 · 三角洲上', scramble:30, zoneColors:{'0':2,'1':0,'2':1,'3':3},
+   grid:["0001111","0001111","0001111","2222333","2222333","2222333","2222333"]},
+  {name:'霜原', biome:'霜原 · 苔石分界', scramble:34, zoneColors:{'0':1,'1':2,'2':0,'3':3,'4':4},
+   grid:["0000000","0000000","1122222","1122222","3344444","3344444","3344444"]},
+  {name:'熔迹', biome:'熔迹 · 焦土新脉', scramble:40, zoneColors:{'0':4,'1':2,'2':1,'3':0,'4':3,'5':2},
+   grid:["00001111","00001111","22333344","22333344","22333344","55555555","55555555","55555555"]},
+  {name:'礁岸', biome:'礁岸 · 潮汐分沙', scramble:46, zoneColors:{'0':0,'1':1,'2':2,'3':3,'4':4,'5':1},
+   grid:["00001111","00001111","22333344","22333344","55555555","55555555","55555555","55555555"]},
+];
+
+/* ===================== 工具 ===================== */
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:v>b?b:v;}
+function approach(cur,target,rate,dt){ // 帧率无关阻尼
+  const k=1-Math.pow(1-rate,dt*60);
+  return cur+(target-cur)*k;
+}
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+/* ===================== 关卡构建 ===================== */
+function buildLevel(idx){
+  const L=LEVELS[idx];
+  const r=L.grid.length, c=L.grid[0].length;
+  const zoneOf=[]; for(let i=0;i<r;i++){zoneOf.push([]);for(let j=0;j<c;j++)zoneOf[i].push(parseInt(L.grid[i][j],10));}
+  const zoneColors={}; for(const k in L.zoneColors) zoneColors[k]=L.zoneColors[k];
+  // 区域计数与矩形范围
+  const zones={};
+  for(let i=0;i<r;i++)for(let j=0;j<c;j++){const z=zoneOf[i][j];if(!zones[z])zones[z]={id:z,color:zoneColors[z],cells:[],minr:r,maxr:0,minc:c,maxc:0};zones[z].cells.push([i,j]);zones[z].minr=Math.min(zones[z].minr,i);zones[z].maxr=Math.max(zones[z].maxr,i);zones[z].minc=Math.min(zones[z].minc,j);zones[z].maxc=Math.max(zones[z].maxc,j);}
+  // 解状态：每格=区域目标色
+  const solved=[]; for(let i=0;i<r;i++){solved.push([]);for(let j=0;j<c;j++)solved[i].push(zones[zoneOf[i][j]].color);}
+  // 打乱：从解状态出发做相邻交换（保持可解）
+  const rnd=mulberry32(0x9e37+idx*2654435761);
+  const types=[]; for(let i=0;i<r;i++){types.push(solved[i].slice());}
+  function adjacent(a,b){return (Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]))===1;}
+  function isComplete(){for(const z in zones){const zo=zones[z];for(const [i,j] of zo.cells){if(types[i][j]!==zo.color)return false;}}return true;}
+  let scr=L.scramble; let guard=0;
+  while(scr>0 && guard<scr*40){
+    guard++;
+    const i=Math.floor(rnd()*r), j=Math.floor(rnd()*c);
+    const dirs=[[1,0],[-1,0],[0,1],[0,-1]]; const d=dirs[Math.floor(rnd()*4)];
+    const ni=i+d[0], nj=j+d[1]; if(ni<0||nj<0||ni>=r||nj>=c)continue;
+    const t=types[i][j]; types[i][j]=types[ni][nj]; types[ni][nj]=t; scr--;
+  }
+  if(isComplete()){ // 兜底：制造一处不匹配
+    for(let tries=0;tries<200;tries++){const i=Math.floor(rnd()*r),j=Math.floor(rnd()*c);const d=[[1,0],[-1,0],[0,1],[0,-1]][Math.floor(rnd()*4)];const ni=i+d[0],nj=j+d[1];if(ni<0||nj<0||ni>=r||nj>=c)continue;const t=types[i][j];types[i][j]=types[ni][nj];types[ni][nj]=t;if(!isComplete())break;}
+  }
+  // 单元
+  const cells=[]; for(let i=0;i<r;i++){cells.push([]);for(let j=0;j<c;j++){cells[i].push({type:types[i][j],zone:zoneOf[i][j],locked:false,pop:0,bloom:0,ox:0,oy:0});}}
+  return {idx,r,c,zoneOf,zones,zoneColors,solved,cells,par:L.scramble,swaps:0,
+          name:L.name,biome:L.biome,completed:false,
+          zoneList:Object.keys(zones).map(k=>zones[k])};
+}
+
+/* ===================== 进度存储 ===================== */
+const SKEY='landfold_v1';
+function loadProg(){try{return JSON.parse(localStorage.getItem(SKEY))||{unlocked:0,best:{}};}catch(e){return {unlocked:0,best:{}};}}
+function saveProg(p){try{localStorage.setItem(SKEY,JSON.stringify(p));}catch(e){}}
+let prog=loadProg();
+function levelStars(idx){const b=prog.best[idx];return b?b.stars:0;}
+
+/* ===================== 音频 ===================== */
+let actx=null, master=null, muted=(localStorage.getItem('landfold_mute')==='1');
+function audioInit(){if(actx)return;try{actx=new (window.AudioContext||window.webkitAudioContext)();master=actx.createGain();master.gain.value=muted?0:0.9;master.connect(actx.destination);}catch(e){}}
+const PENTA=[261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.25];
+function tone(freq,dur,type,vol,when){if(!actx||muted)return;const t=when||actx.currentTime;const o=actx.createOscillator();const g=actx.createGain();o.type=type||'sine';o.frequency.value=freq;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol||0.2,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+0.02);}
+function sfxSelect(){audioInit();tone(PENTA[2],0.12,'sine',0.12);}
+function sfxSwap(){audioInit();tone(PENTA[3],0.14,'triangle',0.15);tone(PENTA[5],0.12,'sine',0.08,actx?actx.currentTime+0.02:0);}
+function sfxBloom(n){audioInit();const base=3+(n%4);for(let i=0;i<4;i++)tone(PENTA[base+i],0.22,'sine',0.16,actx?actx.currentTime+i*0.06:0);}
+function sfxWin(){audioInit();[0,2,4,5,7].forEach((p,i)=>tone(PENTA[p],0.5,'sine',0.18,actx?actx.currentTime+i*0.09:0));}
+
+/* ===================== 状态 ===================== */
+const cv=document.getElementById('stage');
+const ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+let cssW=0,cssH=0;
+let level=null, selected=null, anim=null, cam=null;
+let particles=[], motes=[];
+let hintPair=null, hintT=0;
+let lastT=performance.now();
+
+function resize(){
+  cssW=window.innerWidth; cssH=window.innerHeight;
+  DPR=Math.min(window.devicePixelRatio||1,2.6);
+  cv.width=Math.round(cssW*DPR); cv.height=Math.round(cssH*DPR);
+  cv.style.width=cssW+'px'; cv.style.height=cssH+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  if(level) computeLayout();
+}
+function computeLayout(){
+  const topPad=62, M=Math.min(cssW,cssH)*0.05+18;
+  const availW=cssW-2*M, availH=cssH-2*M-topPad;
+  const cell=Math.floor(Math.min(availW/level.c, availH/level.r));
+  level.cell=cell; level.bw=cell*level.c; level.bh=cell*level.r;
+  level.ox=Math.round((cssW-level.bw)/2);
+  level.oy=Math.round(topPad+(cssH-topPad-level.bh)/2);
+}
+function cellRect(i,j){const c=level.cell;return {x:level.ox+j*c,y:level.oy+i*c,w:c,h:c};}
+function pointToCell(px,py){if(!level)return null;const c=level.cell;const j=Math.floor((px-level.ox)/c),i=Math.floor((py-level.oy)/c);if(i<0||j<0||i>=level.r||j>=level.c)return null;return {i,j};}
+
+/* ===================== 玩法逻辑 ===================== */
+function adjacent(a,b){return a&&b&&(Math.abs(a.i-b.i)+Math.abs(a.j-b.j))===1;}
+function trySwap(a,b){
+  if(!a||!b)return false; if(!adjacent(a,b))return false;
+  const ca=level.cells[a.i][a.j], cb=level.cells[b.i][b.j];
+  if(ca.locked||cb.locked)return false;
+  // 数据交换
+  const t=ca.type; ca.type=cb.type; cb.type=t;
+  level.swaps++;
+  // 滑动动画：每块从对方位置滑回
+  const ra=cellRect(a.i,a.j), rb=cellRect(b.i,b.j);
+  ca.ox=(rb.x-ra.x); ca.oy=(rb.y-ra.y);
+  cb.ox=(ra.x-rb.x); cb.oy=(ra.y-rb.y);
+  anim={a:a,b:b,t:0,dur:0.18};
+  sfxSwap();
+  updateHud();
+  return true;
+}
+function afterSwap(){
+  // 评估区域绽放
+  let anyBloom=false; let n=0;
+  for(const z of level.zoneList){
+    if(z.locked)continue;
+    let ok=true; for(const [i,j] of z.cells){if(level.cells[i][j].type!==z.color){ok=false;break;}}
+    if(ok){z.locked=true; anyBloom=true;for(const [i,j] of z.cells){level.cells[i][j].locked=true;level.cells[i][j].bloom=0;level.cells[i][j].pop=1;}
+      sfxBloom(n); spawnBloom(z);}
+    n++;
+  }
+  if(!level.completed){
+    let all=true; for(const z of level.zoneList){if(!z.locked){all=false;break;}}
+    if(all){ level.completed=true; onComplete(); }
+  }
+}
+function computeMismatch(){
+  let m=0; for(const z of level.zoneList){if(z.locked)continue;for(const [i,j] of z.cells){if(level.cells[i][j].type!==z.color)m++;}}
+  return m;
+}
+function computeHint(){
+  curMismatch=computeMismatch();
+  let best=null,bestScore=1e9;
+  for(let i=0;i<level.r;i++)for(let j=0;j<level.c;j++){
+    if(level.cells[i][j].locked)continue;
+    for(const d of [[1,0],[0,1]]){
+      const ni=i+d[0],nj=j+d[1]; if(ni>=level.r||nj>=level.c)continue;
+      if(level.cells[ni][nj].locked)continue;
+      const t1=level.cells[i][j].type,t2=level.cells[ni][nj].type;
+      level.cells[i][j].type=t2;level.cells[ni][nj].type=t1;
+      const score=computeMismatch()*1000+distPotential();
+      level.cells[i][j].type=t1;level.cells[ni][nj].type=t2;
+      if(score<bestScore){bestScore=score;best={a:{i,j},b:{i:ni,j:nj}};}
+    }
+  }
+  const curScore=computeMismatch()*1000+distPotential();
+  return (best && bestScore<curScore)?best:null;
+}
+// 距离势函数：每个错置地块到「它该去的生态区里还空缺的格子」最近距离之和
+function distPotential(){
+  const slots={};
+  for(let i=0;i<level.r;i++)for(let j=0;j<level.c;j++){
+    const cl=level.cells[i][j]; if(cl.locked)continue;
+    const zcol=level.zones[cl.zone].color;
+    if(cl.type!==zcol){(slots[zcol]=slots[zcol]||[]).push([i,j]);}
+  }
+  let P=0;
+  for(let i=0;i<level.r;i++)for(let j=0;j<level.c;j++){
+    const cl=level.cells[i][j]; if(cl.locked)continue;
+    const t=cl.type, zcol=level.zones[cl.zone].color;
+    if(t===zcol)continue;
+    const arr=slots[t]; if(!arr||!arr.length){continue;}
+    let best=1e9; for(const [a,b] of arr){const d=Math.abs(a-i)+Math.abs(b-j); if(d<best)best=d;}
+    P+=best;
+  }
+  return P;
+}
+let curMismatch=0;
+
+/* ===================== 粒子 ===================== */
+function spawnBloom(z){
+  const cx=level.ox+((z.minc+z.maxc+1)/2)*level.cell;
+  const cy=level.oy+((z.minr+z.maxr+1)/2)*level.cell;
+  const col=TERRAIN[z.color].lock;
+  const area=z.cells.length;
+  for(let k=0;k<area*3+8;k++){
+    const ang=Math.random()*Math.PI*2, sp=20+Math.random()*70;
+    particles.push({x:cx,y:cy,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp-30,life:0,max:0.9+Math.random()*0.6,size:2+Math.random()*3,col});
+  }
+}
+function spawnMotes(){
+  motes=[]; for(let k=0;k<26;k++){motes.push({x:Math.random()*cssW,y:Math.random()*cssH,vx:(Math.random()-0.5)*8,vy:(Math.random()-0.5)*8+4,r:1+Math.random()*2,a:0.05+Math.random()*0.12});}
+}
+
+/* ===================== 渲染 ===================== */
+function drawRoundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function render(now){
+  const dt=Math.min((now-lastT)/1000,0.05); lastT=now;
+  ctx.clearRect(0,0,cssW,cssH);
+  // 背景：暖陶土纸感渐变
+  const bg=ctx.createLinearGradient(0,0,0,cssH);
+  bg.addColorStop(0,'#ECDFC6'); bg.addColorStop(1,'#D8C6A2');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,cssW,cssH);
+  // 浮动微尘
+  for(const m of motes){m.x+=m.vx*dt;m.y+=m.vy*dt;if(m.y>cssH+5){m.y=-5;m.x=Math.random()*cssW;}if(m.x<0)m.x=cssW;if(m.x>cssW)m.x=0;
+    ctx.fillStyle='rgba(120,96,60,'+m.a+')';ctx.beginPath();ctx.arc(m.x,m.y,m.r,0,Math.PI*2);ctx.fill();}
+
+  if(level){
+    const cell=level.cell;
+    // 区域蓝图 ghost + 标签
+    ctx.save();
+    for(const z of level.zoneList){
+      const col=TERRAIN[z.color];
+      const x=level.ox+z.minc*cell, y=level.oy+z.minr*cell;
+      const w=(z.maxc-z.minc+1)*cell, h=(z.maxr-z.minr+1)*cell;
+      if(!z.locked){
+        ctx.fillStyle=hexA(col.fill,0.16); ctx.fillRect(x+2,y+2,w-4,h-4);
+        ctx.setLineDash([6,6]); ctx.strokeStyle=hexA(col.fill,0.5); ctx.lineWidth=1.5;
+        drawRoundRect(x+3,y+3,w-6,h-6,10); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle=hexA(col.fill,0.85); ctx.font='600 '+Math.max(12,cell*0.22)+'px sans-serif';
+        ctx.textAlign='center'; ctx.textBaseline='middle';
+        ctx.fillText(col.name, x+w/2, y+h/2);
+      }
+    }
+    ctx.restore();
+
+    // 地块
+    for(let i=0;i<level.r;i++)for(let j=0;j<level.c;j++){
+      const cell0=level.cells[i][j]; const rr=cellRect(i,j);
+      const isLock=cell0.locked;
+      // 呼吸（未锁定）
+      let breathe=1; if(!isLock){breathe=1+Math.sin(now/700+i*0.7+j*0.5)*0.018;}
+      const pop=cell0.pop>0?(1+0.09*Math.sin(cell0.pop*Math.PI)):1;
+      const sc=breathe*pop;
+      const ox=cell0.ox||0, oy=cell0.oy||0;
+      const cxp=rr.x+rr.w/2+ox, cyp=rr.y+rr.h/2+oy;
+      const hw=(rr.w/2)*(isLock?1.0:0.92)*sc, hh=(rr.h/2)*(isLock?1.0:0.92)*sc;
+      const x=cxp-hw, y=cyp-hh, w=hw*2, h=hh*2;
+      const col=TERRAIN[cell0.type];
+      // 阴影
+      ctx.fillStyle='rgba(80,60,35,0.18)'; drawRoundRect(x+2,y+4,w,h, isLock?2:Math.min(w,h)*0.22); ctx.fill();
+      // 主体
+      const g=ctx.createLinearGradient(x,y,x,y+h);
+      g.addColorStop(0,col.top); g.addColorStop(1,col.fill);
+      ctx.fillStyle=g; drawRoundRect(x,y,w,h, isLock?1:Math.min(w,h)*0.22); ctx.fill();
+      // 锁定暖光描边 + 顶部微光
+      if(isLock){
+        ctx.strokeStyle=hexA('#C4553B',0.55); ctx.lineWidth=2; drawRoundRect(x+1,y+1,w-2,h-2,1); ctx.stroke();
+        ctx.fillStyle=hexA(col.lock,0.5); drawRoundRect(x+3,y+3,w-6,h*0.32,1); ctx.fill();
+      } else {
+        ctx.fillStyle='rgba(255,255,255,0.18)'; drawRoundRect(x+w*0.18,y+h*0.16,w*0.4,h*0.2,4); ctx.fill();
+      }
+    }
+    // 选中高亮
+    if(selected){const rr=cellRect(selected.i,selected.j);ctx.strokeStyle='#C4553B';ctx.lineWidth=3;drawRoundRect(rr.x+1,rr.y+1,rr.w-2,rr.h-2,Math.min(rr.w,rr.h)*0.22);ctx.stroke();
+      ctx.fillStyle='rgba(196,85,59,0.12)';drawRoundRect(rr.x+1,rr.y+1,rr.w-2,rr.h-2,Math.min(rr.w,rr.h)*0.22);ctx.fill();}
+    // 提示高亮
+    if(hintPair&&hintT>0){hintT-=dt;for(const p of [hintPair.a,hintPair.b]){const rr=cellRect(p.i,p.j);ctx.strokeStyle='rgba(80,160,120,0.9)';ctx.lineWidth=3;drawRoundRect(rr.x+2,rr.y+2,rr.w-4,rr.h-4,Math.min(rr.w,rr.h)*0.22);ctx.stroke();}}
+
+    // 粒子
+    for(let k=particles.length-1;k>=0;k--){const p=particles[k];p.life+=dt;if(p.life>=p.max){particles.splice(k,1);continue;}const a=1-p.life/p.max;ctx.fillStyle=hexA(p.col,a*0.9);ctx.beginPath();ctx.arc(p.x,p.y,p.size*(0.6+a*0.6),0,Math.PI*2);ctx.fill();p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=40*dt;}
+
+    // 相机：缝合式长镜头（通关推近 + 暖光扫过）
+    if(cam){cam.t+=dt;const tt=clamp(cam.t/cam.dur,0,1);const e=tt*tt*(3-2*tt);
+      const s=1+0.18*e; const cx=cssW/2, cy=cssH/2;
+      ctx.save();ctx.translate(cx,cy);ctx.scale(s,s);ctx.translate(-cx,-cy);
+      // 暖光带扫过
+      const bx=lerp(-cssW,cssW*2,e); const grad=ctx.createLinearGradient(bx-90,0,bx+90,cssH);
+      grad.addColorStop(0,'rgba(244,230,196,0)');grad.addColorStop(0.5,'rgba(244,230,196,0.5)');grad.addColorStop(1,'rgba(244,230,196,0)');
+      ctx.fillStyle=grad;ctx.fillRect(0,0,cssW,cssH);
+      ctx.restore();
+      ctx.fillStyle='rgba(60,46,28,'+(0.18*e)+')';ctx.fillRect(0,0,cssW,cssH);
+    }
+  }
+  requestAnimationFrame(render);
+}
+function hexA(hex,a){const h=hex.replace('#','');const r=parseInt(h.substring(0,2),16),g=parseInt(h.substring(2,4),16),b=parseInt(h.substring(4,6),16);return 'rgba('+r+','+g+','+b+','+a+')';}
+
+/* ===================== 完成 ===================== */
+function onComplete(){
+  sfxWin();
+  cam={t:0,dur:1.7};
+  // 计算星级
+  const par=level.par;
+  let stars= level.swaps<=par?3 : level.swaps<=Math.ceil(par*1.6)?2 : 1;
+  // 存进度
+  const prev=prog.best[level.idx];
+  if(!prev||stars>prev.stars||(stars===prev.stars&&level.swaps<prev.swaps)){
+    prog.best[level.idx]={stars,swaps:level.swaps};
+  }
+  if(level.idx+1>prog.unlocked && level.idx+1<LEVELS.length) prog.unlocked=level.idx+1;
+  saveProg(prog);
+  setTimeout(()=>showWin(stars),1700);
+}
+
+/* ===================== HUD / 弹层 ===================== */
+function updateHud(){
+  document.getElementById('hTitle').textContent='塑地 · '+level.name;
+  document.getElementById('hLevel').textContent='第 '+(level.idx+1)+' 关';
+  document.getElementById('hSwap').textContent='交换 '+level.swaps;
+  const b=prog.best[level.idx];
+  document.getElementById('hBest').textContent= b?('最佳 '+b.swaps+' · '+'★'.repeat(b.stars)) : '最佳 —';
+  document.getElementById('bMute').textContent= muted?'🔇':'🔊';
+}
+function showWin(stars){
+  document.getElementById('winStars').innerHTML = '★'.repeat(stars)+'<span class="off">'+'★'.repeat(3-stars)+'</span>';
+  document.getElementById('winTitle').textContent= level.biome;
+  document.getElementById('winCaption').textContent='地不是一天塑成的——你替它挪的每一格，都成了它后来的样子。';
+  document.getElementById('winSub').textContent='用了 '+level.swaps+' 次交换（基准 '+level.par+'）· 已收入地貌图鉴';
+  const next=document.getElementById('winNext');
+  next.style.display = (level.idx+1<LEVELS.length)?'':'none';
+  document.getElementById('ovWin').classList.add('show');
+}
+function buildLevelSelect(){
+  const grid=document.getElementById('lvGrid'); grid.innerHTML='';
+  for(let i=0;i<LEVELS.length;i++){
+    const el=document.createElement('div');
+    const locked = i>prog.unlocked;
+    el.className='lv'+(locked?' locked':'');
+    const s=levelStars(i);
+    el.innerHTML='<div class="n">第'+(i+1)+'关</div><div class="nm">'+LEVELS[i].name+'</div><div class="s '+(s?'':'off')+'">'+(s?('★'.repeat(s)):'— — —')+'</div>';
+    if(!locked) el.onclick=()=>{document.getElementById('ovLevel').classList.remove('show');startLevel(i);};
+    grid.appendChild(el);
+  }
+}
+function startLevel(idx){
+  level=buildLevel(idx); computeLayout(); selected=null; anim=null; cam=null; particles=[]; hintPair=null;
+  curMismatch=computeMismatch();
+  // 让未锁地块 pop 动画就绪
+  updateHud();
+}
+
+/* ===================== 输入 ===================== */
+function onDown(px,py){
+  if(anim||cam||level.completed)return;
+  audioInit();
+  const c=pointToCell(px,py); if(!c)return;
+  if(level.cells[c.i][c.j].locked){selected=null;return;}
+  if(!selected){selected=c; sfxSelect(); return;}
+  if(selected.i===c.i&&selected.j===c.j){selected=null; return;}
+  if(adjacent(selected,c)){ const a=selected; selected=null; trySwap(a,c); }
+  else { selected=c; sfxSelect(); }
+}
+let dragStart=null;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect();const px=e.clientX-r.left,py=e.clientY-r.top;dragStart={px,py};onDown(px,py);});
+cv.addEventListener('pointermove',e=>{if(!dragStart||anim||cam)return;const r=cv.getBoundingClientRect();const px=e.clientX-r.left,py=e.clientY-r.top;const c=pointToCell(px,py);if(c&&selected&&!(c.i===selected.i&&c.j===selected.j)&&adjacent(selected,c)){const a=selected;selected=null;dragStart=null;trySwap(a,c);}});
+cv.addEventListener('pointerup',e=>{dragStart=null;});
+cv.addEventListener('pointercancel',e=>{dragStart=null;});
+
+/* 动画推进（在 render 之外用独立计时，简单做法：在 render 里推进 anim） */
+(function tickAnim(){
+  function step(){requestAnimationFrame(step);
+    if(anim&&level){anim.t+=1/60; const e=clamp(anim.t/anim.dur,0,1); const ee=e*e*(3-2*e);
+      const ca=level.cells[anim.a.i][anim.a.j], cb=level.cells[anim.b.i][anim.b.j];
+      ca.ox*=(1-ee); ca.oy*=(1-ee); cb.ox*=(1-ee); cb.oy*=(1-ee);
+      if(e>=1){ca.ox=0;ca.oy=0;cb.ox=0;cb.oy=0;anim=null;afterSwap();}
+    }
+    // pop 衰减
+    if(level){for(let i=0;i<level.r;i++)for(let j=0;j<level.c;j++){const cl=level.cells[i][j];if(cl.pop>0)cl.pop=Math.max(0,cl.pop-1/40);}}
+  }
+  step();
+})();
+
+/* ===================== 按钮 ===================== */
+document.getElementById('bReset').onclick=()=>{if(level&&!cam)startLevel(level.idx);};
+document.getElementById('bHint').onclick=()=>{if(!level||anim||cam||level.completed)return;const h=computeHint();if(h){hintPair=h;hintT=2.2;}};
+document.getElementById('bMute').onclick=()=>{muted=!muted;localStorage.setItem('landfold_mute',muted?'1':'0');if(master)master.gain.value=muted?0:0.9;updateHud();};
+document.getElementById('bLevels').onclick=()=>{buildLevelSelect();document.getElementById('ovLevel').classList.add('show');};
+document.getElementById('winRetry').onclick=()=>{document.getElementById('ovWin').classList.remove('show');startLevel(level.idx);};
+document.getElementById('winLevels').onclick=()=>{document.getElementById('ovWin').classList.remove('show');buildLevelSelect();document.getElementById('ovLevel').classList.add('show');};
+document.getElementById('winNext').onclick=()=>{document.getElementById('ovWin').classList.remove('show');startLevel(Math.min(level.idx+1,LEVELS.length-1));};
+
+/* ===================== 启动 ===================== */
+window.addEventListener('resize',resize);
+resize(); spawnMotes();
+startLevel(Math.min(prog.unlocked, LEVELS.length-1));
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

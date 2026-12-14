@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>滟波工坊 · Glaze Surge</title>
+<style>
+  :root{
+    --glass-bg: rgba(255,255,255,0.10);
+    --glass-brd: rgba(255,255,255,0.30);
+    --ink: #f3ecff;
+    --ink-dim: rgba(243,236,255,0.66);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:#160d28;}
+  body{
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);user-select:none;-webkit-user-select:none;
+    position:fixed;inset:0;touch-action:none;
+  }
+  #game{display:block;width:100%;height:100%;}
+
+  /* —— 液态玻璃 HUD —— */
+  .hud{position:absolute;top:0;left:0;right:0;padding:max(12px,env(safe-area-inset-top)) 14px 0;
+       display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:5;}
+  .glass{
+    background:var(--glass-bg);
+    -webkit-backdrop-filter:blur(18px) saturate(150%);
+    backdrop-filter:blur(18px) saturate(150%);
+    border:1px solid var(--glass-brd);
+    border-radius:18px;
+    box-shadow:inset 0 1px 1px rgba(255,255,255,0.45),0 8px 28px rgba(0,0,0,0.22);
+    background-image:linear-gradient(180deg,rgba(255,255,255,0.18),transparent 42%);
+  }
+  .stat{padding:9px 14px;min-width:84px;}
+  .stat .k{font-size:11px;letter-spacing:.12em;color:var(--ink-dim);text-transform:uppercase;}
+  .stat .v{font-size:22px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;}
+  .stat .v small{font-size:12px;font-weight:500;color:var(--ink-dim);}
+  .rightcol{display:flex;flex-direction:column;gap:8px;align-items:flex-end;}
+  .row{display:flex;gap:8px;align-items:center;pointer-events:auto;}
+  .iconbtn{width:42px;height:42px;display:flex;align-items:center;justify-content:center;
+           font-size:18px;cursor:pointer;pointer-events:auto;}
+
+  /* 光泽条 + 连击 居中 */
+  .center{position:absolute;top:max(78px,calc(env(safe-area-inset-top) + 64px));left:50%;
+          transform:translateX(-50%);width:min(420px,82vw);z-index:5;text-align:center;pointer-events:none;}
+  .shinewrap{height:14px;border-radius:10px;overflow:hidden;position:relative;
+             background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.22);}
+  .shinefill{position:absolute;left:0;top:0;bottom:0;width:100%;
+             background:linear-gradient(90deg,#2EE6E6,#C6F432,#FFE14D);
+             box-shadow:0 0 14px rgba(198,244,50,0.6);transition:width .12s linear;}
+  .shinelbl{font-size:11px;letter-spacing:.18em;color:var(--ink-dim);margin-bottom:5px;text-transform:uppercase;}
+  .combo{margin-top:10px;font-size:15px;font-weight:600;height:20px;opacity:0;transition:opacity .25s;}
+  .combo b{font-size:20px;color:#FFE14D;}
+
+  .hint{position:absolute;bottom:max(14px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+        font-size:12.5px;color:var(--ink-dim);z-index:5;text-align:center;width:90%;pointer-events:none;
+        text-shadow:0 1px 4px rgba(0,0,0,.4);}
+
+  /* 波次预告条（揭示） */
+  .nextwave{position:absolute;top:max(120px,calc(env(safe-area-inset-top) + 106px));left:50%;
+           transform:translateX(-50%);font-size:13px;letter-spacing:.1em;color:var(--ink);
+           padding:6px 16px;opacity:0;transition:opacity .4s;z-index:5;pointer-events:none;}
+
+  /* 覆盖层 */
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+           z-index:20;gap:14px;text-align:center;padding:24px;
+           background:radial-gradient(ellipse at 50% 38%,rgba(40,22,64,0.55),rgba(12,7,22,0.86));}
+  .overlay.hidden{display:none;}
+  .title{font-size:clamp(30px,8vw,52px);font-weight:800;letter-spacing:.04em;
+         background:linear-gradient(90deg,#FF5DA2,#2EE6E6,#C6F432);-webkit-background-clip:text;background-clip:text;color:transparent;
+         text-shadow:0 2px 30px rgba(155,93,229,0.35);}
+  .subtitle{font-size:14px;color:var(--ink-dim);max-width:340px;line-height:1.7;}
+  .cta{margin-top:6px;padding:13px 30px;font-size:16px;font-weight:700;cursor:pointer;pointer-events:auto;
+       color:#160d28;background:linear-gradient(90deg,#C6F432,#2EE6E6);border:none;border-radius:30px;
+       box-shadow:0 8px 24px rgba(46,230,230,0.35);}
+  .cta:active{transform:scale(0.97);}
+  .resetmsg{font-size:clamp(22px,6vw,34px);font-weight:700;letter-spacing:.08em;color:#FFE14D;
+            text-shadow:0 2px 24px rgba(255,225,77,0.4);}
+  .resetline{font-size:13px;color:var(--ink-dim);max-width:300px;line-height:1.7;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud">
+  <div class="row">
+    <div class="stat glass"><div class="k">分数</div><div class="v" id="score">0</div></div>
+    <div class="stat glass"><div class="k">最佳</div><div class="v" id="best"><small>0</small></div></div>
+  </div>
+  <div class="rightcol">
+    <div class="stat glass" style="text-align:right"><div class="k">波次</div><div class="v" id="wave">1</div></div>
+    <div class="iconbtn glass" id="mute" title="静音">♪</div>
+  </div>
+</div>
+
+<div class="center">
+  <div class="shinelbl">釉 色 光 泽</div>
+  <div class="shinewrap"><div class="shinefill" id="shinefill"></div></div>
+  <div class="combo" id="combo"></div>
+</div>
+
+<div class="nextwave glass" id="nextwave">第 2 波 将 至</div>
+
+<div class="hint" id="hint">滑动玻璃桨，把落下的釉滴弹回光里 · 连续弹接攒倍率</div>
+
+<div class="overlay" id="startOverlay">
+  <div class="title">滟波工坊</div>
+  <div class="subtitle">工厂的杂质不断落下。你是一片会折射光的水琉璃桨——<br/>滑动它，把每一滴落下的釉弹回光里，让它们化作滟滟波光。</div>
+  <button class="cta" id="startBtn">点击 / 触摸 开始</button>
+  <div class="subtitle" style="font-size:12px;opacity:.7">一镜到底，没有终点；光泽耗尽也只是釉色重凝，再来一次。</div>
+</div>
+
+<div class="overlay hidden" id="resetOverlay">
+  <div class="resetmsg">釉 色 重 凝</div>
+  <div class="resetline">光会散，也会重新聚拢。你接住过的每一滴，釉色都记得。</div>
+</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   滟波工坊 · Glaze Surge —— 单文件 / 零依赖 / 离线不白屏
+   复用 codex/smoothing.js 技法：帧率无关 approach、trauma² Shake、HitStop、ease
+   ========================================================================= */
+(function(){
+  // —— 内联 SM（取自 codex/smoothing.js，UMD 技法，零依赖）——
+  var SM = (function(){
+    function approach(cur,target,rate,dt){ if(!(dt>0))return cur; return cur+(target-cur)*(1-Math.exp(-rate*dt)); }
+    function _noise(t,s){ return 0.55*Math.sin(t*18+s)+0.30*Math.sin(t*31+s*2)+0.15*Math.sin(t*47+s*3); }
+    function Shake(o){o=o||{};this.maxOffset=o.maxOffset||8;this.maxRoll=o.maxRoll||0.04;this.decay=o.decay||1.3;this.scale=o.scale||0.8;this._t=0;this._trauma=0;this.ox=0;this.oy=0;this.roll=0;}
+    Shake.prototype.add=function(a){this._trauma=Math.min(1,this._trauma+a);};
+    Shake.prototype.update=function(dt){this._t+=dt;if(this._trauma>0){this._trauma-=this.decay*dt;if(this._trauma<0)this._trauma=0;}var s=this._trauma*this._trauma*this.scale;if(s<=1e-4){this.ox=this.oy=this.roll=0;return;}this.ox=this.maxOffset*s*_noise(this._t,0);this.oy=this.maxOffset*s*_noise(this._t,137);this.roll=this.maxRoll*s*_noise(this._t,271);};
+    Shake.prototype.apply=function(c){if(this.ox===0&&this.oy===0&&this.roll===0)return;c.translate(this.ox,this.oy);if(this.roll!==0)c.rotate(this.roll);};
+    function HitStop(){this._l=0;} HitStop.prototype.trigger=function(d){if(d>this._l)this._l=d;}; HitStop.prototype.tick=function(rd){if(this._l<=0)return 1;this._l-=rd;return 0;}; HitStop.prototype.active=function(){return this._l>0;};
+    return {approach:approach,Shake:Shake,HitStop:HitStop};
+  })();
+
+  // —— 多巴胺配色 ——
+  var PALETTE = ["#FF5DA2","#2EE6E6","#C6F432","#9B5DE5","#FF9F45","#FFE14D"];
+  function pickColor(){ return PALETTE[(Math.random()*PALETTE.length)|0]; }
+
+  var canvas = document.getElementById("game");
+  var ctx = canvas.getContext("2d");
+  var DPR = Math.min(window.devicePixelRatio||1, 2.6);
+  var W=0,H=0;
+
+  // 状态
+  var state = "idle"; // idle | playing
+  var score=0, best=0, wave=1, shine=100, combo=0, maxCombo=0;
+  var orbs=[], parts=[], bgDots=[];
+  var paddle={x:0,y:0,halfW:70,h:16,tx:0};
+  var shake=new SM.Shake({maxOffset:7,maxRoll:0.03,decay:1.4,scale:0.85});
+  var hitstop=new SM.HitStop();
+  var toSpawn=0, spawnTimer=0, spawnInterval=1.0, vyBase=90;
+  var betweenWaves=false, waveTimer=0, nextWaveNo=2;
+  var bgScroll=0, t0=0, lastT=0, resetTimer=0;
+  var muted = false;
+  try{ muted = localStorage.getItem("glaze_muted")==="1"; }catch(e){}
+
+  // —— 背景：印象派后期柔光 + 一镜到底横向视差 ——
+  var bgGrad=null;
+  function buildBg(){
+    bgGrad = ctx.createLinearGradient(0,0,0,H);
+    bgGrad.addColorStop(0,"#170d2c");
+    bgGrad.addColorStop(0.45,"#241440");
+    bgGrad.addColorStop(0.8,"#3a1f4e");
+    bgGrad.addColorStop(1,"#4a2350");
+    bgDots=[];
+    for(var i=0;i<26;i++){
+      bgDots.push({x:Math.random()*W,y:Math.random()*H*0.7,r:40+Math.random()*120,
+        c:PALETTE[(Math.random()*PALETTE.length)|0],a:0.04+Math.random()*0.06,
+        sp:0.2+Math.random()*0.6, ph:Math.random()*6.28});
+    }
+  }
+  function resize(){
+    W=window.innerWidth; H=window.innerHeight;
+    canvas.width=Math.floor(W*DPR); canvas.height=Math.floor(H*DPR);
+    canvas.style.width=W+"px"; canvas.style.height=H+"px";
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    paddle.halfW=Math.max(54,Math.min(110, W*0.16));
+    paddle.y=H-78; paddle.h=16;
+    if(paddle.x===0) paddle.x=paddle.tx=W/2;
+    buildBg();
+  }
+  window.addEventListener("resize",resize);
+
+  // —— 音频（WebAudio，惰性）——
+  var AC=null, master=null;
+  function audio(){ if(AC) return; try{ AC=new (window.AudioContext||window.webkitAudioContext)(); master=AC.createGain(); master.gain.value=muted?0:0.5; master.connect(AC.destination);}catch(e){AC=null;} }
+  function tone(freq,dur,type,vol,slideTo){
+    if(!AC||muted) return;
+    var o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||"triangle"; o.frequency.value=freq;
+    if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, AC.currentTime+dur);
+    g.gain.setValueAtTime(0.0001,AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(vol||0.3,AC.currentTime+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,AC.currentTime+dur);
+    o.connect(g); g.connect(master); o.start(); o.stop(AC.currentTime+dur+0.02);
+  }
+  function sndBounce(c){ var base=330+Math.min(c,30)*9; tone(base,0.16,"triangle",0.28,base*1.5); }
+  function sndCollect(){ tone(880,0.22,"sine",0.22,1320); }
+  function sndMiss(){ tone(150,0.3,"sine",0.32,70); }
+  function sndWave(){ tone(523,0.4,"sine",0.18,784); }
+
+  // —— 波次 / 生成 ——
+  function startWave(n){
+    wave=n; waveTimer=0; betweenWaves=false;
+    toSpawn = 5 + n*2;
+    spawnInterval = Math.max(0.38, 1.12 - n*0.045);
+    vyBase = Math.min(90 + n*7, 250);
+    spawnTimer = 0.4;
+    showNext(false);
+    sndWave();
+    setWaveUI();
+  }
+  function spawnOrb(){
+    var r = 15 + Math.random()*9;
+    orbs.push({
+      x: r+Math.random()*(W-2*r),
+      y: -r-10,
+      vy: vyBase + Math.random()*22,
+      r:r,
+      color: pickColor(),
+      state:"fall",
+      wob: Math.random()*6.28,
+      wsp: 1.5+Math.random()*1.5,
+      sx: 0, // purified 后的水平漂移
+      life:0
+    });
+  }
+  function emit(x,y,color,n,spread,up){
+    for(var i=0;i<n;i++){
+      var a = Math.random()*6.28, sp=(spread||60)*(0.4+Math.random());
+      parts.push({x:x,y:y,vx:Math.cos(a)*sp,vy:(up?-1:1)*(Math.abs(Math.sin(a)))*sp*0.6 - (up?40:0),
+        life:0,max:0.5+Math.random()*0.5,color:color,size:2+Math.random()*3});
+    }
+    if(parts.length>360) parts.splice(0,parts.length-360);
+  }
+
+  // —— 输入 ——
+  function pointerX(e){
+    var x = (e.touches?e.touches[0].clientX:e.clientX);
+    if(x==null && e.changedTouches) x=e.changedTouches[0].clientX;
+    return x;
+  }
+  function onMove(e){ var x=pointerX(e); if(x!=null){ paddle.tx=Math.max(paddle.halfW,Math.min(W-paddle.halfW,x)); } }
+  window.addEventListener("mousemove",onMove);
+  window.addEventListener("touchmove",function(e){onMove(e); if(state==="playing")e.preventDefault();},{passive:false});
+  window.addEventListener("touchstart",function(e){onMove(e);},{passive:true});
+
+  // —— UI ——
+  var elScore=document.getElementById("score"), elBest=document.getElementById("best"),
+      elWave=document.getElementById("wave"), elShine=document.getElementById("shinefill"),
+      elCombo=document.getElementById("combo"), elNext=document.getElementById("nextwave"),
+      elMute=document.getElementById("mute"), elHint=document.getElementById("hint");
+  function setWaveUI(){ elWave.textContent=wave; }
+  function showNext(on){ elNext.style.opacity = on?"1":"0"; if(on) elNext.textContent="第 "+nextWaveNo+" 波 将 至"; }
+  function updateHUD(){
+    elScore.textContent=Math.floor(score);
+    elBest.innerHTML="<small>"+Math.floor(best)+"</small>";
+    elShine.style.width=Math.max(0,Math.min(100,shine))+"%";
+    if(combo>=2){ elCombo.style.opacity="1"; var m=mult(); elCombo.innerHTML="连击 <b>"+combo+"</b> · ×"+m.toFixed(2); }
+    else elCombo.style.opacity="0";
+  }
+  function mult(){ return 1 + Math.min(combo,40)*0.05; }
+
+  // —— 主循环 ——
+  function loop(now){
+    if(!lastT) lastT=now;
+    var dt=(now-lastT)/1000; lastT=now; if(dt>0.05)dt=0.05;
+    var realDt=dt;
+    var ts=hitstop.tick(realDt);
+    var sdt=dt*ts; // 受 hit-stop 缩放的游戏时间
+    update(sdt,realDt);
+    render(now/1000);
+    requestAnimationFrame(loop);
+  }
+
+  function update(dt,realDt){
+    bgScroll += realDt*22;
+    shake.update(realDt);
+    paddle.x = SM.approach(paddle.x, paddle.tx, 13, realDt);
+
+    if(state==="playing"){
+      if(betweenWaves){
+        waveTimer-=realDt;
+        if(waveTimer<=0){ startWave(nextWaveNo); }
+      } else {
+        if(toSpawn>0){
+          spawnTimer-=dt;
+          if(spawnTimer<=0){ spawnOrb(); toSpawn--; spawnTimer=spawnInterval; }
+        } else if(orbs.length===0){
+          // 本波清空 → 进入间歇，预告下一波
+          betweenWaves=true; nextWaveNo=wave+1; waveTimer=1.4; showNext(true);
+        }
+      }
+      // 物理
+      for(var i=orbs.length-1;i>=0;i--){
+        var o=orbs[i]; o.life+=dt; o.wob+=o.wsp*dt;
+        if(o.state==="fall"){
+          o.y += o.vy*dt;
+          o.x += Math.sin(o.wob)*8*dt;
+          // 与玻璃桨碰撞
+          if(o.vy>0 && o.y+o.r >= paddle.y-paddle.h/2 && o.y-o.r <= paddle.y+paddle.h/2 &&
+             Math.abs(o.x-paddle.x) <= paddle.halfW + o.r*0.55){
+            o.state="purify"; o.vy = -(170 + Math.min(combo,30)*4); o.vy=Math.max(o.vy,-330);
+            o.sx=(o.x-paddle.x)*0.4;
+            combo++; if(combo>maxCombo)maxCombo=combo;
+            var m=mult(); score += 10*m; shine=Math.min(100,shine+2);
+            emit(o.x,paddle.y-o.r,o.color,12,90,false);
+            sndBounce(combo); shake.add(0.12); hitstop.trigger(0.018);
+          } else if(o.y-o.r > H){
+            // 漏接 → 软惩罚
+            combo=0; shine-=14; emit(o.x,H,o.color,8,70,false);
+            sndMiss(); shake.add(0.28); hitstop.trigger(0.04);
+            orbs.splice(i,1);
+            if(shine<=0){ softReset(); }
+            continue;
+          }
+        } else { // purify 上升（匀速上飘，确保一定飞出顶部被收集）
+          o.y += o.vy*dt; o.x += o.sx*dt*0.5; o.sx*=Math.pow(0.96,dt*60);
+          if(o.y+o.r < 0){
+            score += 20*mult(); shine=Math.min(100,shine+4);
+            emit(o.x,0,o.color,10,80,true); sndCollect();
+            orbs.splice(i,1); continue;
+          }
+        }
+      }
+      if(score>best){ best=score; try{localStorage.setItem("glaze_best",Math.floor(best));}catch(e){} }
+      updateHUD();
+    }
+    // 粒子
+    for(var p=parts.length-1;p>=0;p--){
+      var q=parts[p]; q.life+=realDt; q.x+=q.vx*realDt; q.y+=q.vy*realDt; q.vy+=40*realDt;
+      if(q.life>=q.max) parts.splice(p,1);
+    }
+    // 重凝覆盖层计时
+    if(resetTimer>0){ resetTimer-=realDt; if(resetTimer<=0) document.getElementById("resetOverlay").classList.add("hidden"); }
+  }
+
+  function softReset(){
+    shine=60; combo=0; orbs.length=0;
+    wave=Math.max(1,wave-2);
+    betweenWaves=true; nextWaveNo=wave+1; waveTimer=1.2; showNext(true);
+    var ov=document.getElementById("resetOverlay"); ov.classList.remove("hidden"); resetTimer=1.6;
+    shake.add(0.3);
+  }
+
+  // —— 渲染 ——
+  function render(time){
+    ctx.clearRect(0,0,W,H);
+    // 背景
+    ctx.fillStyle=bgGrad; ctx.fillRect(0,0,W,H);
+    // 视差柔光斑（印象派后期）
+    for(var i=0;i<bgDots.length;i++){
+      var d=bgDots[i];
+      var dx=((d.x - bgScroll*d.sp) % (W+260)); if(dx< -130) dx+=W+260;
+      var yy=d.y + Math.sin(time*0.4+d.ph)*10;
+      var g=ctx.createRadialGradient(dx,yy,0,dx,yy,d.r);
+      g.addColorStop(0,"rgba("+hex(d.c)+","+d.a+")");
+      g.addColorStop(1,"rgba("+hex(d.c)+",0)");
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(dx,yy,d.r,0,6.283); ctx.fill();
+    }
+    // 远处工厂剪影（一镜到底，缓慢左移）
+    drawFactory(time);
+
+    ctx.save();
+    shake.apply(ctx);
+
+    // 釉线（底部发光线）
+    var lineY=paddle.y+paddle.h/2+10;
+    var lg=ctx.createLinearGradient(0,lineY-2,0,lineY+2);
+    lg.addColorStop(0,"rgba(46,230,230,0)"); lg.addColorStop(0.5,"rgba(46,230,230,0.5)"); lg.addColorStop(1,"rgba(46,230,230,0)");
+    ctx.fillStyle=lg; ctx.fillRect(0,lineY-3,W,6);
+
+    // 粒子
+    for(var p=0;p<parts.length;p++){
+      var q=parts[p]; var al=1-q.life/q.max;
+      ctx.globalAlpha=al*0.9; ctx.fillStyle=q.color;
+      ctx.beginPath(); ctx.arc(q.x,q.y,q.size,0,6.283); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+
+    // 釉滴（杂质 / 已净化）
+    for(var i=0;i<orbs.length;i++){
+      var o=orbs[i];
+      if(o.state==="fall"){
+        // 暗色杂质核 + 多巴胺外壳
+        var g1=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,o.r);
+        g1.addColorStop(0,"rgba(20,12,30,0.85)");
+        g1.addColorStop(0.55,"rgba("+hex(o.color)+",0.55)");
+        g1.addColorStop(1,"rgba("+hex(o.color)+",0.95)");
+        ctx.fillStyle=g1; ctx.beginPath(); ctx.arc(o.x,o.y,o.r,0,6.283); ctx.fill();
+        // 杂质核
+        ctx.fillStyle="rgba(12,8,18,0.8)"; ctx.beginPath(); ctx.arc(o.x,o.y,o.r*0.34,0,6.283); ctx.fill();
+      } else {
+        // 净化：明亮辉光
+        ctx.save(); ctx.globalCompositeOperation="lighter";
+        var g2=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,o.r*1.8);
+        g2.addColorStop(0,"rgba(255,255,255,0.9)");
+        g2.addColorStop(0.3,"rgba("+hex(o.color)+",0.85)");
+        g2.addColorStop(1,"rgba("+hex(o.color)+",0)");
+        ctx.fillStyle=g2; ctx.beginPath(); ctx.arc(o.x,o.y,o.r*1.8,0,6.283); ctx.fill();
+        ctx.restore();
+        ctx.fillStyle="rgba(255,255,255,0.95)"; ctx.beginPath(); ctx.arc(o.x,o.y,o.r*0.5,0,6.283); ctx.fill();
+      }
+    }
+
+    // 玻璃桨（液态玻璃：折射高光胶囊）
+    drawPaddle(time);
+
+    ctx.restore();
+  }
+
+  function drawFactory(time){
+    var baseY=H*0.72;
+    var off=(bgScroll*0.08)%(W+400);
+    ctx.fillStyle="rgba(10,6,18,0.5)";
+    ctx.beginPath();
+    var x=-off;
+    var seedStep=70;
+    var k=0;
+    ctx.moveTo(x,baseY);
+    while(x<W+400){
+      var hh=30+((Math.sin(k*1.7)+1)*0.5)*70;
+      ctx.lineTo(x,baseY-hh);
+      ctx.lineTo(x+seedStep*0.5,baseY-hh);
+      ctx.lineTo(x+seedStep*0.5,baseY);
+      x+=seedStep; k++;
+    }
+    ctx.lineTo(W+400,baseY); ctx.lineTo(W+400,H); ctx.lineTo(-off,H); ctx.closePath(); ctx.fill();
+  }
+
+  function drawPaddle(time){
+    var x=paddle.x, y=paddle.y, hw=paddle.halfW, h=paddle.h;
+    ctx.save();
+    // 投影
+    ctx.fillStyle="rgba(0,0,0,0.25)";
+    rr(ctx,x-hw,y+h*0.5,hw*2,h*1.2,10); ctx.fill();
+    // 玻璃主体
+    var g=ctx.createLinearGradient(0,y-h/2,0,y+h/2);
+    g.addColorStop(0,"rgba(255,255,255,0.34)");
+    g.addColorStop(0.5,"rgba(255,255,255,0.12)");
+    g.addColorStop(1,"rgba(180,200,255,0.10)");
+    ctx.fillStyle=g; rr(ctx,x-hw,y-h/2,hw*2,h,10); ctx.fill();
+    // 顶边高光
+    ctx.strokeStyle="rgba(255,255,255,0.75)"; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(x-hw+8,y-h/2+1); ctx.lineTo(x+hw-8,y-h/2+1); ctx.stroke();
+    // 流动反光带
+    var bx=x-hw + ((time*60)%(hw*2));
+    ctx.save(); rr(ctx,x-hw,y-h/2,hw*2,h,10); ctx.clip();
+    var bg=ctx.createLinearGradient(bx-14,0,bx+14,0);
+    bg.addColorStop(0,"rgba(255,255,255,0)"); bg.addColorStop(0.5,"rgba(255,255,255,0.5)"); bg.addColorStop(1,"rgba(255,255,255,0)");
+    ctx.fillStyle=bg; ctx.fillRect(bx-14,y-h/2,28,h);
+    ctx.restore();
+    // 底缘暗边（厚度）
+    ctx.strokeStyle="rgba(120,140,200,0.4)"; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(x-hw+8,y+h/2-1); ctx.lineTo(x+hw-8,y+h/2-1); ctx.stroke();
+    ctx.restore();
+  }
+  function rr(c,x,y,w,h,r){ r=Math.min(r,w/2,h/2); c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+  function hex(c){ c=c.replace("#",""); return parseInt(c.substr(0,2),16)+","+parseInt(c.substr(2,2),16)+","+parseInt(c.substr(4,2),16); }
+
+  // —— 开始 / 静音 ——
+  function begin(){
+    audio(); if(AC&&AC.state==="suspended")AC.resume();
+    document.getElementById("startOverlay").classList.add("hidden");
+    state="playing"; score=0; shine=100; combo=0; orbs.length=0; parts.length=0;
+    startWave(1); elHint.style.opacity="0.85";
+  }
+  document.getElementById("startBtn").addEventListener("click",begin);
+  document.getElementById("startOverlay").addEventListener("click",begin);
+  elMute.addEventListener("click",function(){
+    muted=!muted; elMute.textContent=muted?"♪̶":"♪"; elMute.style.opacity=muted?"0.5":"1";
+    if(master) master.gain.value=muted?0:0.5;
+    try{localStorage.setItem("glaze_muted",muted?"1":"0");}catch(e){}
+  });
+  try{ best=parseFloat(localStorage.getItem("glaze_best"))||0; }catch(e){}
+  elMute.textContent=muted?"♪̶":"♪"; elMute.style.opacity=muted?"0.5":"1";
+
+  resize();
+  updateHUD();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

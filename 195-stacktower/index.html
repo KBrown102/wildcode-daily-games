@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>叠塔 · 稳一点</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#bfe0e8;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #cv{display:block;position:fixed;inset:0;touch-action:none;}
+  /* 开场遮罩：淡出后必须同步 pointerEvents='none'，否则开局点击被它吃掉 */
+  #mask{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;color:#2c4250;
+    background:radial-gradient(120% 90% at 50% 28%,rgba(220,240,245,.72),rgba(150,195,210,.92));
+    transition:opacity .6s ease;padding:24px;box-sizing:border-box;
+    /* 遮罩盖在 canvas 之上：必须放行点击，否则点不到 canvas 上的开始监听 */
+    pointer-events:none;}
+  #mask.hide{opacity:0;}
+  #mask h1{font-size:clamp(34px,9vw,62px);margin:0 0 6px;letter-spacing:.06em;
+    text-shadow:0 2px 16px rgba(255,255,255,.5);}
+  #mask .sub{font-size:clamp(14px,4vw,20px);opacity:.9;margin-bottom:22px;color:#3a5666;}
+  #mask .how{font-size:clamp(12px,3.4vw,15px);line-height:1.95;opacity:.82;max-width:540px;}
+  #mask .go{margin-top:24px;font-size:clamp(15px,4.2vw,20px);padding:12px 30px;border-radius:999px;
+    background:linear-gradient(180deg,#7fd1c4,#46a99a);color:#08322b;font-weight:700;
+    box-shadow:0 6px 22px rgba(70,169,154,.45);animation:pulse 1.6s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+  /* 控制按钮：固定右上角（禁止右下角） */
+  #sound{position:fixed;top:14px;right:14px;z-index:30;border:none;cursor:pointer;
+    background:rgba(255,255,255,.5);color:#234150;font-size:13px;padding:8px 12px;
+    border-radius:10px;backdrop-filter:blur(4px);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="sound">声音：开</button>
+<div id="mask">
+  <h1>叠塔</h1>
+  <div class="sub">稳一点，就高一点</div>
+  <div class="how">
+    方块会左右滑动，看准了点一下（或轻触），让它稳稳落在下面的塔上。<br>
+    叠得越齐越高，完全对齐会有「稳！」连击；叠歪了会被切掉一截。<br>
+    完全没接住会掉一条命，三条命用完这局结束。<br>
+    越高越稳，破掉自己的纪录吧。
+  </div>
+  <div class="go">点击任意处 · 开始</div>
+</div>
+<script>
+(function(){
+  "use strict";
+  // ===== 顶层共享变量（带默认值，避免跨 handler 引用报错）=====
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var mask = document.getElementById('mask');
+  var soundBtn = document.getElementById('sound');
+  var W = window.innerWidth || 800, H = window.innerHeight || 600;
+  var DPR = Math.min(2, window.devicePixelRatio || 1);
+  var mx = W/2, my = H/2;
+  var downX = 0, downY = 0, lastDownT = 0;
+  var started = false, muted = false;
+  var actx = null;
+
+  var blockH = 40, baseW = 220, baseX = 0;
+  var BASE_SPEED = 300, SPEED_INC = 12, SPEED_DEC = 22, SPEED_MAX = 760;
+  var PERFECT_TOL = 7;   // 完全对齐容差（px）
+  var MIN_OVERLAP = 5;   // 小于此视为没接住（掉命）
+
+  var S = null;
+
+  function freshState(){
+    return {
+      mode:'enter',          // enter | play | over
+      blocks:[], moving:null,
+      height:0, best:loadBest(), lives:3,
+      combo:0, perfectCount:0,
+      speed:0, t:0,
+      scroll:0, scrollTarget:0,
+      shake:0, flash:0, flashX:W/2,
+      chops:[], particles:[], floaters:[]
+    };
+  }
+
+  // ===== 工具函数 =====
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function rand(a,b){ return a+Math.random()*(b-a); }
+  function hsl(h,s,l){ return 'hsl('+(((h%360)+360)%360)+','+s+'%,'+l+'%)'; }
+
+  // ===== 布局 / 尺寸自适应 =====
+  function layout(){
+    blockH = clamp(H*0.052, 26, 46);
+    baseW  = clamp(W*0.40, 120, 270);
+    baseX  = (W - baseW) / 2;
+    BASE_SPEED = clamp(W*0.34, 170, 430);
+    SPEED_INC  = clamp(W*0.013, 8, 22);
+    SPEED_DEC  = clamp(W*0.022, 14, 36);
+    SPEED_MAX  = BASE_SPEED * 2.6;
+  }
+  function resize(){
+    var oldW = W;
+    W = window.innerWidth || 800; H = window.innerHeight || 600;
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    var r = oldW > 0 ? (W/oldW) : 1;
+    layout();
+    if(S){
+      for(var i=0;i<S.blocks.length;i++){ S.blocks[i].x*=r; S.blocks[i].w*=r; }
+      if(S.moving){ S.moving.x*=r; S.moving.w*=r; }
+    }
+  }
+
+  // ===== 音频（WebAudio 合成，零依赖；首次手势时初始化）=====
+  function initAudio(){
+    if(actx){ if(actx.resume) try{actx.resume();}catch(e){} return; }
+    try{ var AC = window.AudioContext || window.webkitAudioContext; actx = new AC(); }
+    catch(e){ actx = null; }
+  }
+  function tone(freq, dur, type, vol){
+    if(muted || !actx) return;
+    try{
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type||'sine'; o.frequency.value = freq;
+      var t0 = actx.currentTime;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(vol||0.18, t0+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0); o.stop(t0+dur+0.03);
+    }catch(e){}
+  }
+  function tok(){ tone(300, 0.08, 'triangle', 0.16); }
+  function bell(){ tone(880, 0.18, 'sine', 0.16); tone(1320, 0.22, 'sine', 0.08); }
+  function tup(){ tone(420, 0.05, 'square', 0.07); }
+  function thud(){ tone(150, 0.20, 'sine', 0.12); }
+  function fanfare(){ [523.25,659.25,783.99,1046.5].forEach(function(f,i){ setTimeout(function(){tone(f,0.3,'sine',0.14);},i*90); }); }
+
+  // ===== 存档（最高层，localStorage，失败降级）=====
+  function bestKey(){ return 'dg:best:195'; }
+  function loadBest(){ try{ return parseInt(localStorage.getItem(bestKey())||'0',10)||0; }catch(e){ return 0; } }
+  function saveBest(v){ try{ localStorage.setItem(bestKey(), String(v)); }catch(e){} }
+
+  // ===== 生成 / 关卡构建 =====
+  function nextHue(){ return (S.blocks.length*16 + 200) % 360; }
+  function initTower(){
+    S.blocks = [ {x: baseX, w: baseW, hue: 200} ];
+    S.speed = BASE_SPEED;
+    S.lives = 3; S.combo = 0; S.perfectCount = 0; S.height = 0; S.t = 0;
+    S.scroll = 0; S.scrollTarget = 0; S.shake = 0; S.flash = 0;
+    S.chops.length = 0; S.particles.length = 0; S.floaters.length = 0;
+    spawnMoving();
+  }
+  function spawnMoving(){
+    var top = S.blocks[S.blocks.length-1];
+    var w = top.w;
+    var fromLeft = (S.blocks.length % 2 === 1);
+    var x = fromLeft ? 0 : (W - w);
+    S.moving = { x:x, w:w, dir: fromLeft ? 1 : -1, hue: nextHue() };
+  }
+  function addFloater(x,y,text,color){
+    S.floaters.push({x:x,y:y,text:text,color:color,life:1.0,vy:-42});
+    if(S.floaters.length>26) S.floaters.shift();
+  }
+  function spark(x,y,color){
+    for(var i=0;i<8;i++){
+      var a = rand(0,6.28), sp = rand(50,170);
+      S.particles.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rand(0.3,0.6),color:color,r:rand(2,4)});
+    }
+    if(S.particles.length>120) S.particles.splice(0,S.particles.length-120);
+  }
+
+  // ===== 状态切换 =====
+  function startGame(){
+    S.mode = 'play';
+    initTower();
+  }
+  function gameOver(){
+    S.mode = 'over';
+    S.moving = null;
+    if(S.height > S.best){ S.best = S.height; saveBest(S.best); fanfare(); }
+    else { thud(); }
+  }
+  function drop(){
+    if(S.mode !== 'play' || !S.moving) return;
+    var m = S.moving;
+    var top = S.blocks[S.blocks.length-1];
+    var oL = Math.max(m.x, top.x);
+    var oR = Math.min(m.x + m.w, top.x + top.w);
+    var overlap = oR - oL;
+    var offset = m.x - top.x;
+
+    if(overlap <= MIN_OVERLAP){
+      // 完全没接住：掉一条命
+      S.lives--;
+      S.combo = 0;
+      S.shake = 1;
+      addFloater(m.x + m.w/2, groundY() - S.blocks.length*blockH + S.scroll - blockH*0.5, '没接稳 -1', '#e8654f');
+      // 整个方块掉落
+      S.chops.push({x:m.x, y:groundY() - S.blocks.length*blockH + S.scroll - blockH, w:m.w, h:blockH, vy:60, vr:rand(-2,2), rot:0, hue:m.hue, life:1.4});
+      if(S.chops.length>30) S.chops.shift();
+      thud();
+      if(S.lives <= 0){ gameOver(); return; }
+      spawnMoving();
+      return;
+    }
+
+    var perfect = Math.abs(offset) < PERFECT_TOL;
+    var newX, newW;
+    if(perfect){
+      newX = top.x; newW = top.w;
+      S.combo++;
+      S.perfectCount++;
+      S.speed = Math.max(BASE_SPEED*0.7, S.speed - SPEED_DEC);
+      S.flash = 1; S.flashX = top.x + top.w/2;
+      addFloater(top.x + top.w/2, groundY() - (S.blocks.length)*blockH + S.scroll - blockH*0.5,
+                 S.combo>1 ? ('稳！x'+S.combo) : '稳！', '#1f8f7e');
+      spark(top.x + top.w/2, groundY() - S.blocks.length*blockH + S.scroll - blockH, '#ffffff');
+      bell();
+    } else {
+      newX = oL; newW = overlap;
+      S.combo = 0;
+      S.speed = Math.min(SPEED_MAX, S.speed + SPEED_INC);
+      // 切掉的悬空部分掉落
+      var cutX, cutW;
+      if(offset > 0){ cutX = top.x + top.w; cutW = m.w - overlap; }
+      else { cutX = m.x; cutW = m.w - overlap; }
+      S.chops.push({x:cutX, y:groundY() - S.blocks.length*blockH + S.scroll - blockH, w:cutW, h:blockH, vy:40, vr:rand(-3,3), rot:0, hue:m.hue, life:1.4});
+      if(S.chops.length>30) S.chops.shift();
+      tup();
+    }
+    S.blocks.push({x:newX, w:newW, hue:m.hue});
+    S.height = S.blocks.length - 1;
+    tok();
+    spawnMoving();
+  }
+
+  // ===== 几何辅助 =====
+  function groundY(){ return H*0.86; }
+  function blockBottom(i){ return groundY() - i*blockH + S.scroll; }
+  function rr(x,y,w,h,r){
+    r = Math.min(r, Math.abs(w)/2, Math.abs(h)/2);
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  // ===== 更新 =====
+  function update(dt){
+    S.t += dt;
+    if(S.mode === 'play' && S.moving){
+      var m = S.moving;
+      m.x += m.dir * S.speed * dt;
+      if(m.x <= 0){ m.x = 0; m.dir = 1; }
+      if(m.x >= W - m.w){ m.x = W - m.w; m.dir = -1; }
+      S.scrollTarget = Math.max(0, S.blocks.length*blockH - H*0.24);
+    }
+    S.scroll += (S.scrollTarget - S.scroll) * Math.min(1, 6*dt);
+    if(S.shake > 0) S.shake = Math.max(0, S.shake - dt*3.2);
+    if(S.flash > 0) S.flash = Math.max(0, S.flash - dt*2.6);
+
+    for(var i=S.chops.length-1;i>=0;i--){
+      var c = S.chops[i]; c.y += c.vy*dt; c.vy += 900*dt; c.rot += c.vr*dt; c.life -= dt;
+      if(c.life <= 0 || c.y > H + 80) S.chops.splice(i,1);
+    }
+    for(var p=S.particles.length-1;p>=0;p--){
+      var pa=S.particles[p]; pa.life-=dt; pa.x+=pa.vx*dt; pa.y+=pa.vy*dt; pa.vy+=220*dt;
+      if(pa.life<=0) S.particles.splice(p,1);
+    }
+    for(var q=S.floaters.length-1;q>=0;q--){
+      var fl=S.floaters[q]; fl.life-=dt; fl.y+=fl.vy*dt;
+      if(fl.life<=0) S.floaters.splice(q,1);
+    }
+  }
+
+  // ===== 绘制 =====
+  function drawBg(){
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#aedcf0'); g.addColorStop(0.55,'#cfeaf0'); g.addColorStop(1,'#f2e7cf');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    // 远山 / 云（极轻）
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath(); ctx.ellipse(W*0.22, H*0.2, W*0.18, H*0.05, 0,0,6.28); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(W*0.74, H*0.14, W*0.14, H*0.04, 0,0,6.28); ctx.fill();
+    // 地面
+    var fg = ctx.createLinearGradient(0, groundY(), 0, H);
+    fg.addColorStop(0,'#bcd9b0'); fg.addColorStop(1,'#8fb87f');
+    ctx.fillStyle = fg; ctx.fillRect(0, groundY(), W, H-groundY());
+  }
+  function drawBlock(x,w,bottom,hue,glow){
+    var top = bottom - blockH;
+    var g = ctx.createLinearGradient(0, top, 0, bottom);
+    g.addColorStop(0, hsl(hue,70,70));
+    g.addColorStop(1, hsl(hue,58,52));
+    ctx.fillStyle = g; rr(x, top, w, blockH, Math.min(7, w*0.08)); ctx.fill();
+    // 顶部高光
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    rr(x+2, top+2, w-4, blockH*0.22, Math.min(5,(w-4)*0.1)); ctx.fill();
+    // 底部分隔阴影
+    ctx.fillStyle = 'rgba(0,0,0,0.10)';
+    ctx.fillRect(x, bottom-2, w, 2);
+    if(glow){
+      ctx.save();
+      ctx.globalAlpha = 0.5*glow;
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+      rr(x-3, top-3, w+6, blockH+6, Math.min(9,w*0.1)); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  function drawScene(){
+    var shx = (S.shake>0) ? Math.sin(S.t*60)*S.shake*6 : 0;
+    ctx.save();
+    ctx.translate(shx, 0);
+    // 已落下的塔
+    for(var i=0;i<S.blocks.length;i++){
+      var b = S.blocks[i];
+      var bottom = blockBottom(i);
+      if(bottom < -blockH || bottom - blockH > H) continue;
+      drawBlock(b.x, b.w, bottom, b.hue, 0);
+    }
+    // 正在移动的方块
+    if(S.moving){
+      var mBottom = blockBottom(S.blocks.length);
+      drawBlock(S.moving.x, S.moving.w, mBottom, S.moving.hue, 0.6);
+    }
+    // 掉落的切块
+    for(var c=0;c<S.chops.length;c++){
+      var cp = S.chops[c];
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, cp.life));
+      ctx.translate(cp.x + cp.w/2, cp.y + cp.h/2);
+      ctx.rotate(cp.rot);
+      var g = ctx.createLinearGradient(0,-cp.h/2,0,cp.h/2);
+      g.addColorStop(0, hsl(cp.hue,70,70)); g.addColorStop(1, hsl(cp.hue,58,52));
+      ctx.fillStyle = g; rr(-cp.w/2, -cp.h/2, cp.w, cp.h, Math.min(7,cp.w*0.08)); ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    // 粒子
+    for(var p=0;p<S.particles.length;p++){
+      var pa=S.particles[p]; ctx.globalAlpha=Math.max(0,Math.min(1,pa.life*1.6));
+      ctx.fillStyle=pa.color; ctx.beginPath(); ctx.arc(pa.x,pa.y,pa.r,0,6.28); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    // perfect 闪光
+    if(S.flash > 0){
+      ctx.save();
+      ctx.globalAlpha = S.flash*0.8;
+      var r0 = 10 + (1-S.flash)*40;
+      var grd = ctx.createRadialGradient(S.flashX, blockBottom(S.blocks.length)-blockH*0.5, 0, S.flashX, blockBottom(S.blocks.length)-blockH*0.5, r0);
+      grd.addColorStop(0,'rgba(255,255,255,0.9)'); grd.addColorStop(1,'rgba(255,255,255,0)');
+      ctx.fillStyle = grd;
+      ctx.beginPath(); ctx.arc(S.flashX, blockBottom(S.blocks.length)-blockH*0.5, r0, 0, 6.28); ctx.fill();
+      ctx.restore();
+    }
+    // 飘字
+    ctx.textAlign='center'; ctx.font='700 '+Math.max(15,Math.min(24,W*0.04))+'px sans-serif';
+    for(var q=0;q<S.floaters.length;q++){
+      var fl=S.floaters[q]; ctx.globalAlpha=Math.max(0,Math.min(1,fl.life));
+      ctx.fillStyle=fl.color; ctx.fillText(fl.text, fl.x, fl.y);
+    }
+    ctx.globalAlpha=1;
+  }
+  function drawHUD(){
+    if(S.mode==='enter') return;
+    ctx.textAlign='left';
+    ctx.fillStyle='#234150'; ctx.font='800 '+Math.max(22,Math.min(38,W*0.06))+'px sans-serif';
+    ctx.fillText('高度 '+S.height, 18, 44);
+    ctx.font='600 '+Math.max(12,Math.min(17,W*0.028))+'px sans-serif';
+    ctx.fillStyle='rgba(35,65,80,0.8)';
+    ctx.fillText('最佳 '+S.best, 18, 68);
+    // 命（圆点）
+    var cx = W/2, cy = 30, gap = 22;
+    for(var i=0;i<3;i++){
+      ctx.beginPath(); ctx.arc(cx - gap + i*gap, cy, 7, 0, 6.28);
+      ctx.fillStyle = (i < S.lives) ? '#e8654f' : 'rgba(35,65,80,0.22)';
+      ctx.fill();
+    }
+    // 连击
+    if(S.combo > 1){
+      ctx.textAlign='center';
+      ctx.fillStyle='#1f8f7e'; ctx.font='800 '+Math.max(16,Math.min(26,W*0.042))+'px sans-serif';
+      ctx.fillText('稳！连击 x'+S.combo, W/2, 64);
+    }
+  }
+  function drawOver(){
+    ctx.fillStyle='rgba(40,70,85,0.66)'; ctx.fillRect(0,0,W,H);
+    ctx.textAlign='center';
+    ctx.fillStyle='#ffffff'; ctx.font='700 '+Math.max(26,Math.min(46,W*0.07))+'px sans-serif';
+    ctx.fillText('这一叠，到第 '+S.height+' 层', W/2, H*0.34);
+    ctx.font='700 '+Math.max(30,Math.min(54,W*0.085))+'px sans-serif';
+    ctx.fillStyle='#ffd98a';
+    ctx.fillText('最佳 '+S.best, W/2, H*0.46);
+    ctx.font='600 '+Math.max(15,Math.min(22,W*0.034))+'px sans-serif';
+    ctx.fillStyle='#ffffff';
+    var tip = (S.height >= S.best && S.height > 0) ? '新纪录！稳住不易' : '每一层都算数。稳一点，就高一点。';
+    ctx.fillText(tip, W/2, H*0.53);
+    ctx.fillStyle='#ffe9b0'; ctx.font='700 '+Math.max(15,Math.min(22,W*0.036))+'px sans-serif';
+    ctx.fillText('点击任意处 · 再来一次', W/2, H*0.63);
+  }
+  function draw(){
+    ctx.fillStyle='#bfe0e8'; ctx.fillRect(0,0,W,H);  // 硬清屏
+    drawBg();
+    if(S.blocks.length) drawScene();
+    drawHUD();
+    if(S.mode==='over') drawOver();
+  }
+
+  // ===== 输入（单绑定 + 70ms 防抖）=====
+  function onDown(e){
+    var t = (typeof performance!=='undefined' && performance.now) ? performance.now() : 0;
+    if(t - lastDownT < 70) return;       // 防抖
+    lastDownT = t;
+    if(e.clientX!=null){ mx=e.clientX; my=e.clientY; }
+    if(!started){
+      started = true; initAudio();
+      mask.classList.add('hide');
+      setTimeout(function(){ mask.style.pointerEvents='none'; }, 640); // 关键同步
+      startGame();
+      return;
+    }
+    if(S.mode==='over'){ startGame(); return; }
+    if(S.mode==='play'){ drop(); }
+  }
+  function onMove(e){
+    if(e.clientX!=null){ mx=e.clientX; my=e.clientY; }
+  }
+  function onKey(e){
+    if(e.key===' '||e.key==='ArrowUp'||e.key==='Enter'){
+      e.preventDefault();
+      if(!started){ started=true; initAudio(); mask.classList.add('hide'); setTimeout(function(){mask.style.pointerEvents='none';},640); startGame(); return; }
+      if(S.mode==='over'){ startGame(); return; }
+      if(S.mode==='play'){ drop(); }
+    }
+  }
+  cv.addEventListener('pointerdown', onDown);
+  cv.addEventListener('pointermove', onMove);
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
+  soundBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    muted = !muted;
+    soundBtn.textContent = muted ? '声音：关' : '声音：开';
+    if(!muted) initAudio();
+  });
+
+  // ===== 主循环（测试时 requestAnimationFrame 为 no-op，手动驱动）=====
+  var last = (typeof performance!=='undefined' && performance.now) ? performance.now() : 0;
+  function loop(t){
+    var dt = Math.min(0.05, ((t-last)/1000) || 0); last = t;
+    update(dt); draw();
+    if(typeof requestAnimationFrame!=='undefined') requestAnimationFrame(loop);
+  }
+
+  // ===== 启动 =====
+  resize();
+  S = freshState();
+  // 在遮罩后先放一个静止的底座，画面不空
+  S.blocks = [ {x: baseX, w: baseW, hue: 200} ];
+
+  // 探针：必须用 getter，否则 restart 后拿不到新 S
+  window.__G = {
+    get S(){ return S; },
+    startGame: startGame, update: update, draw: draw, resize: resize, drop: drop,
+    initAudio: initAudio, layout: layout,
+    setMuted: function(v){ muted=v; },
+    get started(){ return started; }
+  };
+
+  if(typeof requestAnimationFrame!=='undefined') requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

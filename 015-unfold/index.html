@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>纸 · 舒展</title>
+<style>
+  :root{ --ink:#6a5f4e; }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{width:100%;height:100%;overflow:hidden;background:#cabfa6;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  #c{display:block;width:100vw;height:100vh;}
+  .ui{position:fixed;color:var(--ink);pointer-events:none;font-weight:300;letter-spacing:.08em;}
+  #hud{top:max(18px,env(safe-area-inset-top));left:0;right:0;text-align:center;
+       font-size:13px;opacity:.55;transition:opacity 1.2s;}
+  #poem{left:0;right:0;bottom:14%;text-align:center;font-size:16px;line-height:2;
+        opacity:0;transition:opacity 3s ease;padding:0 24px;color:#7a5a3a;}
+  #poem span{display:block}
+  #hint{left:0;right:0;bottom:max(26px,env(safe-area-inset-bottom));text-align:center;
+        font-size:12.5px;opacity:.42;transition:opacity 1.6s;padding:0 30px;line-height:1.9;}
+  #snd{position:fixed;right:16px;top:max(16px,env(safe-area-inset-top));
+       width:38px;height:38px;border-radius:50%;border:none;cursor:pointer;
+       background:rgba(255,252,244,.35);color:#7a6b52;font-size:15px;
+       display:flex;align-items:center;justify-content:center;
+       backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);opacity:.5;transition:opacity .4s;}
+  #snd:hover{opacity:.85;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="ui">已抚平 · 0%</div>
+<div id="poem" class="ui"><span>揉皱过的，也能重新展开。</span><span>原谅自己，就是把心慢慢抚平。</span></div>
+<div id="hint" class="ui">用指尖，轻轻抚过那些揉皱的地方</div>
+<button id="snd" aria-label="声音">🔈</button>
+<script>
+(function(){
+  "use strict";
+  var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  var hudEl=document.getElementById('hud'), poemEl=document.getElementById('poem'),
+      hintEl=document.getElementById('hint'), sndEl=document.getElementById('snd');
+  var W=0,H=0,DPR=1;
+
+  // rgba/rgb helper —— 所有颜色一律走它拼接，规避历史 addColorStop 逗号错位黑屏教训
+  function rgba(r,g,b,a){ return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a)+')'; }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function rnd(a,b){ return a+Math.random()*(b-a); }
+
+  var paper, grain;          // 离屏：纸底 + 颗粒
+  var warm;                  // 离屏：抚平后累积的暖光池（低分辨率）
+  var creases=[];            // 褶皱线
+  var motes=[];              // 上浮的暖尘
+  var ripples=[];            // 抚过处的柔涟漪
+  var rect={x:0,y:0,w:0,h:0};// 纸张区域
+  var totalDepth=1, progress=0, progShown=0;
+  var pt={x:-999,y:-999,down:false,px:-999,py:-999};
+  var poemShown=false, tPrev=0;
+
+  function buildPaper(){
+    // 纸底（暖奶白，带极淡径向柔光）
+    paper=document.createElement('canvas'); paper.width=Math.max(2,rect.w|0); paper.height=Math.max(2,rect.h|0);
+    var p=paper.getContext('2d'), w=paper.width, h=paper.height;
+    var g=p.createLinearGradient(0,0,0,h);
+    g.addColorStop(0, rgba(247,240,225,1));
+    g.addColorStop(0.5, rgba(243,234,216,1));
+    g.addColorStop(1, rgba(236,225,203,1));
+    p.fillStyle=g; p.fillRect(0,0,w,h);
+    // 大块柔和的旧折痕阴影（大揉皱的暗面/亮面），营造立体皱感
+    var i,rg;
+    for(i=0;i<14;i++){
+      var cx=rnd(0,w), cy=rnd(0,h), rr=rnd(w*0.12,w*0.34);
+      rg=p.createRadialGradient(cx,cy,0,cx,cy,rr);
+      var dark=Math.random()<0.5;
+      if(dark){ rg.addColorStop(0, rgba(120,104,78,0.10)); rg.addColorStop(1, rgba(120,104,78,0)); }
+      else    { rg.addColorStop(0, rgba(255,252,242,0.16)); rg.addColorStop(1, rgba(255,252,242,0)); }
+      p.fillStyle=rg; p.beginPath(); p.arc(cx,cy,rr,0,Math.PI*2); p.fill();
+    }
+    // 极淡纤维颗粒
+    grain=document.createElement('canvas'); grain.width=paper.width; grain.height=paper.height;
+    var gg=grain.getContext('2d'), n=Math.floor(w*h/900);
+    for(i=0;i<n;i++){
+      var x=rnd(0,w), y=rnd(0,h), a=rnd(0.02,0.06);
+      gg.fillStyle= Math.random()<0.5? rgba(150,135,105,a): rgba(255,250,238,a);
+      gg.fillRect(x,y,1,1);
+    }
+  }
+
+  function buildCreases(){
+    creases.length=0;
+    var area=rect.w*rect.h;
+    var count=clamp(Math.round(area/9000), 46, 120);
+    totalDepth=0;
+    for(var i=0;i<count;i++){
+      // 每条褶皱是一段轻微折的折线（2~3 节点）
+      var x0=rnd(rect.x+rect.w*0.04, rect.x+rect.w*0.96);
+      var y0=rnd(rect.y+rect.h*0.04, rect.y+rect.h*0.96);
+      var ang=rnd(0,Math.PI*2);
+      var len=rnd(Math.min(rect.w,rect.h)*0.10, Math.min(rect.w,rect.h)*0.30);
+      var seg=Math.random()<0.5?2:3, pts=[{x:x0,y:y0}], a=ang;
+      for(var s=0;s<seg;s++){
+        a+=rnd(-0.5,0.5);
+        var nx=pts[pts.length-1].x+Math.cos(a)*(len/seg);
+        var ny=pts[pts.length-1].y+Math.sin(a)*(len/seg);
+        pts.push({x:clamp(nx,rect.x,rect.x+rect.w), y:clamp(ny,rect.y,rect.y+rect.h)});
+      }
+      var depth=rnd(0.45,1);
+      totalDepth+=depth;
+      // 法线（用首末方向）
+      var dx=pts[pts.length-1].x-pts[0].x, dy=pts[pts.length-1].y-pts[0].y;
+      var dl=Math.hypot(dx,dy)||1;
+      creases.push({pts:pts, depth:depth, max:depth, nx:-dy/dl, ny:dx/dl, w:rnd(1.4,3.0)});
+    }
+    if(totalDepth<=0) totalDepth=1;
+  }
+
+  function buildWarm(){
+    warm=document.createElement('canvas');
+    warm.width=Math.max(2,(rect.w*0.4)|0); warm.height=Math.max(2,(rect.h*0.4)|0);
+  }
+
+  function layout(){
+    var m=Math.min(W,H)*0.06;
+    var maxW=W-m*2, maxH=H-m*2;
+    // 纸张接近全屏，留温柔白边
+    rect.w=maxW; rect.h=maxH; rect.x=(W-rect.w)/2; rect.y=(H-rect.h)/2;
+    buildPaper(); buildCreases(); buildWarm();
+    progress=0; progShown=0; poemShown=false;
+    poemEl.style.opacity=0;
+  }
+
+  function resize(){
+    DPR=Math.min(window.devicePixelRatio||1, 2);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.max(1,W*DPR); cv.height=Math.max(1,H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layout();
+  }
+
+  // 点到线段距离
+  function segDist(px,py,ax,ay,bx,by){
+    var dx=bx-ax, dy=by-ay, l2=dx*dx+dy*dy;
+    var t = l2>0 ? ((px-ax)*dx+(py-ay)*dy)/l2 : 0;
+    t=clamp(t,0,1);
+    var cx=ax+dx*t, cy=ay+dy*t;
+    return Math.hypot(px-cx,py-cy);
+  }
+
+  function stampWarm(x,y,r,strength){
+    var wc=warm.getContext('2d');
+    var sx=(x-rect.x)/rect.w*warm.width, sy=(y-rect.y)/rect.h*warm.height;
+    var sr=r/rect.w*warm.width;
+    var g=wc.createRadialGradient(sx,sy,0,sx,sy,sr);
+    g.addColorStop(0, rgba(255,214,150, 0.16*strength));
+    g.addColorStop(1, rgba(255,214,150, 0));
+    wc.globalCompositeOperation='lighter';
+    wc.fillStyle=g; wc.beginPath(); wc.arc(sx,sy,sr,0,Math.PI*2); wc.fill();
+    wc.globalCompositeOperation='source-over';
+  }
+
+  function smoothAt(x,y){
+    var R=Math.min(W,H)*0.11;
+    var soothed=0, i, c, d;
+    for(i=0;i<creases.length;i++){
+      c=creases[i]; if(c.depth<=0.001) continue;
+      // 该褶皱到指针的最近距离
+      var best=1e9;
+      for(var s=0;s<c.pts.length-1;s++){
+        d=segDist(x,y,c.pts[s].x,c.pts[s].y,c.pts[s+1].x,c.pts[s+1].y);
+        if(d<best) best=d;
+      }
+      if(best<R){
+        var f=(1-best/R);
+        var dec=c.depth*Math.min(0.5, f*0.16);
+        c.depth=Math.max(0, c.depth-dec);
+        soothed+=dec;
+      }
+    }
+    stampWarm(x,y,R*1.15, 0.7+Math.random()*0.4);
+    ripples.push({x:x,y:y,r:R*0.35,mr:R*1.25,a:0.5});
+    if(soothed>0.02 && Math.random()<0.5){
+      motes.push({x:x+rnd(-14,14),y:y+rnd(-8,8),vy:rnd(-0.35,-0.14),
+                  a:rnd(0.25,0.5),r:rnd(1.2,2.6),life:1});
+    }
+    if(soothed>0.03) chime();
+    recompute();
+  }
+
+  function recompute(){
+    var cur=0; for(var i=0;i<creases.length;i++) cur+=creases[i].depth;
+    progress=clamp(1-cur/totalDepth,0,1);
+  }
+
+  // ---------- 绘制 ----------
+  function draw(){
+    // 背景暖色随进度加深（冷奶白 → 暖琥珀晕）
+    var bg=ctx.createLinearGradient(0,0,0,H);
+    var t=progShown;
+    bg.addColorStop(0, rgba(lerp(202,224,t),lerp(191,196,t),lerp(166,150,t),1));
+    bg.addColorStop(1, rgba(lerp(188,214,t),lerp(178,176,t),lerp(150,128,t),1));
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+    // 纸张投影
+    ctx.save();
+    ctx.shadowColor=rgba(60,48,30,0.28); ctx.shadowBlur=Math.min(W,H)*0.05;
+    ctx.shadowOffsetY=Math.min(W,H)*0.012;
+    ctx.fillStyle=rgba(240,230,210,1);
+    roundRect(rect.x,rect.y,rect.w,rect.h,Math.min(W,H)*0.02); ctx.fill();
+    ctx.restore();
+
+    // 裁剪到纸内
+    ctx.save();
+    roundRect(rect.x,rect.y,rect.w,rect.h,Math.min(W,H)*0.02); ctx.clip();
+
+    // 纸底 + 颗粒
+    ctx.drawImage(paper,rect.x,rect.y,rect.w,rect.h);
+    ctx.globalAlpha=0.6; ctx.drawImage(grain,rect.x,rect.y,rect.w,rect.h); ctx.globalAlpha=1;
+
+    // 藏字：抚平到一定程度浮现（原谅的话，像早就写在纸上）
+    var wt=clamp((progShown-0.18)/0.6,0,1);
+    if(wt>0){
+      ctx.save();
+      ctx.globalAlpha=wt*0.5;
+      ctx.fillStyle=rgba(150,110,66,1);
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      var fs=Math.min(W,H)*0.055;
+      ctx.font='300 '+fs+'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText('你已经', W/2, H/2-fs*0.75);
+      ctx.fillText('做得够好了', W/2, H/2+fs*0.75);
+      ctx.restore();
+    }
+
+    // 褶皱：每条画暗谷 + 亮脊（随 depth 淡出）
+    for(var i=0;i<creases.length;i++){
+      var c=creases[i]; if(c.depth<=0.01) continue;
+      var off=c.w*0.9, dth=c.depth;
+      // 暗谷
+      ctx.beginPath();
+      strokePolyline(c.pts, c.nx*off, c.ny*off);
+      ctx.strokeStyle=rgba(96,80,54, 0.20*dth); ctx.lineWidth=c.w*1.6;
+      ctx.lineCap='round'; ctx.lineJoin='round'; ctx.stroke();
+      // 亮脊
+      ctx.beginPath();
+      strokePolyline(c.pts, -c.nx*off, -c.ny*off);
+      ctx.strokeStyle=rgba(255,251,240, 0.55*dth); ctx.lineWidth=c.w*1.1;
+      ctx.stroke();
+    }
+
+    // 暖光池（抚平留下的温暖）
+    ctx.globalCompositeOperation='lighter';
+    ctx.globalAlpha=0.9;
+    ctx.drawImage(warm,rect.x,rect.y,rect.w,rect.h);
+    ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
+
+    // 涟漪
+    for(i=0;i<ripples.length;i++){
+      var rp=ripples[i];
+      ctx.beginPath(); ctx.arc(rp.x,rp.y,rp.r,0,Math.PI*2);
+      ctx.strokeStyle=rgba(255,224,168, rp.a*0.6); ctx.lineWidth=1.4; ctx.stroke();
+    }
+    // 暖尘
+    for(i=0;i<motes.length;i++){
+      var mo=motes[i];
+      ctx.beginPath(); ctx.arc(mo.x,mo.y,mo.r,0,Math.PI*2);
+      ctx.fillStyle=rgba(255,226,170, mo.a*mo.life); ctx.fill();
+    }
+
+    ctx.restore();
+
+    // 指尖柔光
+    if(pt.x>-500){
+      var gr=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,Math.min(W,H)*0.09);
+      gr.addColorStop(0, rgba(255,236,196, pt.down?0.22:0.10));
+      gr.addColorStop(1, rgba(255,236,196,0));
+      ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(pt.x,pt.y,Math.min(W,H)*0.09,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  function strokePolyline(pts,ox,oy){
+    ctx.moveTo(pts[0].x+ox,pts[0].y+oy);
+    for(var i=1;i<pts.length;i++) ctx.lineTo(pts[i].x+ox,pts[i].y+oy);
+  }
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+
+  // ---------- 更新 ----------
+  function update(dt){
+    progShown += (progress-progShown)*Math.min(1,dt*2.2);
+    // 涟漪
+    for(var i=ripples.length-1;i>=0;i--){
+      var rp=ripples[i]; rp.r += (rp.mr-rp.r)*Math.min(1,dt*3); rp.a-=dt*0.9;
+      if(rp.a<=0) ripples.splice(i,1);
+    }
+    // 暖尘
+    for(i=motes.length-1;i>=0;i--){
+      var mo=motes[i]; mo.y+=mo.vy; mo.x+=Math.sin(mo.y*0.05)*0.15; mo.life-=dt*0.35;
+      if(mo.life<=0) motes.splice(i,1);
+    }
+    // 偶发漂浮暖尘（只是看着也有微动）
+    if(progress>0.05 && Math.random()<0.02 && motes.length<40){
+      motes.push({x:rnd(rect.x,rect.x+rect.w),y:rect.y+rect.h*rnd(0.4,0.95),
+                  vy:rnd(-0.3,-0.12),a:rnd(0.12,0.28),r:rnd(1,2),life:1});
+    }
+    // HUD
+    var pct=Math.round(progShown*100);
+    hudEl.textContent='已抚平 · '+pct+'%';
+    if(progShown>0.06) hintEl.style.opacity=0;
+    // 藏诗
+    if(!poemShown && progress>=0.82){ poemShown=true; poemEl.style.opacity=1; chord(); }
+  }
+
+  function frame(ts){
+    if(!tPrev) tPrev=ts;
+    var dt=Math.min(0.05,(ts-tPrev)/1000); tPrev=ts;
+    update(dt); draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- 交互 ----------
+  function pos(e){
+    var t=e.touches?e.touches[0]:e;
+    return {x:t.clientX, y:t.clientY};
+  }
+  function inPaper(x,y){ return x>=rect.x&&x<=rect.x+rect.w&&y>=rect.y&&y<=rect.y+rect.h; }
+  function down(e){ var p=pos(e); pt.down=true; pt.x=p.x; pt.y=p.y; pt.px=p.x; pt.py=p.y;
+    if(inPaper(p.x,p.y)) smoothAt(p.x,p.y); e.preventDefault(); }
+  function move(e){ var p=pos(e); pt.x=p.x; pt.y=p.y;
+    if(pt.down && inPaper(p.x,p.y)){
+      // 沿移动路径补点，抚拭更连贯
+      var d=Math.hypot(p.x-pt.px,p.y-pt.py), step=Math.min(W,H)*0.05;
+      if(d>step){ var n=Math.floor(d/step);
+        for(var k=1;k<=n;k++) smoothAt(lerp(pt.px,p.x,k/n),lerp(pt.py,p.y,k/n));
+      } else smoothAt(p.x,p.y);
+      pt.px=p.x; pt.py=p.y;
+    }
+    e.preventDefault();
+  }
+  function up(){ pt.down=false; }
+
+  cv.addEventListener('pointerdown',down,{passive:false});
+  cv.addEventListener('pointermove',move,{passive:false});
+  window.addEventListener('pointerup',up,{passive:false});
+  cv.addEventListener('pointerleave',function(){ pt.x=-999; pt.y=-999; });
+
+  // ---------- 声音（懒加载，默认静音）----------
+  var actx=null, muted=true;
+  var scale=[523.25,587.33,659.25,783.99,880.0];
+  function ensure(){ if(!actx){ try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; } } }
+  function chime(){
+    if(muted||!actx) return;
+    if(actx.state==='suspended') actx.resume();
+    var now=actx.currentTime, f=scale[(Math.random()*scale.length)|0];
+    var o=actx.createOscillator(), g=actx.createGain(), lp=actx.createBiquadFilter();
+    lp.type='lowpass'; lp.frequency.value=1600;
+    o.type='sine'; o.frequency.value=f;
+    o.connect(lp); lp.connect(g); g.connect(actx.destination);
+    g.gain.setValueAtTime(0,now);
+    g.gain.linearRampToValueAtTime(0.05,now+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001,now+1.1);
+    o.start(now); o.stop(now+1.2);
+  }
+  function chord(){
+    if(muted||!actx) return;
+    if(actx.state==='suspended') actx.resume();
+    [523.25,659.25,783.99].forEach(function(f,i){
+      var now=actx.currentTime+i*0.14;
+      var o=actx.createOscillator(), g=actx.createGain();
+      o.type='sine'; o.frequency.value=f; o.connect(g); g.connect(actx.destination);
+      g.gain.setValueAtTime(0,now);
+      g.gain.linearRampToValueAtTime(0.045,now+0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001,now+1.8);
+      o.start(now); o.stop(now+2);
+    });
+  }
+  sndEl.addEventListener('click',function(){
+    muted=!muted; ensure();
+    if(!muted && actx && actx.state==='suspended') actx.resume();
+    sndEl.textContent=muted?'🔈':'🔊'; sndEl.blur();
+  });
+
+  window.addEventListener('resize',resize,{passive:true});
+  window.addEventListener('orientationchange',function(){ setTimeout(resize,200); });
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

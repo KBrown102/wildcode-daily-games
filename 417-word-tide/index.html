@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>字潮 · Word Tide</title>
+<style>
+  :root{
+    --bg0:#060a16; --bg1:#0b1226; --cyan:#38e8ff; --mag:#ff4dd8;
+    --danger:#ff4d6d; --ok:#5dffa0; --ink:#cfe6ff; --dim:#7c93b8;
+    --line:rgba(56,232,255,.22); --glass:rgba(20,34,60,.55);
+    --mono:ui-monospace,"SFMono-Regular","Courier New",monospace;
+    --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--bg0);
+    font-family:var(--sans);color:var(--ink);user-select:none;-webkit-user-select:none;}
+  /* ---- background: moving grid + scanlines ---- */
+  #bg{position:fixed;inset:0;z-index:0;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(56,232,255,.10), transparent 60%),
+      radial-gradient(120% 90% at 50% 100%, rgba(255,77,216,.10), transparent 60%),
+      linear-gradient(180deg,var(--bg1),var(--bg0));}
+  #bg::before{content:"";position:absolute;inset:-50%;
+    background-image:linear-gradient(var(--line) 1px,transparent 1px),
+                     linear-gradient(90deg,var(--line) 1px,transparent 1px);
+    background-size:46px 46px;opacity:.20;
+    transform:perspective(420px) rotateX(58deg) translateY(0);
+    animation:drift 14s linear infinite;}
+  @keyframes drift{from{background-position:0 0;}to{background-position:0 46px;}}
+  #bg::after{content:"";position:absolute;inset:0;pointer-events:none;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);
+    mix-blend-mode:overlay;opacity:.5;}
+  /* ---- HUD ---- */
+  #hud{position:fixed;top:0;left:0;right:0;z-index:6;height:62px;
+    display:flex;align-items:center;gap:10px;padding:0 14px;
+    background:linear-gradient(180deg,rgba(8,14,28,.82),rgba(8,14,28,.25));
+    border-bottom:1px solid var(--line);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+  .stat{display:flex;flex-direction:column;line-height:1.05;}
+  .stat .k{font-size:9px;letter-spacing:2px;color:var(--dim);font-family:var(--mono);}
+  .stat .v{font-size:19px;font-weight:700;font-family:var(--mono);color:#fff;text-shadow:0 0 10px rgba(56,232,255,.55);}
+  #scoreBox .v{color:var(--cyan);}
+  #chainBox .v{color:var(--mag);}
+  #hud .spacer{flex:1;}
+  #timeWrap{width:120px;height:10px;border-radius:7px;background:rgba(255,255,255,.10);
+    border:1px solid var(--line);overflow:hidden;}
+  #timeFill{height:100%;width:100%;background:linear-gradient(90deg,var(--cyan),var(--mag));
+    transition:width .12s linear;}
+  #muteBtn{cursor:pointer;font-size:12px;color:var(--dim);border:1px solid var(--line);
+    background:var(--glass);border-radius:9px;padding:5px 9px;font-family:var(--mono);}
+  /* ---- stage ---- */
+  #stage{position:fixed;inset:62px 0 0 0;z-index:4;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;padding:14px;gap:14px;}
+  #currentWrap{text-align:center;}
+  #current{font-size:clamp(30px,8vw,60px);font-weight:800;letter-spacing:6px;
+    color:#eaf6ff;text-shadow:0 0 18px rgba(56,232,255,.45);}
+  #current .mag{color:var(--mag);text-shadow:0 0 22px rgba(255,77,216,.75);}
+  #reqLabel{margin-top:6px;font-size:13px;letter-spacing:2px;color:var(--dim);font-family:var(--mono);}
+  #reqLabel b{color:var(--mag);font-size:20px;text-shadow:0 0 14px rgba(255,77,216,.7);}
+  #chainFlash{height:22px;font-size:14px;color:var(--ok);font-family:var(--mono);opacity:0;transition:opacity .2s;}
+  /* ---- tray ---- */
+  #tray{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:min(560px,94vw);}
+  @media(min-width:680px){#tray{grid-template-columns:repeat(4,minmax(0,1fr));}}
+  .card{position:relative;cursor:pointer;padding:18px 8px;border-radius:14px;
+    background:var(--glass);border:1px solid var(--line);
+    text-align:center;font-size:clamp(18px,4.6vw,24px);font-weight:700;letter-spacing:3px;
+    color:#dff0ff;transition:transform .08s,box-shadow .15s,border-color .15s,background .15s;
+    box-shadow:inset 0 0 18px rgba(56,232,255,.06);}
+  .card .fc{color:var(--cyan);}
+  .card:hover{transform:translateY(-2px);border-color:var(--cyan);box-shadow:0 0 18px rgba(56,232,255,.35);}
+  .card:active{transform:scale(.97);}
+  .card.good{background:rgba(93,255,160,.18);border-color:var(--ok);box-shadow:0 0 22px rgba(93,255,160,.5);}
+  .card.bad{background:rgba(255,77,109,.18);border-color:var(--danger);box-shadow:0 0 22px rgba(255,77,109,.5);animation:shake .25s;}
+  @keyframes shake{0%,100%{transform:translateX(0);}25%{transform:translateX(-6px);}75%{transform:translateX(6px);}}
+  /* ---- overlays ---- */
+  .overlay{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;text-align:center;padding:26px;
+    background:radial-gradient(130% 120% at 50% 35%,rgba(11,18,38,.82),rgba(6,10,22,.95));}
+  .overlay.hidden{display:none;}
+  html.autoshot .overlay{display:none!important;}
+  .title{font-size:clamp(36px,9vw,64px);font-weight:900;letter-spacing:4px;
+    background:linear-gradient(90deg,var(--cyan),var(--mag));-webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 0 30px rgba(56,232,255,.25);}
+  .sub{margin-top:6px;font-size:13px;letter-spacing:3px;color:var(--dim);font-family:var(--mono);}
+  .how{margin-top:18px;font-size:13.5px;line-height:1.9;color:#bcd4f2;max-width:420px;}
+  .how b{color:var(--mag);}
+  .btn{margin-top:22px;cursor:pointer;border:none;border-radius:13px;padding:14px 34px;
+    font-size:17px;font-weight:800;letter-spacing:2px;color:#04121f;font-family:var(--sans);
+    background:linear-gradient(180deg,var(--cyan),#1fb6d6);box-shadow:0 0 26px rgba(56,232,255,.5);}
+  .btn:active{transform:scale(.97);}
+  .statGrid{margin-top:18px;display:grid;grid-template-columns:repeat(3,auto);gap:10px 26px;
+    font-family:var(--mono);}
+  .statGrid .k{font-size:10px;letter-spacing:2px;color:var(--dim);}
+  .statGrid .v{font-size:26px;font-weight:800;color:#fff;}
+  .statGrid .v.c{color:var(--cyan);} .statGrid .v.m{color:var(--mag);} .statGrid .v.o{color:var(--ok);}
+  .best{margin-top:14px;font-size:12px;color:var(--dim);font-family:var(--mono);letter-spacing:1px;}
+  .foot{position:fixed;left:0;right:0;bottom:8px;text-align:center;font-size:10px;color:var(--dim);
+    font-family:var(--mono);letter-spacing:2px;z-index:5;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="bg"></div>
+
+<div id="hud">
+  <div class="stat" id="scoreBox"><span class="k">SCORE</span><span class="v" id="score">0</span></div>
+  <div class="stat" id="chainBox"><span class="k">CHAIN</span><span class="v" id="chain">x1</span></div>
+  <div class="spacer"></div>
+  <div class="stat"><span class="k">TIME</span><div id="timeWrap"><div id="timeFill"></div></div></div>
+  <div id="muteBtn">有声</div>
+</div>
+
+<div id="stage">
+  <div id="chainFlash"></div>
+  <div id="currentWrap"><div id="current">— — — —</div></div>
+  <div id="reqLabel">接龙字 <b id="reqChar">—</b></div>
+  <div id="tray"></div>
+</div>
+
+<div id="start" class="overlay">
+  <div class="title">字潮</div>
+  <div class="sub">WORD TIDE · 成语接龙</div>
+  <div class="how">
+    看上方成语的<b>最后一字</b>（洋红高亮），<br>
+    在下方点第一个字与它<b>相同</b>的成语，连成最长成语链。<br>
+    连对越多倍率越高；点错只断连击、扣 2 秒。<br>
+    60 秒内，看你能接多长。
+  </div>
+  <button class="btn" id="startBtn">开始</button>
+  <div class="best" id="bestStart"></div>
+</div>
+
+<div id="over" class="overlay hidden">
+  <div class="title" style="font-size:clamp(30px,7vw,52px)">时间到</div>
+  <div class="statGrid">
+    <div><div class="k">SCORE</div><div class="v c" id="ovScore">0</div></div>
+    <div><div class="k">最长连击</div><div class="v m" id="ovCombo">0</div></div>
+    <div><div class="k">接对</div><div class="v o" id="ovRight">0</div></div>
+  </div>
+  <div class="best" id="bestOver"></div>
+  <button class="btn" id="againBtn">再来一局</button>
+</div>
+
+<div class="foot">文字 · 霓虹赛博 · 成语诗词</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---------- 成语库（首字=接龙字匹配；尾字驱动下一步） ----------
+  var IDIOMS = [
+    "一心一意","一鸣惊人","一帆风顺","一诺千金","一往情深","一表人才","一言为定","一往无前",
+    "人山人海","人定胜天","人云亦云","人才辈出","人欢马叫","人杰地灵","人声鼎沸",
+    "心安理得","心花怒放","心心相印","心照不宣","心旷神怡","心猿意马",
+    "天罗地网","天衣无缝","天涯海角","天长地久","天高地厚","天经地义","天作之合","天翻地覆",
+    "大公无私","大显身手","大材小用","大快人心","大智若愚","大功告成","大放异彩",
+    "山清水秀","山穷水尽","山盟海誓","山高水长","山崩地裂","山光水色",
+    "水落石出","水深火热","水到渠成","水泄不通","水天一色","水木清华",
+    "风平浪静","风调雨顺","风花雪月","风和日丽","风吹草动","风起云涌","风餐露宿",
+    "日积月累","日理万机","日新月异","日上三竿","日就月将","日下无双",
+    "自食其力","自言自语","自由自在","自不量力","自强不息","自欺欺人","自相矛盾","自食其果",
+    "无影无踪","无忧无虑","无能为力","无独有偶","无价之宝","无微不至","无可奈何","无的放矢",
+    "中流砥柱","中规中矩","中西合璧",
+    "生龙活虎","生机勃勃","生花妙笔","生生不息","生离死别",
+    "行云流水","行尸走肉","行将就木",
+    "上善若水","上下其手","上山下乡","上行下效",
+    "下不为例","下笔成章","下里巴人",
+    "出类拔萃","出神入化","出尔反尔","出口成章","出奇制胜",
+    "入木三分","入乡随俗","入不敷出",
+    "之乎者也","之死靡它",
+    "以身作则","以逸待劳","以一当十","以貌取人","以卵击石",
+    "为所欲为","为非作歹","为期不远","为富不仁",
+    "有口皆碑","有的放矢","有始有终","有声有色","有条不紊","有备无患","有眼无珠",
+    "如鱼得水","如日中天","如火如荼","如愿以偿","如释重负","如花似玉","如雷贯耳",
+    "金玉良缘","金科玉律","金口玉言","金戈铁马","金碧辉煌",
+    "云开雾散","云淡风轻","云蒸霞蔚","云泥之别",
+    "海阔天空","海枯石烂","海纳百川","海誓山盟",
+    "得心应手","得过且过","得意洋洋","得寸进尺",
+    "意气风发","意味深长","意在言外","意气用事",
+    "顺理成章","顺水推舟","顺其自然","顺手牵羊",
+    "成竹在胸","成群结队","成千上万","成人之美","成败得失",
+    "手忙脚乱","手到擒来","手不释卷","手足之情","手舞足蹈",
+    "放任自流","流连忘返","流芳百世","流星赶月","流言蜚语",
+    "世外桃源","世代相传","传宗接代","传为佳话","传道授业",
+    "源远流长","远走高飞","远见卓识",
+    "长驱直入","长袖善舞","长生不老","长歌当哭",
+    "舞文弄墨","墨守成规","规行矩步","规圆矩方",
+    "步步为营","步履蹒跚","步月登云",
+    "营私舞弊","三心二意","全心全意","真心诚意","春风得意","诗情画意","称心如意","称心满意",
+    "画龙点睛","守株待兔","井底之蛙","对牛弹琴","画蛇添足","狐假虎威","亡羊补牢",
+    "胸有成竹","胸无点墨","口若悬河","河清海晏","河东狮吼",
+    "马到成功","功成名就","就事论事","事半功倍","倍道兼程",
+    "程门立雪","雪中送炭","雪上加霜","青梅竹马"
+  ];
+  var head = function(s){return s.charAt(0);};
+  var tail = function(s){return s.charAt(3);};
+  var byHead = {};
+  IDIOMS.forEach(function(s){ (byHead[head(s)] = byHead[head(s)] || []).push(s); });
+  var starters = IDIOMS.filter(function(s){
+    var hs = byHead[tail(s)] || [];
+    return hs.some(function(x){return x!==s;});
+  });
+  function shuffle(a){ for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;} return a; }
+  function pickNext(req, cur){
+    var c = (byHead[req]||[]).filter(function(x){return x!==cur;});
+    if(!c.length) return null;
+    var ext = c.filter(function(x){ var h=byHead[tail(x)]||[]; return h.some(function(y){return y!==x;}); });
+    var pool = ext.length ? ext : c;
+    return pool[Math.floor(Math.random()*pool.length)];
+  }
+
+  // ---------- 状态 ----------
+  var DURATION = 60;
+  var state = { phase:'menu', score:0, combo:0, maxCombo:0, correct:0,
+                timeLeft:DURATION, current:null, reqChar:'—', tray:[], restarts:0 };
+  var timer = null;
+  var SAVE_KEY = 'wordtide_v1';
+  function loadBest(){ try{ return JSON.parse(localStorage.getItem(SAVE_KEY)) || {score:0,combo:0}; }catch(e){ return {score:0,combo:0}; } }
+  function saveBest(b){ try{ localStorage.setItem(SAVE_KEY, JSON.stringify(b)); }catch(e){} }
+  var best = loadBest();
+  var muted = false;
+  try{ muted = localStorage.getItem('wordtide_mute')==='1'; }catch(e){}
+
+  // ---------- 音频 ----------
+  var actx = null;
+  function ac(){ if(!actx){ try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } return actx; }
+  function beep(freq, dur, type, vol){
+    if(muted) return; var a=ac(); if(!a) return;
+    try{
+      var o=a.createOscillator(), g=a.createGain();
+      o.type=type||'sine'; o.frequency.value=freq;
+      g.gain.value=0; o.connect(g); g.connect(a.destination);
+      var t=a.currentTime; g.gain.linearRampToValueAtTime(vol||0.12, t+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.12));
+      o.start(t); o.stop(t+(dur||0.12)+0.02);
+    }catch(e){}
+  }
+  function sndGood(){ beep(520+Math.min(state.combo,12)*40,0.12,'triangle',0.13); }
+  function sndBad(){ beep(150,0.18,'sawtooth',0.10); }
+  function sndOver(){ beep(330,0.18,'sine',0.12); setTimeout(function(){beep(220,0.3,'sine',0.12);},140); }
+
+  // ---------- DOM ----------
+  var $ = function(id){ return document.getElementById(id); };
+  var elScore=$('score'), elChain=$('chain'), elTime=$('timeFill'),
+      elCurrent=$('current'), elReq=$('reqChar'), elTray=$('tray'),
+      elFlash=$('chainFlash'), elMute=$('muteBtn');
+
+  function renderHUD(){
+    elScore.textContent = state.score;
+    elChain.textContent = 'x' + (1 + Math.min(state.combo,20)*0.1).toFixed(1);
+    var pct = Math.max(0, state.timeLeft/DURATION)*100;
+    elTime.style.width = pct + '%';
+    elTime.style.background = state.timeLeft<=10
+      ? 'linear-gradient(90deg,var(--danger),#ff8aa0)'
+      : 'linear-gradient(90deg,var(--cyan),var(--mag))';
+  }
+  function renderCurrent(){
+    var s = state.current || '————';
+    var arr = s.split('');
+    var html = '';
+    for(var i=0;i<arr.length;i++){
+      html += (i===arr.length-1) ? '<span class="mag">'+arr[i]+'</span>' : arr[i];
+    }
+    elCurrent.innerHTML = html;
+    elReq.textContent = state.reqChar;
+  }
+  function renderTray(){
+    elTray.innerHTML = '';
+    state.tray.forEach(function(w){
+      var d = document.createElement('div');
+      d.className = 'card'; d.dataset.w = w;
+      var arr = w.split('');
+      d.innerHTML = '<span class="fc">'+arr[0]+'</span>' + arr.slice(1).join('');
+      d.addEventListener('click', function(){ onTap(w, d); });
+      elTray.appendChild(d);
+    });
+  }
+  function flash(msg, color){
+    elFlash.textContent = msg; elFlash.style.color = color||'var(--ok)';
+    elFlash.style.opacity = 1;
+    clearTimeout(flash._t);
+    flash._t = setTimeout(function(){ elFlash.style.opacity = 0; }, 520);
+  }
+
+  // ---------- 流程 ----------
+  function newChain(isRestart){
+    if(!starters.length) return;
+    state.current = starters[Math.floor(Math.random()*starters.length)];
+    state.reqChar = tail(state.current);
+    if(isRestart) state.restarts++;
+    buildTray();
+    renderCurrent();
+  }
+  function buildTray(){
+    var req = state.reqChar;
+    var valids = (byHead[req]||[]).filter(function(x){return x!==state.current;});
+    if(!valids.length){ newChain(true); return; }
+    var ext = valids.filter(function(x){ var h=byHead[tail(x)]||[]; return h.some(function(y){return y!==x;}); });
+    var pool = ext.length ? ext : valids;
+    shuffle(pool);
+    var nValid = 1 + (Math.random()<0.5?1:0);
+    var showValid = pool.slice(0, nValid);
+    var others = IDIOMS.filter(function(x){ return x.charAt(0)!==req && showValid.indexOf(x)<0 && x!==state.current; });
+    shuffle(others);
+    var distract = others.slice(0, 4 - showValid.length);
+    state.tray = shuffle(showValid.concat(distract));
+    renderTray();
+  }
+  function onTap(word, el){
+    if(state.phase!=='play') return;
+    if(word.charAt(0) === state.reqChar){
+      // correct
+      state.combo++;
+      if(state.combo>state.maxCombo) state.maxCombo = state.combo;
+      state.correct++;
+      var mult = 1 + Math.min(state.combo,20)*0.1;
+      state.score += Math.round(10*mult);
+      if(el){ el.classList.add('good'); }
+      sndGood();
+      if(state.combo>=3 && state.combo%3===0) flash('连击 x'+state.combo+'！', 'var(--mag)');
+      renderHUD();
+      // advance
+      state.current = word;
+      state.reqChar = tail(word);
+      buildTray();
+      renderCurrent();
+    } else {
+      // wrong
+      state.combo = 0;
+      state.timeLeft = Math.max(0, state.timeLeft - 2);
+      if(el){ el.classList.add('bad'); setTimeout(function(){ if(el) el.classList.remove('bad'); },260); }
+      sndBad();
+      flash('接龙字是 '+state.reqChar, 'var(--danger)');
+      renderHUD();
+    }
+  }
+  function tick(){
+    state.timeLeft -= 0.1;
+    if(state.timeLeft<=0){ state.timeLeft=0; renderHUD(); gameOver(); return; }
+    renderHUD();
+  }
+  function startGame(){
+    state.phase='play'; state.score=0; state.combo=0; state.maxCombo=0;
+    state.correct=0; state.timeLeft=DURATION; state.restarts=0;
+    $('start').classList.add('hidden');
+    $('over').classList.add('hidden');
+    newChain(false);
+    renderHUD();
+    if(timer) clearInterval(timer);
+    timer = setInterval(tick, 100);
+  }
+  function gameOver(){
+    state.phase='over';
+    if(timer){ clearInterval(timer); timer=null; }
+    var improved = false;
+    if(state.score>best.score){ best.score=state.score; improved=true; }
+    if(state.maxCombo>best.combo){ best.combo=state.maxCombo; }
+    saveBest(best);
+    $('ovScore').textContent = state.score;
+    $('ovCombo').textContent = state.maxCombo;
+    $('ovRight').textContent = state.correct;
+    $('bestOver').textContent = (improved?'★ 新纪录！ ':'') + '历史最佳 '+best.score+' 分 / 最长连击 x'+best.combo;
+    $('over').classList.remove('hidden');
+    sndOver();
+  }
+
+  // ---------- 绑定 ----------
+  function setMute(m){
+    muted=m; try{ localStorage.setItem('wordtide_mute', m?'1':'0'); }catch(e){}
+    elMute.textContent = m?'静音':'有声';
+  }
+  elMute.addEventListener('click', function(){ setMute(!muted); });
+  setMute(muted);
+  $('startBtn').addEventListener('click', function(){ if(ac()&&actx.state==='suspended'){actx.resume();} startGame(); });
+  $('againBtn').addEventListener('click', function(){ startGame(); });
+  $('bestStart').textContent = '历史最佳 '+best.score+' 分 / 最长连击 x'+best.combo;
+
+  // ---------- 自动截图模式 ----------
+  if(/[?&]auto=1/.test(location.search)){
+    document.documentElement.classList.add('autoshot');
+    // 直接开局并把时间调长，便于截取真实画面
+    startGame();
+    state.timeLeft = DURATION;
+  }
+
+  // ---------- 测试钩子 ----------
+  window.__WT = {
+    state:state, IDIOMS:IDIOMS, starters:starters, byHead:byHead,
+    start:startGame,
+    tap:function(w){ onTap(w, null); },
+    firstValid:function(){ var r=state.reqChar; return (byHead[r]||[]).filter(function(x){return x!==state.current;})[0]||null; },
+    forceOver:gameOver,
+    setTime:function(t){ state.timeLeft=t; renderHUD(); },
+    score:function(){ return state.score; },
+    combo:function(){ return state.combo; }
+  };
+})();
+</script>
+</body>
+</html>

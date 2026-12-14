@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>密语珠 · 猜中四色</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: radial-gradient(120% 100% at 50% 0%, #1b2030 0%, #11141f 60%, #0c0e16 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #wrap {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas { display: block; background: transparent; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script>
+(function () {
+  "use strict";
+
+  // ===== 虚拟画布 =====
+  const W = 480, H = 800;
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  let DPR = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  let scale = 1, offX = 0, offY = 0;
+
+  function resize() {
+    const maxW = Math.min(window.innerWidth, 560);
+    const maxH = window.innerHeight;
+    const s = Math.min(maxW / W, maxH / H);
+    scale = s;
+    const cssW = Math.round(W * s), cssH = Math.round(H * s);
+    DPR = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    canvas.style.width = cssW + "px";
+    canvas.style.height = cssH + "px";
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize(); // 初始化 canvas 尺寸，避免默认 300×150 只显示左上角
+
+  // ===== 配置 =====
+  const COLORS = [
+    { name: "红", c: "#e5484d" },
+    { name: "橙", c: "#f5a623" },
+    { name: "绿", c: "#46a758" },
+    { name: "蓝", c: "#3b82f6" },
+    { name: "紫", c: "#a855f7" },
+    { name: "白", c: "#ece5d8" },
+  ];
+  const NCOL = COLORS.length;
+  const SLOTS = 4;
+  const MAX_ATT = 10;
+
+  // ===== 状态 =====
+  let secret = [];
+  let current = [];
+  let history = []; // {guess:[idx], fb:{black,white}}
+  let attempts = 0;
+  let phase = "play"; // play | win | lose
+  let pop = []; // 落子弹跳动画
+  let flashMsg = "";
+  let flashT = 0;
+  let revealT = 0; // 失败揭晓动画
+
+  const store = {
+    best: null,
+    wins: 0,
+    games: 0,
+    muted: false,
+    load() {
+      try {
+        const raw = localStorage.getItem("mm_best");
+        let b = raw == null ? null : JSON.parse(raw);
+        if (typeof b !== "number" || !isFinite(b) || b < 1 || b > MAX_ATT) {
+          b = null;
+          localStorage.removeItem("mm_best");
+        }
+        this.best = b;
+        this.wins = parseInt(localStorage.getItem("mm_wins") || "0", 10) || 0;
+        this.games = parseInt(localStorage.getItem("mm_games") || "0", 10) || 0;
+        this.muted = localStorage.getItem("mm_muted") === "1";
+      } catch (e) {}
+    },
+    save() {
+      try {
+        localStorage.setItem("mm_best", JSON.stringify(this.best));
+        localStorage.setItem("mm_wins", String(this.wins));
+        localStorage.setItem("mm_games", String(this.games));
+        localStorage.setItem("mm_muted", this.muted ? "1" : "0");
+      } catch (e) {}
+    },
+  };
+  store.load();
+
+  function newSecret() {
+    const pool = COLORS.map((_, i) => i);
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, SLOTS);
+  }
+
+  function scoreGuess(g, s) {
+    let black = 0;
+    const sc = {}, gc = {};
+    for (let i = 0; i < g.length; i++) {
+      if (g[i] === s[i]) black++;
+      sc[s[i]] = (sc[s[i]] || 0) + 1;
+      gc[g[i]] = (gc[g[i]] || 0) + 1;
+    }
+    let common = 0;
+    for (const k in gc) if (sc[k]) common += Math.min(gc[k], sc[k]);
+    const white = common - black;
+    return { black: black, white: white };
+  }
+
+  function newGame() {
+    secret = newSecret();
+    current = [];
+    history = [];
+    attempts = 0;
+    phase = "play";
+    pop = [];
+    flashMsg = "";
+    flashT = 0;
+    revealT = 0;
+    store.games++;
+    store.save();
+  }
+
+  function place(idx) {
+    if (phase !== "play") return;
+    if (current.length >= SLOTS) return;
+    if (current.indexOf(idx) !== -1) return; // 不重复
+    current.push(idx);
+    pop.push({ i: current.length - 1, t: 0 });
+    sfx("place");
+  }
+
+  function removeAt(slotPos) {
+    if (phase !== "play") return;
+    if (slotPos < 0 || slotPos >= current.length) return;
+    current.splice(slotPos, 1);
+    sfx("place");
+  }
+
+  function submit() {
+    if (phase !== "play") return;
+    if (current.length < SLOTS) {
+      flash("先选满四颗");
+      return;
+    }
+    const fb = scoreGuess(current, secret);
+    history.unshift({ guess: current.slice(), fb: fb });
+    attempts++;
+    sfx(fb.black === SLOTS ? "win" : "submit");
+    current = [];
+    if (fb.black === SLOTS) {
+      phase = "win";
+      store.wins++;
+      if (store.best == null || attempts < store.best) store.best = attempts;
+      store.save();
+    } else if (attempts >= MAX_ATT) {
+      phase = "lose";
+      revealT = 0;
+    }
+  }
+
+  function flash(m) {
+    flashMsg = m;
+    flashT = 1.2;
+  }
+
+  // ===== 音效 =====
+  let actx = null;
+  function audio() {
+    if (store.muted) return null;
+    if (!actx) {
+      try { actx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch (e) { return null; }
+    }
+    if (actx.state === "suspended") actx.resume();
+    return actx;
+  }
+  function tone(freq, dur, type, vol) {
+    const a = audio();
+    if (!a) return;
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = type || "sine";
+    o.frequency.value = freq;
+    g.gain.value = 0.0001;
+    o.connect(g); g.connect(a.destination);
+    const t = a.currentTime;
+    g.gain.exponentialRampToValueAtTime(vol || 0.18, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (dur || 0.18));
+    o.start(t); o.stop(t + (dur || 0.18) + 0.02);
+  }
+  function sfx(kind) {
+    if (kind === "place") tone(520, 0.08, "triangle", 0.12);
+    else if (kind === "submit") tone(360, 0.12, "sine", 0.14);
+    else if (kind === "win") {
+      [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.22, "triangle", 0.18), i * 90));
+    } else if (kind === "lose") tone(180, 0.4, "sawtooth", 0.14);
+    else if (kind === "clear") tone(300, 0.06, "sine", 0.1);
+  }
+
+  // ===== 布局 =====
+  function layout() {
+    const slotR = 22;
+    const gap = 18;
+    const totalW = SLOTS * slotR * 2 + (SLOTS - 1) * gap;
+    const startX = (W - totalW) / 2 + slotR;
+    const trayY = 612;
+    const slotPos = [];
+    for (let i = 0; i < SLOTS; i++) slotPos.push({ x: startX + i * (slotR * 2 + gap), y: trayY, r: slotR });
+
+    const palY = 706;
+    const palGap = 14;
+    const palW = NCOL * 52 + (NCOL - 1) * palGap;
+    const palX = (W - palW) / 2 + 26;
+    const palPos = [];
+    for (let i = 0; i < NCOL; i++) palPos.push({ x: palX + i * (52 + palGap), y: palY, r: 26 });
+
+    const btnY = 752, btnH = 40, btnW = 132, btnGap = 12;
+    const totalBW = btnW * 3 + btnGap * 2;
+    const bx = (W - totalBW) / 2;
+    const btns = [
+      { x: bx, y: btnY, w: btnW, h: btnH, label: "提交", act: "submit" },
+      { x: bx + (btnW + btnGap), y: btnY, w: btnW, h: btnH, label: "清空", act: "clear" },
+      { x: bx + (btnW + btnGap) * 2, y: btnY, w: btnW, h: btnH, label: "新局", act: "new" },
+    ];
+
+    // 历史行（最多 MAX_ATT 行，从 tray 上方往上排）
+    const rowH = 38;
+    const histY0 = trayY - 30; // 第一行历史紧贴 tray 上方
+    const histPos = [];
+    for (let r = 0; r < MAX_ATT; r++) {
+      histPos.push({ y: histY0 - r * rowH, x: startX, r: slotR * 0.62 });
+    }
+
+    const muteBtn = { x: W - 46, y: 16, r: 16 };
+
+    return { slotPos, palPos, btns, histPos, muteBtn, trayY };
+  }
+
+  // ===== 绘制 =====
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function peg(x, y, r, color, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.2, x, y, r);
+    g.addColorStop(0, lighten(color, 0.35));
+    g.addColorStop(1, color);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 反馈珠：黑珠(位对)＝黑心加白边，白珠(色对位错)＝和调色盘白珠同色
+  function fbPeg(x, y, r, isBlack) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    if (isBlack) {
+      ctx.fillStyle = "#14161f";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "rgba(255,255,255,0.82)";
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = COLORS[5].c; // 调色盘白珠 #ece5d8
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function lighten(hex, amt) {
+    const n = parseInt(hex.slice(1), 16);
+    let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    r = Math.round(r + (255 - r) * amt);
+    g = Math.round(g + (255 - g) * amt);
+    b = Math.round(b + (255 - b) * amt);
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+
+  function draw(dt) {
+    const L = layout();
+    ctx.clearRect(0, 0, W, H);
+
+    // 顶栏
+    ctx.fillStyle = "#f2f4f8";
+    ctx.font = "600 26px -apple-system, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("密语珠", W / 2, 40);
+
+    ctx.fillStyle = "#8b93a7";
+    ctx.font = "13px -apple-system, system-ui, sans-serif";
+    let stat = "最少破译 " + (store.best == null ? "—" : store.best + " 步") + "   ·   已破 " + store.wins + " 局";
+    ctx.fillText(stat, W / 2, 64);
+
+    // 反馈图例（用真实小圆，避免和文字 ● 混淆）
+    ctx.font = "12px -apple-system, system-ui, sans-serif";
+    ctx.fillStyle = "#9aa3b8";
+    ctx.textAlign = "left";
+    fbPeg(30, 92, 7, true);
+    ctx.fillText("黑珠＝色对且位对", 46, 92);
+    fbPeg(30, 110, 7, false);
+    ctx.fillText("白珠＝色对位错", 46, 110);
+
+    // 静音按钮
+    ctx.save();
+    ctx.strokeStyle = "#6b7385";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(L.muteBtn.x, L.muteBtn.y, L.muteBtn.r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#9aa3b8";
+    ctx.font = "14px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText(store.muted ? "🔇" : "🔊", L.muteBtn.x, L.muteBtn.y + 1);
+    ctx.restore();
+
+    // 历史区底框
+    const histTop = L.histPos[MAX_ATT - 1].y - 26;
+    const histBot = L.histPos[0].y + L.histPos[0].r + 14;
+    ctx.fillStyle = "rgba(255,255,255,0.03)";
+    roundRect(16, histTop, W - 32, histBot - histTop, 14);
+    ctx.fill();
+
+    // 历史行
+    for (let r = 0; r < history.length; r++) {
+      const h = history[r];
+      const p = L.histPos[r];
+      const r2 = p.r;
+      for (let i = 0; i < SLOTS; i++) {
+        const gx = p.x + i * (r2 * 2 + 6);
+        peg(gx, p.y, r2, COLORS[h.guess[i]].c, 1);
+      }
+      // 反馈珠（黑=位对、白=色对位错）
+      const fx = p.x + SLOTS * (r2 * 2 + 6) + 26;
+      let placed = 0;
+      for (let k = 0; k < h.fb.black; k++) {
+        fbPeg(fx + (placed % 2) * 22, p.y - 9 + ((placed / 2) | 0) * 20, 8, true);
+        placed++;
+      }
+      for (let k = 0; k < h.fb.white; k++) {
+        fbPeg(fx + (placed % 2) * 22, p.y - 9 + ((placed / 2) | 0) * 20, 8, false);
+        placed++;
+      }
+      ctx.fillStyle = "#59617a";
+      ctx.font = "12px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText((r + 1) + "", fx + 56, p.y);
+    }
+
+    // 当前答案托盘
+    ctx.fillStyle = "#7b8398";
+    ctx.font = "13px system-ui";
+    ctx.textAlign = "left";
+    ctx.fillText("你的四珠", 24, L.trayY - 34);
+    for (let i = 0; i < SLOTS; i++) {
+      const s = L.slotPos[i];
+      let scalePop = 1;
+      for (const p of pop) if (p.i === i) scalePop = 1 + 0.18 * Math.sin(Math.min(1, p.t) * Math.PI);
+      if (i < current.length) {
+        peg(s.x, s.y, s.r * scalePop, COLORS[current[i]].c, 1);
+      } else {
+        ctx.strokeStyle = "rgba(255,255,255,0.18)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // 调色板
+    for (let i = 0; i < NCOL; i++) {
+      const p = L.palPos[i];
+      peg(p.x, p.y, p.r, COLORS[i].c, 1);
+    }
+
+    // 按钮
+    for (const b of L.btns) {
+      const active = b.act === "submit" ? current.length === SLOTS : true;
+      ctx.fillStyle = b.act === "submit"
+        ? (active ? "#5b8cff" : "rgba(91,140,255,0.32)")
+        : "rgba(255,255,255,0.08)";
+      roundRect(b.x, b.y, b.w, b.h, 10);
+      ctx.fill();
+      ctx.fillStyle = b.act === "submit" && active ? "#fff" : "#c7cde0";
+      ctx.font = "600 16px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2);
+    }
+
+    // 内核短句
+    ctx.fillStyle = "rgba(150,160,185,0.55)";
+    ctx.font = "12px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("有些答案急不得 —— 一珠一珠，慢慢就显了", W / 2, 786);
+
+    // 闪光提示
+    if (flashT > 0) {
+      ctx.fillStyle = "rgba(255,210,120," + Math.min(1, flashT) + ")";
+      ctx.font = "600 16px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(flashMsg, W / 2, L.trayY + 64);
+    }
+
+    // 结算面板
+    if (phase !== "play") drawOver(phase, L);
+  }
+
+  function drawOver(phase, L) {
+    ctx.fillStyle = "rgba(8,10,16,0.78)";
+    ctx.fillRect(0, 0, W, H);
+    const cx = W / 2, cy = 320;
+    ctx.textAlign = "center";
+    ctx.fillStyle = phase === "win" ? "#7ee0a0" : "#ffb27a";
+    ctx.font = "700 34px system-ui";
+    ctx.fillText(phase === "win" ? "破译成功！" : "这次没破译", cx, cy - 40);
+
+    ctx.fillStyle = "#e6eaf4";
+    ctx.font = "16px system-ui";
+    if (phase === "win") {
+      ctx.fillText("用了 " + attempts + " 步", cx, cy);
+      ctx.fillStyle = "#9aa3b8";
+      ctx.fillText("历史最少 " + store.best + " 步", cx, cy + 26);
+    } else {
+      ctx.fillText("正确答案：", cx, cy - 4);
+      const r = 20, gap = 14;
+      const tw = SLOTS * r * 2 + (SLOTS - 1) * gap;
+      let sx = cx - tw / 2 + r;
+      for (let i = 0; i < SLOTS; i++) {
+        peg(sx + i * (r * 2 + gap), cy + 34, r, COLORS[secret[i]].c, 1);
+      }
+      ctx.fillStyle = "#9aa3b8";
+      ctx.fillText("下次一定更近", cx, cy + 80);
+    }
+
+    // 再来一局按钮
+    const bw = 200, bh = 52, bx = cx - bw / 2, by = cy + 120;
+    ctx.fillStyle = "#5b8cff";
+    roundRect(bx, by, bw, bh, 12);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.font = "600 18px system-ui";
+    ctx.fillText("再来一局", cx, by + bh / 2);
+    overBtn = { x: bx, y: by, w: bw, h: bh };
+  }
+
+  let overBtn = null;
+
+  // ===== 输入 =====
+  function toVirtual(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (clientX - rect.left) * (W / rect.width);
+    const y = (clientY - rect.top) * (H / rect.height);
+    return { x, y };
+  }
+
+  function hit(b, x, y) {
+    return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  }
+
+  function onPoint(clientX, clientY) {
+    const { x, y } = toVirtual(clientX, clientY);
+    const L = layout();
+
+    if (phase !== "play") {
+      if (overBtn && hit(overBtn, x, y)) { newGame(); overBtn = null; }
+      return;
+    }
+
+    // 静音
+    const m = L.muteBtn;
+    if (Math.hypot(x - m.x, y - m.y) <= m.r + 4) {
+      store.muted = !store.muted; store.save();
+      if (!store.muted) sfx("place");
+      return;
+    }
+
+    // 调色板
+    for (let i = 0; i < NCOL; i++) {
+      const p = L.palPos[i];
+      if (Math.hypot(x - p.x, y - p.y) <= p.r) { place(i); return; }
+    }
+    // 当前槽（移除）
+    for (let i = 0; i < current.length; i++) {
+      const s = L.slotPos[i];
+      if (Math.hypot(x - s.x, y - s.y) <= s.r) { removeAt(i); return; }
+    }
+    // 按钮
+    for (const b of L.btns) {
+      if (hit(b, x, y)) {
+        if (b.act === "submit") submit();
+        else if (b.act === "clear") { current = []; sfx("clear"); flash("已清空"); }
+        else if (b.act === "new") newGame();
+        return;
+      }
+    }
+  }
+
+  canvas.addEventListener("pointerdown", function (e) {
+    e.preventDefault();
+    if (audio() && actx && actx.state === "suspended") actx.resume();
+    onPoint(e.clientX, e.clientY);
+  });
+
+  window.addEventListener("keydown", function (e) {
+    if (phase !== "play") {
+      if (e.key === "Enter" || e.key === " ") { newGame(); }
+      return;
+    }
+    if (e.key >= "1" && e.key <= String(NCOL)) { place(parseInt(e.key, 10) - 1); }
+    else if (e.key === "Backspace") { if (current.length) removeAt(current.length - 1); }
+    else if (e.key === "Enter") { submit(); }
+    else if (e.key === " ") { submit(); e.preventDefault(); }
+  });
+
+  // ===== 主循环 =====
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    // 动画推进
+    for (let i = pop.length - 1; i >= 0; i--) {
+      pop[i].t += dt * 4;
+      if (pop[i].t >= 1) pop.splice(i, 1);
+    }
+    if (flashT > 0) flashT -= dt;
+    if (phase === "lose") revealT += dt;
+    draw(dt);
+    requestAnimationFrame(loop);
+  }
+
+  newGame();
+  requestAnimationFrame(loop);
+
+  // ===== 测试钩子 =====
+  window.__GAME = {
+    newGame: newGame,
+    setSecret: function (arr) { secret = arr.slice(); current = []; history = []; attempts = 0; phase = "play"; },
+    getSecret: function () { return secret.slice(); },
+    place: place,
+    removeAt: removeAt,
+    submit: submit,
+    setCurrent: function (arr) { current = arr.slice(); },
+    getState: function () { return { phase: phase, attempts: attempts, current: current.slice(), historyLen: history.length, best: store.best, wins: store.wins, games: store.games }; },
+    scoreGuess: scoreGuess,
+    clear: function () { current = []; },
+  };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>回声 · 山那边</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1020;overflow:hidden;
+    font-family:"Songti SC","STSong","Noto Serif SC",ui-serif,Georgia,serif;
+    -webkit-tap-highlight-color:transparent;user-select:none;}
+  #wrap{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair;}
+  .ui{position:fixed;color:rgba(236,226,214,0.66);pointer-events:none;
+    letter-spacing:.04em;font-weight:400;z-index:2;}
+  #title{top:22px;left:24px;font-size:15px;}
+  #title small{display:block;font-size:10.5px;color:rgba(225,212,196,0.40);
+    margin-top:6px;letter-spacing:.18em;font-family:ui-sans-serif,system-ui,sans-serif;}
+  #hint{top:22px;right:24px;font-size:11.5px;color:rgba(225,212,196,0.42);
+    text-align:right;max-width:48vw;line-height:1.75;}
+  #count{bottom:22px;left:24px;font-size:12px;color:rgba(230,220,205,0.58);}
+  #count b{font-weight:400;color:rgba(255,224,176,0.86);font-size:15px;margin:0 4px;}
+  #sound{top:20px;right:22px;font-size:18px;color:rgba(230,220,205,0.50);
+    pointer-events:auto;cursor:pointer;transition:color .4s;}
+  #sound:hover{color:rgba(255,224,176,0.88);}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+</div>
+<div id="title" class="ui">回声 · 山那边<small>YOUR VOICE, GENTLY RETURNED</small></div>
+<div id="hint" class="ui">轻点山谷，发出一声<br>回声会慢慢回到你心里，落下一颗暖光</div>
+<div id="count" class="ui">今夜山谷替你收着的回响<b id="cnum">0</b></div>
+<div id="sound" class="ui">🔇</div>
+<script>
+(function(){
+  "use strict";
+  const canvas=document.getElementById('c');
+  const ctx=canvas.getContext('2d');
+  const cnumEl=document.getElementById('cnum');
+  const soundEl=document.getElementById('sound');
+
+  let W=0,H=0,dpr=1;
+  const rnd=(a,b)=>a+Math.random()*(b-a);
+  const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  const dist=(x1,y1,x2,y2)=>Math.hypot(x2-x1,y2-y1);
+  function rgba(r,g,b,a){return 'rgba('+Math.round(r)+','+Math.round(g)+','+Math.round(b)+','+a.toFixed(3)+')';}
+
+  let farLayer=[],midLayer=[],nearLayer=[],stars=[];
+  let ripples=[],echoes=[],motes=[],floaters=[],flashes=[];
+  let echoCount=0;
+  const figure={x:0,y:0,breath:0,lift:0};
+  let t0=performance.now(), lastNow=t0;
+
+  function resize(){
+    dpr=Math.min(window.devicePixelRatio||1,2);
+    W=window.innerWidth; H=window.innerHeight;
+    canvas.width=Math.round(W*dpr);
+    canvas.height=Math.round(H*dpr);
+    canvas.style.width=W+'px';
+    canvas.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    buildScene();
+  }
+
+  function ridgePoint(base,amp,seed){
+    const steps=11, arr=[];
+    for(let i=0;i<=steps;i++){
+      const x=W*(i/steps);
+      const y=base + Math.sin(i*1.6+seed)*amp*0.5 + Math.sin(i*0.7+seed*2)*amp*0.3 + rnd(-amp*0.25,amp*0.25);
+      arr.push({x:x,y:y});
+    }
+    return arr;
+  }
+
+  function buildScene(){
+    farLayer=ridgePoint(H*0.44,H*0.05,1.3);
+    midLayer=ridgePoint(H*0.58,H*0.07,3.1);
+    nearLayer=ridgePoint(H*0.74,H*0.06,5.7);
+    stars=[];
+    const sn=Math.round(W*H/16000);
+    for(let i=0;i<sn;i++){
+      stars.push({x:rnd(0,W),y:rnd(0,H*0.34),r:rnd(0.4,1.2),ph:rnd(0,6.2832),sp:rnd(0.4,1.3),a:rnd(0.12,0.5)});
+    }
+    figure.x=W*0.5;
+    figure.y=ridgeY(nearLayer,figure.x)-2;
+  }
+
+  function ridgeY(layer,x){
+    if(x<=layer[0].x)return layer[0].y;
+    if(x>=layer[layer.length-1].x)return layer[layer.length-1].y;
+    for(let i=1;i<layer.length;i++){
+      if(x<=layer[i].x){
+        const a=layer[i-1],b=layer[i];
+        const t=(x-a.x)/(b.x-a.x);
+        return lerp(a.y,b.y,t);
+      }
+    }
+    return layer[layer.length-1].y;
+  }
+
+  /* ---- 指针交互 ---- */
+  function pointerPos(e){
+    const rect=canvas.getBoundingClientRect();
+    return {x:(e.clientX!=null?e.clientX:0)-rect.left, y:(e.clientY!=null?e.clientY:0)-rect.top};
+  }
+  let pressing=false, lastSend=0;
+
+  function sendEcho(px,py){
+    figure.lift=1;
+    const fx=clamp(px,0,W);
+    const fy=ridgeY(farLayer,fx);
+    const reach=Math.max(dist(px,py,fx,fy),140);
+    ripples.push({x:px,y:py,r:0,maxR:reach,speed:230,fx:fx,fy:fy,hit:false,fade:1});
+    playSend(py);
+  }
+
+  function onDown(e){
+    if(e&&e.preventDefault)e.preventDefault();
+    ensureAudio();
+    pressing=true;
+    const p=pointerPos(e);
+    sendEcho(p.x,p.y);
+    lastSend=performance.now();
+  }
+  function onMove(e){
+    if(!pressing)return;
+    if(e&&e.preventDefault)e.preventDefault();
+    const now=performance.now();
+    if(now-lastSend>200){
+      lastSend=now;
+      const p=pointerPos(e);
+      sendEcho(p.x,p.y);
+    }
+  }
+  function onUp(){ pressing=false; }
+
+  /* ---- 更新 ---- */
+  function update(dt){
+    figure.breath+=dt;
+    figure.lift=Math.max(0,figure.lift-dt*0.8);
+    for(let i=ripples.length-1;i>=0;i--){
+      const r=ripples[i];
+      if(!r.hit){
+        r.r+=r.speed*dt;
+        if(r.r>=r.maxR){
+          r.hit=true;
+          flashes.push({x:r.fx,y:r.fy,t:0});
+          echoes.push({x:r.x,y:r.y,r:r.maxR,maxR:r.maxR,speed:r.speed*0.72,done:false,alpha:1});
+        }
+      }else{
+        r.fade-=dt*1.4;
+        if(r.fade<=0) ripples.splice(i,1);
+      }
+    }
+    for(let i=echoes.length-1;i>=0;i--){
+      const e=echoes[i];
+      e.r-=e.speed*dt;
+      e.alpha=clamp(e.r/e.maxR,0,1);
+      if(e.r<=3 && !e.done){
+        e.done=true;
+        motes.push({x:e.x,y:e.y,ph:rnd(0,6.2832),born:performance.now(),tw:rnd(0.5,1)});
+        if(Math.random()<0.25) floaters.push({x:e.x,y:e.y,vx:rnd(-6,6),vy:rnd(-14,-6),life:1});
+        echoCount++;
+        cnumEl.textContent=echoCount;
+        playEcho(e.y);
+      }
+      if(e.done) echoes.splice(i,1);
+    }
+    for(let i=flashes.length-1;i>=0;i--){ flashes[i].t+=dt; if(flashes[i].t>1.2) flashes.splice(i,1); }
+    for(let i=floaters.length-1;i>=0;i--){
+      const f=floaters[i];
+      f.x+=f.vx*dt; f.y+=f.vy*dt; f.vy+=4*dt; f.life-=dt*0.5;
+      if(f.life<=0) floaters.splice(i,1);
+    }
+    if(motes.length>140) motes.splice(0,motes.length-140);
+  }
+
+  function drawGlow(x,y,r,a,rgbStr){
+    if(a<=0.01||r<=0)return;
+    const g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,'rgba('+rgbStr+','+a.toFixed(3)+')');
+    g.addColorStop(1,'rgba('+rgbStr+',0)');
+    ctx.fillStyle=g;
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,6.2832);
+    ctx.fill();
+  }
+
+  function drawRidge(layer,color){
+    ctx.beginPath();
+    ctx.moveTo(layer[0].x,layer[0].y);
+    for(let i=1;i<layer.length;i++){
+      const xc=(layer[i-1].x+layer[i].x)/2;
+      const yc=(layer[i-1].y+layer[i].y)/2;
+      ctx.quadraticCurveTo(layer[i-1].x,layer[i-1].y,xc,yc);
+    }
+    ctx.lineTo(layer[layer.length-1].x,layer[layer.length-1].y);
+    ctx.lineTo(W,H);
+    ctx.lineTo(0,H);
+    ctx.closePath();
+    ctx.fillStyle=color;
+    ctx.fill();
+  }
+
+  function drawFigure(){
+    const x=figure.x, baseY=figure.y;
+    const lift=figure.lift;
+    const breathe=Math.sin(figure.breath*1.1)*2;
+    const yo=-breathe - lift*6;
+    ctx.globalCompositeOperation='lighter';
+    const ha=0.10+lift*0.22;
+    drawGlow(x,baseY-14+yo,46,ha,'255,205,150');
+    ctx.globalCompositeOperation='source-over';
+    ctx.fillStyle='#0e0c14';
+    ctx.beginPath();
+    ctx.moveTo(x-9,baseY);
+    ctx.quadraticCurveTo(x-11,baseY-22+yo,x,baseY-26+yo);
+    ctx.quadraticCurveTo(x+11,baseY-22+yo,x+9,baseY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x,baseY-32+yo,5.5,0,6.2832);
+    ctx.fill();
+    ctx.strokeStyle=rgba(255,205,150,0.25+lift*0.4);
+    ctx.lineWidth=1;
+    ctx.beginPath();
+    ctx.arc(x,baseY-32+yo,5.5,Math.PI*1.1,Math.PI*1.9);
+    ctx.stroke();
+  }
+
+  /* ---- 绘制 ---- */
+  function draw(now){
+    const t=(now-t0)/1000;
+    const sky=ctx.createLinearGradient(0,0,0,H);
+    sky.addColorStop(0,'#161d33');
+    sky.addColorStop(0.45,'#39324a');
+    sky.addColorStop(0.72,'#7a5566');
+    sky.addColorStop(1,'#c07a6a');
+    ctx.fillStyle=sky;
+    ctx.fillRect(0,0,W,H);
+
+    ctx.globalCompositeOperation='lighter';
+    for(let i=0;i<stars.length;i++){
+      const s=stars[i];
+      const a=s.a*(0.5+0.5*Math.sin(t*s.sp+s.ph));
+      ctx.globalAlpha=a;
+      ctx.fillStyle='#eef2ff';
+      ctx.beginPath();
+      ctx.arc(s.x,s.y,s.r,0,6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    ctx.globalCompositeOperation='source-over';
+
+    drawRidge(farLayer,'rgba(90,86,120,0.55)');
+    drawRidge(midLayer,'rgba(46,44,66,0.85)');
+    drawRidge(nearLayer,'#17151f');
+
+    const mistY=ridgeY(nearLayer,W*0.5);
+    const mg=ctx.createLinearGradient(0,mistY-30,0,mistY+40);
+    mg.addColorStop(0,rgba(230,222,225,0));
+    mg.addColorStop(0.5,rgba(230,222,225,0.10));
+    mg.addColorStop(1,rgba(230,222,225,0));
+    ctx.fillStyle=mg;
+    ctx.fillRect(0,mistY-30,W,80);
+
+    ctx.globalCompositeOperation='lighter';
+    for(let i=0;i<flashes.length;i++){
+      const f=flashes[i];
+      drawGlow(f.x,f.y,40,(1-f.t/1.2)*0.5,'255,240,210');
+    }
+    for(let i=0;i<motes.length;i++){
+      const m=motes[i];
+      const tp=0.6+0.4*Math.sin(t*1.3+m.ph);
+      drawGlow(m.x,m.y,16+6*tp,m.tw*0.6,'255,214,160');
+      ctx.globalAlpha=clamp(m.tw*0.8*tp,0,1);
+      ctx.fillStyle='#fff0d8';
+      ctx.beginPath();
+      ctx.arc(m.x,m.y,1.6,0,6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    for(let i=0;i<floaters.length;i++){
+      const f=floaters[i];
+      drawGlow(f.x,f.y,10,clamp(f.life,0,1)*0.5,'255,220,180');
+    }
+    ctx.globalCompositeOperation='source-over';
+
+    for(let i=0;i<ripples.length;i++){
+      const r=ripples[i];
+      const baseA=r.hit ? r.fade*0.35 : 0.5*(1-(r.r/r.maxR)*0.4);
+      if(baseA<=0.02)continue;
+      ctx.strokeStyle=rgba(210,225,255,baseA);
+      ctx.lineWidth=1.4;
+      ctx.beginPath();
+      ctx.arc(r.x,r.y,r.r,0,6.2832);
+      ctx.stroke();
+    }
+    for(let i=0;i<echoes.length;i++){
+      const e=echoes[i];
+      const a=clamp(e.alpha,0,1)*0.6;
+      if(a<=0.02)continue;
+      ctx.strokeStyle=rgba(255,210,160,a);
+      ctx.lineWidth=1.6;
+      ctx.beginPath();
+      ctx.arc(e.x,e.y,e.r,0,6.2832);
+      ctx.stroke();
+    }
+
+    drawFigure();
+
+    const wa=Math.min(echoCount*0.004,0.085);
+    if(wa>0.002){
+      const wg=ctx.createRadialGradient(figure.x,figure.y,10,figure.x,figure.y,Math.max(W,H)*0.7);
+      wg.addColorStop(0,rgba(255,200,140,wa));
+      wg.addColorStop(1,rgba(255,200,140,0));
+      ctx.fillStyle=wg;
+      ctx.fillRect(0,0,W,H);
+    }
+  }
+
+  function frame(now){
+    const dt=Math.min((now-lastNow)/1000,0.05);
+    lastNow=now;
+    update(dt);
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+
+  /* ---- 极轻回响（默认静音，无持续嗡鸣） ---- */
+  let actx=null,master=null,soundOn=false;
+  function ensureAudio(){
+    if(actx){ if(actx.state==='suspended')actx.resume(); return; }
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      master=actx.createGain();
+      master.gain.value=0;
+      master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function playSend(py){
+    if(!actx||!soundOn)return;
+    const t=actx.currentTime;
+    const base=300+(1-clamp(py/H,0,1))*260;
+    const o=actx.createOscillator(),g=actx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(base,t);
+    o.frequency.exponentialRampToValueAtTime(base*0.92,t+0.6);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.14,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+1.0);
+  }
+  function playEcho(py){
+    if(!actx||!soundOn)return;
+    const t=actx.currentTime;
+    const base=240+(1-clamp(py/H,0,1))*160;
+    const o=actx.createOscillator(),g=actx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(base,t);
+    o.frequency.exponentialRampToValueAtTime(base*0.85,t+1.0);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.10,t+0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+1.5);
+  }
+  function toggleSound(){
+    ensureAudio();
+    if(!actx)return;
+    soundOn=!soundOn;
+    const t=actx.currentTime;
+    master.gain.cancelScheduledValues(t);
+    master.gain.linearRampToValueAtTime(soundOn?0.55:0.0,t+0.5);
+    soundEl.textContent=soundOn?'🔊':'🔇';
+  }
+  soundEl.addEventListener('click',toggleSound);
+
+  window.addEventListener('resize',resize);
+  canvas.addEventListener('pointerdown',onDown);
+  canvas.addEventListener('pointermove',onMove);
+  window.addEventListener('pointerup',onUp);
+  resize();
+  cnumEl.textContent=0;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

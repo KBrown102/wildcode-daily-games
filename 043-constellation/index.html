@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>缀 · 星图</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#080a18; }
+  #stage { display:block; width:100vw; height:100vh; touch-action:none; }
+  .ui { position:fixed; color:#e8e2f0; font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; user-select:none; pointer-events:none; z-index:5; }
+  #hint { top:5.4%; left:0; right:0; text-align:center; font-size:15px; letter-spacing:.06em;
+          color:rgba(232,226,240,.62); font-weight:300; transition:opacity 1.4s; padding:0 24px; }
+  #count { left:5%; bottom:5.2%; font-size:14px; letter-spacing:.05em; color:rgba(232,226,240,.5); font-weight:300; }
+  #count b { font-weight:400; font-size:19px; color:rgba(255,231,196,.9); margin:0 3px; }
+  #poem { left:0; right:0; bottom:11%; text-align:center; font-size:17px; letter-spacing:.14em;
+          color:rgba(255,236,208,.92); font-weight:300; opacity:0; transition:opacity 3.6s; padding:0 30px; line-height:1.9; }
+  #snd { right:4.6%; top:5%; width:34px; height:34px; border-radius:50%; pointer-events:auto; cursor:pointer;
+         display:flex; align-items:center; justify-content:center; font-size:15px; color:rgba(232,226,240,.42);
+         border:1px solid rgba(232,226,240,.16); background:rgba(255,255,255,.02); transition:color .4s,border-color .4s; z-index:6; }
+  #snd:hover { color:rgba(232,226,240,.8); border-color:rgba(232,226,240,.4); }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="hint" class="ui">夜里有许多散落的光——从一颗，牵一条线到另一颗</div>
+<div id="count" class="ui">连起的日子 · <b>0</b></div>
+<div id="poem" class="ui"></div>
+<div id="snd">♪</div>
+
+<script>
+(function(){
+"use strict";
+const cv = document.getElementById('stage');
+const ctx = cv.getContext('2d');
+const hintEl = document.getElementById('hint');
+const countEl = document.getElementById('count').querySelector('b');
+const poemEl = document.getElementById('poem');
+const sndBtn = document.getElementById('snd');
+
+let W=0,H=0,DPR=1;
+function rgba(r,g,b,a){ return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(+a).toFixed(3)+')'; }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+const rnd=(a,b)=>a+Math.random()*(b-a);
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  buildStars();
+}
+
+// ---------- 星点 ----------
+let stars=[];          // {x,y,r,tw,twp,lit,warm,guide,gi}
+let guideOrder=[];     // 索引序列，构成一条蜿蜒的「你走过的路」
+let links=new Set();   // "i-j" (i<j)
+let lineList=[];       // {a,b,age,glow,seg(是否相邻guide段)}
+let motes=[];
+let shoot=[];          // 流星
+let linkedCount=0, warmth=0, guideDoneShown=false, poemShown=false;
+
+function key(i,j){ return i<j ? i+'-'+j : j+'-'+i; }
+
+function buildStars(){
+  stars=[]; guideOrder=[]; links=new Set(); lineList=[];
+  linkedCount=0; warmth=0; guideDoneShown=false; poemShown=false;
+  motes=[]; shoot=[];
+  poemEl.style.opacity=0; poemEl.textContent='';
+  countEl.textContent='0';
+
+  const pad = Math.min(W,H)*0.12;
+  const top = H*0.14, bot = H*0.80;
+  // 一条从左下蜿蜒到右上的柔和路径（你走过的弯路）
+  const N = 11;
+  for(let i=0;i<N;i++){
+    const t=i/(N-1);
+    const bx = lerp(pad, W-pad, t);
+    const by = lerp(bot, top, t) + Math.sin(t*Math.PI*2.4)* (H*0.11) + rnd(-14,14);
+    stars.push({ x:bx, y:clamp(by,top,bot), r:rnd(2.2,3.2), tw:rnd(0.4,1), twp:rnd(0,6.28),
+                 lit:0, warm:0, guide:true, gi:i });
+    guideOrder.push(stars.length-1);
+  }
+  // 散落的其它日子
+  const scatter = Math.round( clamp((W*H)/26000, 22, 40) );
+  for(let s=0;s<scatter;s++){
+    let x,y,ok=false,tries=0;
+    while(!ok && tries<40){
+      x=rnd(pad*0.7, W-pad*0.7); y=rnd(top, bot); ok=true; tries++;
+      for(const st of stars){ if(Math.hypot(st.x-x,st.y-y)<Math.min(W,H)*0.055){ ok=false; break; } }
+    }
+    if(ok) stars.push({ x,y, r:rnd(1.4,2.6), tw:rnd(0.3,1), twp:rnd(0,6.28),
+                        lit:0, warm:0, guide:false, gi:-1 });
+  }
+}
+
+// ---------- 交互 ----------
+let px=-999, py=-999, present=false;
+let dragging=false, fromIdx=-1;
+let downT=0, downX=0, downY=0, downIdx=-1;
+
+function pickStar(x,y,rad){
+  let best=-1, bd=rad;
+  for(let i=0;i<stars.length;i++){
+    const d=Math.hypot(stars[i].x-x, stars[i].y-y);
+    if(d<bd){ bd=d; best=i; }
+  }
+  return best;
+}
+
+function evPos(e){
+  const r=cv.getBoundingClientRect();
+  const t=e.touches&&e.touches[0]?e.touches[0]:e;
+  return { x:t.clientX-r.left, y:t.clientY-r.top };
+}
+
+function onDown(e){
+  const p=evPos(e); px=p.x; py=p.y; present=true;
+  downT=performance.now(); downX=p.x; downY=p.y;
+  const i=pickStar(p.x,p.y, Math.min(W,H)*0.05+18);
+  downIdx=i;
+  if(i>=0){ dragging=true; fromIdx=i; stars[i].tw=1.2; }
+  ensureAudio();
+  if(hintEl.style.opacity!=='0'){ hintEl.style.opacity='0'; }
+}
+function onMove(e){
+  const p=evPos(e); px=p.x; py=p.y; present=true;
+}
+function onUp(e){
+  const p=evPos(e); px=p.x; py=p.y;
+  const dt=performance.now()-downT;
+  const moved=Math.hypot(p.x-downX,p.y-downY);
+  if(dragging && fromIdx>=0){
+    const tgt=pickStar(p.x,p.y, Math.min(W,H)*0.06+22);
+    if(tgt>=0 && tgt!==fromIdx){
+      connect(fromIdx,tgt);
+    } else if(downIdx>=0 && dt<260 && moved<10){
+      // 轻点一颗星：让它眨一下、暖一点（温柔即时反馈，不计数）
+      stars[downIdx].tw=1.4; stars[downIdx].warm=Math.min(1,stars[downIdx].warm+0.25);
+      ripple(stars[downIdx].x,stars[downIdx].y,0.5);
+      ding(0);
+    }
+  }
+  dragging=false; fromIdx=-1; downIdx=-1;
+  // 移动端松手后不再保留 present（用悬停判断）
+  if(e.type==='pointerup' && e.pointerType==='touch'){ present=false; }
+}
+
+function connect(i,j){
+  const k=key(i,j);
+  if(links.has(k)) { stars[i].tw=1.2; stars[j].tw=1.2; return; }
+  links.add(k);
+  const a=stars[i], b=stars[j];
+  const seg = a.guide && b.guide && Math.abs(a.gi-b.gi)===1;
+  lineList.push({ a:i, b:j, age:0, glow:1, seg });
+  a.lit=Math.min(1,a.lit+0.5); b.lit=Math.min(1,b.lit+0.5);
+  a.warm=Math.min(1,a.warm+0.4); b.warm=Math.min(1,b.warm+0.4);
+  linkedCount++;
+  countEl.textContent=linkedCount;
+  ripple((a.x+b.x)/2,(a.y+b.y)/2,1);
+  ripple(a.x,a.y,0.6); ripple(b.x,b.y,0.6);
+  // 五声音阶随连线数上行
+  ding(linkedCount % 5);
+  warmthTarget = clamp(linkedCount/16, 0, 1);
+
+  // 检查蜿蜒之路是否连全
+  if(!guideDoneShown){
+    let done=true;
+    for(let g=0; g<guideOrder.length-1; g++){
+      if(!links.has(key(guideOrder[g], guideOrder[g+1]))){ done=false; break; }
+    }
+    if(done){ guideDoneShown=true; onGuideDone(); }
+  }
+  maybePoem();
+}
+
+let ripples=[];
+function ripple(x,y,s){ ripples.push({x,y,r:6,a:0.5*s,mx:38*s}); }
+
+function onGuideDone(){
+  // 蜿蜒的路全连上：升起一小片暖光尘 + 一颗流星
+  for(let i=0;i<26;i++){
+    motes.push({ x:rnd(W*0.2,W*0.8), y:rnd(H*0.3,H*0.7), vy:-rnd(6,16), a:rnd(0.2,0.5),
+                 r:rnd(1,2.4), life:rnd(3,6), t:0, warm:1 });
+  }
+  spawnShoot(true);
+  warmthTarget=1;
+}
+
+let warmthTarget=0;
+function maybePoem(){
+  if(!poemShown && linkedCount>=10){
+    poemShown=true;
+    poemEl.textContent = guideDoneShown
+      ? '那些看似毫无关联的日子，连起来，是只属于你的星图。'
+      : '你走过的，没有一步是白走的——它们正连成什么。';
+    poemEl.style.opacity=0.94;
+  } else if(poemShown && guideDoneShown && poemEl.dataset.up!=='1'){
+    poemEl.dataset.up='1';
+    poemEl.textContent='那些看似毫无关联的日子，连起来，是只属于你的星图。';
+  }
+}
+
+function spawnShoot(force){
+  const sx=rnd(W*0.1,W*0.75), sy=rnd(H*0.1,H*0.35);
+  const ang=rnd(0.5,0.9), sp=rnd(260,420);
+  shoot.push({ x:sx,y:sy, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp, life:1.1, t:0 });
+}
+
+// ---------- 音频 ----------
+let actx=null, muted=true, master=null, ambGain=null;
+function ensureAudio(){
+  if(actx) return;
+  try{
+    actx=new (window.AudioContext||window.webkitAudioContext)();
+    master=actx.createGain(); master.gain.value=0; master.connect(actx.destination);
+  }catch(e){ actx=null; }
+}
+const PENT=[523.25,587.33,659.25,783.99,880.0]; // C5 D5 E5 G5 A5
+function ding(i){
+  if(!actx||muted) return;
+  const now=actx.currentTime;
+  const o=actx.createOscillator(), g=actx.createGain();
+  o.type='sine'; o.frequency.value=PENT[clamp(i,0,4)];
+  const p=actx.createOscillator(), pg=actx.createGain();
+  p.type='sine'; p.frequency.value=PENT[clamp(i,0,4)]*2; pg.gain.value=0.18;
+  g.gain.setValueAtTime(0.0001,now);
+  g.gain.exponentialRampToValueAtTime(0.16,now+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,now+1.4);
+  o.connect(g); p.connect(pg); pg.connect(g); g.connect(master);
+  o.start(now); p.start(now); o.stop(now+1.5); p.stop(now+1.5);
+}
+sndBtn.addEventListener('click',()=>{
+  ensureAudio();
+  muted=!muted;
+  if(actx){
+    if(actx.state==='suspended') actx.resume();
+    master.gain.setTargetAtTime(muted?0:0.9, actx.currentTime, 0.2);
+  }
+  sndBtn.textContent = muted ? '♪' : '♫';
+  sndBtn.style.color = muted ? 'rgba(232,226,240,.42)' : 'rgba(255,231,196,.85)';
+});
+
+// ---------- 渲染 ----------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now;
+  warmth += (warmthTarget-warmth)*Math.min(1,dt*1.2);
+  update(dt, now);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+
+function update(dt, now){
+  for(const s of stars){ s.warm += ( (s.lit>0?1:warmth*0.4) - s.warm)*Math.min(1,dt*0.6); }
+  for(const l of lineList){ l.age+=dt; l.glow=Math.max(0,l.glow-dt*0.5); }
+  for(let i=ripples.length-1;i>=0;i--){ const r=ripples[i]; r.r+=(r.mx-r.r)*dt*3.2; r.a-=dt*0.7; if(r.a<=0) ripples.splice(i,1); }
+  for(let i=motes.length-1;i>=0;i--){ const m=motes[i]; m.t+=dt; m.y+=m.vy*dt; m.a-=dt*0.09; if(m.t>m.life||m.a<=0) motes.splice(i,1); }
+  // 环境流星（越暖越常来，好事悄悄降临）
+  if(Math.random() < (0.02+warmth*0.05)*dt*60/60 * (dt) ) {}
+  if(Math.random() < (0.004+warmth*0.012)) spawnShoot();
+  for(let i=shoot.length-1;i>=0;i--){ const s=shoot[i]; s.t+=dt; s.x+=s.vx*dt; s.y+=s.vy*dt; if(s.t>s.life) shoot.splice(i,1); }
+  // 悬停让近处星点微亮（桌面端邀请感）
+  if(present){
+    for(const s of stars){ const d=Math.hypot(s.x-px,s.y-py); if(d<46) s.tw=Math.min(1.6,s.tw+dt*2.0); }
+    if(warmth<0.02 && motes.length<2 && Math.random()<0.03){}
+  }
+  for(const s of stars){ s.tw += (1 - s.tw)*Math.min(1,dt*1.4); s.twp+=dt* (0.6+s.r*0.1); }
+}
+
+function draw(now){
+  // 硬清屏
+  ctx.fillStyle='#070912'; ctx.fillRect(0,0,W,H);
+  // 天空渐变（随 warmth 转暖）
+  const w=warmth;
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, rgba(lerp(9,30,w), lerp(12,18,w), lerp(30,42,w), 1));
+  g.addColorStop(0.55, rgba(lerp(12,42,w), lerp(15,24,w), lerp(36,46,w), 1));
+  g.addColorStop(1, rgba(lerp(14,58,w), lerp(18,34,w), lerp(42,54,w), 1));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+  // 星云柔光（随 warmth 渐显）
+  if(w>0.02){
+    const cx=W*0.5, cy=H*0.46, R=Math.max(W,H)*0.6;
+    const ng=ctx.createRadialGradient(cx,cy,0,cx,cy,R);
+    ng.addColorStop(0, rgba(255,206,150, 0.05+w*0.08));
+    ng.addColorStop(0.5, rgba(150,110,150, 0.02+w*0.03));
+    ng.addColorStop(1, rgba(0,0,0,0));
+    ctx.fillStyle=ng; ctx.fillRect(0,0,W,H);
+  }
+
+  // 远处底噪星尘（静态氛围）
+  ctx.save();
+  ctx.globalAlpha=0.5;
+  for(let i=0;i<60;i++){
+    const x=((i*127.1)%W), y=((i*311.7)%(H*0.9));
+    ctx.fillStyle=rgba(200,210,240,0.10+0.06*Math.sin(now/900+i));
+    ctx.fillRect(x, y, 1, 1);
+  }
+  ctx.restore();
+
+  // 连线（在星点下层）
+  ctx.lineCap='round';
+  for(const l of lineList){
+    const a=stars[l.a], b=stars[l.b];
+    const baseA = 0.20 + 0.34*clamp((a.warm+b.warm)/2,0,1);
+    const gr=ctx.createLinearGradient(a.x,a.y,b.x,b.y);
+    gr.addColorStop(0, rgba(255,224,176, baseA));
+    gr.addColorStop(0.5, rgba(255,236,205, baseA*0.9 + l.glow*0.4));
+    gr.addColorStop(1, rgba(255,224,176, baseA));
+    ctx.strokeStyle=gr;
+    ctx.lineWidth = (l.seg?1.9:1.3) + l.glow*1.4;
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+    // 新连线上的一颗流动光点
+    if(l.age<1.6){
+      const t=clamp(l.age/1.2,0,1);
+      const mx=lerp(a.x,b.x,t), my=lerp(a.y,b.y,t);
+      const rg=ctx.createRadialGradient(mx,my,0,mx,my,10);
+      rg.addColorStop(0, rgba(255,244,220, 0.9*(1-t)));
+      rg.addColorStop(1, rgba(255,244,220,0));
+      ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(mx,my,10,0,6.2832); ctx.fill();
+    }
+  }
+
+  // 正在拖的橡皮筋线
+  if(dragging && fromIdx>=0){
+    const a=stars[fromIdx];
+    const tgt=pickStar(px,py, Math.min(W,H)*0.06+22);
+    const ex = tgt>=0&&tgt!==fromIdx ? stars[tgt].x : px;
+    const ey = tgt>=0&&tgt!==fromIdx ? stars[tgt].y : py;
+    ctx.strokeStyle=rgba(255,236,205, tgt>=0?0.55:0.28);
+    ctx.lineWidth=tgt>=0?1.9:1.2;
+    ctx.setLineDash(tgt>=0?[]:[3,6]);
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(ex,ey); ctx.stroke();
+    ctx.setLineDash([]);
+    if(tgt>=0&&tgt!==fromIdx){ // 目标星预亮
+      ctx.fillStyle=rgba(255,244,220,0.5);
+      ctx.beginPath(); ctx.arc(stars[tgt].x,stars[tgt].y, stars[tgt].r+5,0,6.2832); ctx.fill();
+    }
+  }
+
+  // 涟漪
+  for(const r of ripples){
+    ctx.strokeStyle=rgba(255,236,205, Math.max(0,r.a));
+    ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,6.2832); ctx.stroke();
+  }
+
+  // 星点
+  for(const s of stars){
+    const tw=s.tw*(0.7+0.3*Math.sin(s.twp));
+    const lit=s.lit>0;
+    const rr=s.r*(lit?1.5:1) * (0.9+0.25*tw);
+    // 颜色：未连=清冷银蓝，已连=暖金
+    const cr = lerp(190,255,s.warm), cg=lerp(206,232,s.warm), cb=lerp(240,196,s.warm);
+    // 光晕
+    const halo=rr*(lit?6:3.6);
+    const hg=ctx.createRadialGradient(s.x,s.y,0,s.x,s.y,halo);
+    hg.addColorStop(0, rgba(cr,cg,cb, (lit?0.5:0.22)*tw ));
+    hg.addColorStop(1, rgba(cr,cg,cb,0));
+    ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(s.x,s.y,halo,0,6.2832); ctx.fill();
+    // 核
+    ctx.fillStyle=rgba(255, lerp(250,236,s.warm), lerp(255,210,s.warm), 0.92);
+    ctx.beginPath(); ctx.arc(s.x,s.y,rr,0,6.2832); ctx.fill();
+  }
+
+  // 光尘
+  for(const m of motes){
+    ctx.fillStyle=rgba(255,236,200, Math.max(0,m.a));
+    ctx.beginPath(); ctx.arc(m.x,m.y,m.r,0,6.2832); ctx.fill();
+  }
+
+  // 流星
+  for(const s of shoot){
+    const t=s.t/s.life, a=Math.sin(Math.min(1,t)*Math.PI);
+    const tx=s.x-s.vx*0.08, ty=s.y-s.vy*0.08;
+    const sg=ctx.createLinearGradient(s.x,s.y,tx,ty);
+    sg.addColorStop(0, rgba(255,244,220, 0.85*a));
+    sg.addColorStop(1, rgba(255,244,220,0));
+    ctx.strokeStyle=sg; ctx.lineWidth=2; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(s.x,s.y); ctx.lineTo(tx,ty); ctx.stroke();
+  }
+
+  // 你的目光（指针柔光）
+  if(present && !dragging){
+    const pg=ctx.createRadialGradient(px,py,0,px,py,40);
+    pg.addColorStop(0, rgba(255,240,214,0.10));
+    pg.addColorStop(1, rgba(255,240,214,0));
+    ctx.fillStyle=pg; ctx.beginPath(); ctx.arc(px,py,40,0,6.2832); ctx.fill();
+  }
+}
+
+// ---------- 事件 ----------
+cv.addEventListener('pointerdown', e=>{ e.preventDefault(); onDown(e); }, {passive:false});
+cv.addEventListener('pointermove', e=>{ onMove(e); }, {passive:false});
+window.addEventListener('pointerup', e=>{ onUp(e); }, {passive:false});
+cv.addEventListener('pointerleave', ()=>{ if(!dragging){ present=false; } });
+window.addEventListener('resize', resize);
+
+resize();
+requestAnimationFrame(frame);
+
+// 暴露给无头烟雾测试
+window.__G = { get stars(){return stars;}, get lines(){return lineList;}, get linked(){return linkedCount;},
+               get warmth(){return warmth;}, connect, buildStars, get poem(){return poemEl.textContent;} };
+})();
+</script>
+</body>
+</html>

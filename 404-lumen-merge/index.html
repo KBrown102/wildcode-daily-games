@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>光融 · Lumen Merge</title>
+<style>
+  :root{
+    --bg0:#07060f; --bg1:#0c0a1c; --panel:rgba(20,18,42,.66);
+    --line:rgba(140,130,220,.12); --txt:#eef0ff; --dim:#9aa0c8;
+    --accent:#5eead4; --accent2:#a78bfa; --warm:#FF7A3C;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:radial-gradient(120% 90% at 50% -10%,#16123a 0%,var(--bg0) 60%);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;
+    -webkit-user-select:none;user-select:none;touch-action:manipulation;}
+  #app{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:18px;padding:14px;}
+  #stage{position:relative;flex:0 0 auto;}
+  #board{display:block;border-radius:16px;
+    background:linear-gradient(180deg,#0c0a1c,#08060f);
+    box-shadow:0 0 0 1px var(--line),0 18px 60px -20px rgba(124,76,255,.25),inset 0 0 50px rgba(0,0,0,.7);}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;border-radius:16px;background:rgba(8,6,16,.80);backdrop-filter:blur(6px);text-align:center;padding:20px;
+    transition:opacity .25s ease;}
+  #overlay.hide{opacity:0;pointer-events:none;}
+  #overlay h1{margin:0;font-size:28px;letter-spacing:.06em;
+    background:linear-gradient(90deg,#22E0FF,#FFE45E,#FF2FD0);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  #overlay p{margin:2px 0;color:var(--dim);font-size:13px;line-height:1.7;max-width:300px;}
+  .btn{cursor:pointer;border:none;border-radius:11px;padding:11px 26px;font-size:15px;font-weight:600;color:#06121a;
+    background:linear-gradient(90deg,#22E0FF,#7b4cff);box-shadow:0 8px 24px -8px rgba(34,224,255,.6);}
+  .btn.ghost{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1px var(--line);}
+  #side{flex:0 0 auto;width:188px;display:flex;flex-direction:column;gap:12px;}
+  .card{background:var(--panel);border-radius:14px;padding:12px 14px;box-shadow:0 0 0 1px var(--line);}
+  .label{font-size:11px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;}
+  .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px;}
+  .val.small{font-size:15px;color:var(--dim);font-weight:600;}
+  .row2{display:flex;gap:10px;}
+  .row2 .card{flex:1;padding:10px 12px;}
+  #touch{position:fixed;left:0;right:0;bottom:0;display:none;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    background:linear-gradient(0deg,rgba(8,6,16,.96),rgba(8,6,16,0));justify-content:center;z-index:5;}
+  #touch button{flex:1;max-width:84px;height:54px;border:none;border-radius:13px;font-size:22px;color:var(--txt);
+    background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);}
+  #touch button:active{background:rgba(124,76,255,.25);}
+  #topbar{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:10px 14px;z-index:6;font-size:12px;color:var(--dim);}
+  #topbar .links{display:flex;gap:14px;}
+  #topbar a{color:var(--dim);text-decoration:none;}
+  #muteBtn{cursor:pointer;background:none;border:none;color:var(--dim);font-size:13px;}
+  @media (max-width:760px){
+    #app{flex-direction:column;gap:10px;padding:6px;justify-content:flex-start;}
+    #side{width:auto;flex-direction:row;flex-wrap:wrap;order:2;gap:8px;}
+    .card{padding:8px 12px;flex:1;min-width:84px;}
+    .val{font-size:20px;}
+    #touch{display:flex;}
+    .label{font-size:9px;}
+  }
+  html.autoshot #overlay{display:none!important;}
+  html.autoshot #touch{display:none!important;}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div class="links"><a href="../index.html">← 游戏实验场</a></div>
+  <button id="muteBtn">🔊 音效</button>
+</div>
+
+<div id="app">
+  <div id="stage">
+    <canvas id="board"></canvas>
+    <div id="overlay">
+      <h1>光融 · Lumen Merge</h1>
+      <p>滑动把同种数字光点融成更亮的一颗。越融越亮，越上头。</p>
+      <p style="opacity:.7">← → ↑ ↓ / WASD 移动 · 移动端滑动或点下方按钮 · 把相同数字碰到一起就合并翻倍</p>
+      <button class="btn" id="startBtn">开始游戏</button>
+    </div>
+  </div>
+
+  <div id="side">
+    <div class="card">
+      <div class="label">分数 Score</div>
+      <div class="val" id="score">0</div>
+    </div>
+    <div class="card"><div class="label">最佳 Best</div><div class="val small" id="best">0</div></div>
+    <div class="row2">
+      <div class="card"><div class="label">最大光点</div><div class="val small" id="maxtile">—</div></div>
+      <div class="card"><div class="label">连击峰值</div><div class="val small" id="combo">0</div></div>
+    </div>
+    <div class="card"><div class="label">步数 Moves</div><div class="val small" id="moves">0</div></div>
+    <div class="card"><div class="label">再玩一局</div><div class="val small" style="cursor:pointer" id="newgame">↻ 重新开始</div></div>
+  </div>
+</div>
+
+<div id="touch">
+  <button data-dir="left">◀</button>
+  <button data-dir="up">▲</button>
+  <button data-dir="down">▼</button>
+  <button data-dir="right">▶</button>
+</div>
+
+<script src="../_lib/bgm.js"></script>
+<script>
+(function(){
+  "use strict";
+  var SIZE=4, PENTA=[392.00,440.00,523.25,587.33,659.25,783.99];
+
+  var grid=[];
+  function emptyGrid(){grid=[];for(var r=0;r<SIZE;r++){var row=[];for(var c=0;c<SIZE;c++)row.push(0);grid.push(row);}}
+
+  var state={
+    phase:"menu", score:0, best:0, maxtile:0, comboPeak:0, moves:0, mute:false
+  };
+
+  // ----- persistence -----
+  var LS_KEY="lumenmerge_v1";
+  function loadSave(){
+    try{var s=JSON.parse(localStorage.getItem(LS_KEY)||"{}");
+      state.best=s.best||0; state.mute=!!s.mute;}catch(e){state.best=0;state.mute=false;}
+  }
+  function persist(){try{localStorage.setItem(LS_KEY,JSON.stringify({best:state.best,mute:!!state.mute}));}catch(e){}}
+
+  // ----- audio -----
+  var actx=null;
+  function audio(){if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){actx=null;}}return actx;}
+  function tone(freq,dur,type,vol){
+    if(state.mute)return; var a=audio(); if(!a)return;
+    try{
+      if(a.state==="suspended")a.resume();
+      var o=a.createOscillator(),g=a.createGain();
+      o.type=type||"triangle"; o.frequency.value=freq;
+      var t=a.currentTime; g.gain.setValueAtTime(0,t);
+      g.gain.linearRampToValueAtTime(vol||0.16,t+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.18));
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+(dur||0.18)+0.02);
+    }catch(e){}
+  }
+  function sfxSpawn(){ tone(PENTA[0],0.08,"sine",0.10); }
+  function sfxMerge(level){ // level = how many merged this move (1..), higher = brighter
+    var idx=Math.min(PENTA.length-1, 1+level);
+    tone(PENTA[idx],0.16,"triangle",0.18);
+    tone(PENTA[idx]*2,0.12,"sine",0.08);
+  }
+  function sfxMoveSolo(){ tone(PENTA[0]*0.5,0.06,"square",0.05); }
+  function sfxOver(){ tone(196,0.5,"sawtooth",0.16); tone(146,0.7,"sine",0.12); }
+
+  // ----- particles -----
+  var parts=[];
+  function burst(cx,cy,hue){
+    for(var i=0;i<10;i++){
+      var a=Math.random()*Math.PI*2, sp=40+Math.random()*120;
+      parts.push({x:cx,y:cy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:1,hue:hue});
+    }
+  }
+
+  // ----- core logic -----
+  function emptyCells(){
+    var cells=[];
+    for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++) if(!grid[r][c]) cells.push([r,c]);
+    return cells;
+  }
+  function spawnTile(){
+    var cells=emptyCells(); if(!cells.length) return false;
+    var pick=cells[Math.floor(Math.random()*cells.length)];
+    grid[pick[0]][pick[1]] = Math.random()<0.9 ? 2 : 4;
+    return true;
+  }
+  function maxTile(){var m=0;for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++) if(grid[r][c]>m)m=grid[r][c];return m;}
+
+  function slideLine(line){
+    var arr=line.filter(function(v){return v>0;});
+    var res=[], gain=0, merges=0;
+    for(var i=0;i<arr.length;i++){
+      if(i+1<arr.length && arr[i]===arr[i+1]){
+        var nv=arr[i]*2; res.push(nv); gain+=nv; merges++; i++;
+      } else { res.push(arr[i]); }
+    }
+    while(res.length<SIZE) res.push(0);
+    return {line:res, gain:gain, merges:merges};
+  }
+  function sameLine(a,b){for(var i=0;i<SIZE;i++) if(a[i]!==b[i]) return false; return true;}
+
+  function getLines(dir){
+    var lines=[];
+    if(dir==="left"||dir==="right"){
+      for(var r=0;r<SIZE;r++){var row=[];for(var c=0;c<SIZE;c++) row.push(grid[r][c]||0); if(dir==="right") row.reverse(); lines.push(row);}
+    } else {
+      for(var c=0;c<SIZE;c++){var col=[];for(var r=0;r<SIZE;r++) col.push(grid[r][c]||0); if(dir==="down") col.reverse(); lines.push(col);}
+    }
+    return lines;
+  }
+  function setLines(dir,lines){
+    if(dir==="left"||dir==="right"){
+      for(var r=0;r<SIZE;r++){var row=lines[r].slice(); if(dir==="right") row.reverse(); for(var c=0;c<SIZE;c++) grid[r][c]=row[c];}
+    } else {
+      for(var c=0;c<SIZE;c++){var col=lines[c].slice(); if(dir==="down") col.reverse(); for(var r=0;r<SIZE;r++) grid[r][c]=col[r];}
+    }
+  }
+  function hasMoves(){
+    if(emptyCells().length) return true;
+    for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++){
+      var v=grid[r][c];
+      if(c+1<SIZE && grid[r][c+1]===v) return true;
+      if(r+1<SIZE && grid[r+1][c]===v) return true;
+    }
+    return false;
+  }
+
+  function move(dir){
+    if(state.phase!=="playing") return false;
+    var lines=getLines(dir);
+    var changed=false, gain=0, totalMerges=0;
+    for(var i=0;i<lines.length;i++){
+      var sl=slideLine(lines[i]);
+      if(!sameLine(sl.line, lines[i])) changed=true;
+      lines[i]=sl.line; gain+=sl.gain; totalMerges+=sl.merges;
+    }
+    if(!changed){ sfxMoveSolo(); return false; }
+    setLines(dir, lines);
+    state.score+=gain;
+    if(totalMerges>0){ state.comboPeak=Math.max(state.comboPeak, totalMerges); }
+    spawnTile();
+    if(state.score>state.best){ state.best=state.score; persist(); }
+    state.moves++;
+    // reward particle at center of board for merge feedback
+    if(gain>0){ sfxMerge(Math.min(4,totalMerges)); burst(CELL*SIZE/2, CELL*SIZE/2, 200); }
+    updateHUD();
+    if(!hasMoves()) gameOver();
+    return true;
+  }
+
+  function gameOver(){
+    state.phase="over";
+    if(state.score>state.best){ state.best=state.score; persist(); }
+    sfxOver();
+    var mx=maxTile();
+    showOverlay("本局收束 · Merged","本次融到最大光点 "+mx+" · 得分 "+state.score+" · 最佳 "+state.best+
+      "<br>光会越融越亮——再来一局，试试把更亮的那颗融出来。","再来一局");
+    updateHUD();
+  }
+
+  function startGame(){
+    emptyGrid(); state.score=0; state.maxtile=0; state.comboPeak=0; state.moves=0;
+    spawnTile(); spawnTile();
+    state.phase="playing";
+    overlay.classList.add("hide");
+    updateHUD();
+  }
+
+  // ----- render -----
+  var boardCv=document.getElementById("board"), bctx=boardCv.getContext("2d");
+  var CELL=72, dpr=1;
+  function resize(){
+    dpr=Math.min(window.devicePixelRatio||1,2.6);
+    var availW=Math.min(window.innerWidth-(window.innerWidth>760?230:24), 460);
+    var availH=window.innerHeight-(window.innerWidth>760?40:180);
+    if(window.innerWidth<=760) availH=Math.min(availH, Math.max(260, window.innerHeight*0.5));
+    CELL=Math.max(58, Math.floor(Math.min(availW/SIZE, availH/SIZE)));
+    var w=CELL*SIZE, h=CELL*SIZE;
+    boardCv.style.width=w+"px"; boardCv.style.height=h+"px";
+    boardCv.width=Math.floor(w*dpr); boardCv.height=Math.floor(h*dpr);
+    bctx.setTransform(dpr,0,0,dpr,0,0);
+    draw();
+  }
+  function tileHue(v){ var l=Math.max(1,Math.round(Math.log2(v))); return (188 + l*30) % 360; }
+  function rrect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
+  function drawTile(g,cx,cy,v){
+    var pad=Math.max(4, CELL*0.06), s=CELL-pad*2;
+    var x=cx+pad, y=cy+pad, h=tileHue(v);
+    var grad=g.createLinearGradient(x,y,x,y+s);
+    grad.addColorStop(0,'hsl('+h+',92%,64%)');
+    grad.addColorStop(1,'hsl('+h+',82%,46%)');
+    g.save();
+    g.shadowColor='hsla('+h+',95%,60%,.65)';
+    g.shadowBlur=Math.max(8,CELL*0.18);
+    g.fillStyle=grad; rrect(g,x,y,s,s,Math.max(6,s*0.16)); g.fill();
+    g.restore();
+    g.lineWidth=1.5; g.strokeStyle='rgba(255,255,255,.35)'; rrect(g,x,y,s,s,Math.max(6,s*0.16)); g.stroke();
+    // warm "唯一暖点" for the biggest tile on the board
+    var isMax=(v===maxTile() && v>=8);
+    g.fillStyle='#fff';
+    g.font='700 '+Math.floor(s*0.42)+'px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    g.textAlign='center'; g.textBaseline='middle';
+    g.fillText(v, cx+CELL/2, cy+CELL/2+1);
+    if(isMax){
+      g.lineWidth=2.5; g.strokeStyle='rgba(255,122,60,.95)';
+      rrect(g,x+3,y+3,s-6,s-6,Math.max(5,s*0.14)); g.stroke();
+    }
+  }
+  function draw(){
+    var w=CELL*SIZE, h=CELL*SIZE;
+    bctx.clearRect(0,0,w,h);
+    // starfield
+    bctx.fillStyle='rgba(255,255,255,.5)';
+    for(var i=0;i<40;i++){
+      var sx=(i*97.3)%w, sy=(i*53.7)%h, r=(i%3)*0.6+0.4;
+      bctx.globalAlpha=0.15+((i*7)%50)/200;
+      bctx.beginPath(); bctx.arc(sx,sy,r,0,Math.PI*2); bctx.fill();
+    }
+    bctx.globalAlpha=1;
+    // grid cells
+    for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++){
+      var x=c*CELL, y=r*CELL, pad=Math.max(4,CELL*0.06), s=CELL-pad*2;
+      bctx.fillStyle='rgba(255,255,255,.04)';
+      rrect(bctx,x+pad,y+pad,s,s,Math.max(6,s*0.16)); bctx.fill();
+    }
+    // tiles
+    for(var rr=0;rr<SIZE;rr++)for(var cc=0;cc<SIZE;cc++){
+      if(grid[rr][cc]) drawTile(bctx, cc*CELL, rr*CELL, grid[rr][cc]);
+    }
+    // particles (additive)
+    bctx.save(); bctx.globalCompositeOperation='lighter';
+    for(var p=0;p<parts.length;p++){
+      var pt=parts[p];
+      bctx.globalAlpha=Math.max(0,pt.life)*0.8;
+      bctx.fillStyle='hsl('+pt.hue+',95%,70%)';
+      bctx.beginPath(); bctx.arc(pt.x,pt.y,3.2,0,Math.PI*2); bctx.fill();
+    }
+    bctx.restore(); bctx.globalAlpha=1;
+  }
+  function updateHUD(){
+    document.getElementById("score").textContent=state.score;
+    document.getElementById("best").textContent=state.best;
+    var mx=maxTile(); document.getElementById("maxtile").textContent=mx?mx:'—';
+    document.getElementById("combo").textContent=state.comboPeak;
+    document.getElementById("moves").textContent=state.moves;
+  }
+
+  // ----- input -----
+  var overlay=document.getElementById("overlay");
+  function showOverlay(title,desc,btn){
+    overlay.innerHTML="<h1>"+title+"</h1><p>"+desc+"</p><button class='btn' id='ovBtn'>"+btn+"</button>";
+    overlay.classList.remove("hide");
+    document.getElementById("ovBtn").addEventListener("click",function(){ startGame(); });
+  }
+  function onKey(e){
+    if(state.phase==="menu"||state.phase==="over"){ if(e.key==="Enter"||e.key===" "){startGame();e.preventDefault();} return; }
+    var k=e.key.toLowerCase();
+    var map={arrowleft:"left",a:"left",arrowright:"right",d:"right",arrowup:"up",w:"up",arrowdown:"down",s:"down"};
+    if(map[k]){ audio(); move(map[k]); e.preventDefault(); }
+  }
+  window.addEventListener("keydown",onKey);
+
+  var tbar=document.getElementById("touch");
+  tbar.addEventListener("touchstart",function(e){
+    var d=e.target.getAttribute("data-dir"); if(!d)return; e.preventDefault(); audio();
+    if(state.phase!=="playing"){ if(state.phase==="menu"||state.phase==="over")startGame(); return; }
+    move(d);
+  },{passive:false});
+  document.getElementById("startBtn").addEventListener("click",function(){ audio(); startGame(); });
+  document.getElementById("newgame").addEventListener("click",function(){ audio(); startGame(); });
+
+  // swipe
+  var sx=0, sy=0, swiping=false;
+  boardCv.addEventListener("touchstart",function(e){ var t=e.changedTouches[0]; sx=t.clientX; sy=t.clientY; swiping=true; },{passive:true});
+  boardCv.addEventListener("touchend",function(e){
+    if(!swiping) return; swiping=false;
+    var t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy;
+    if(Math.abs(dx)<24 && Math.abs(dy)<24) return;
+    audio();
+    if(Math.abs(dx)>Math.abs(dy)) move(dx>0?"right":"left");
+    else move(dy>0?"down":"up");
+  },{passive:true});
+  // pointer drag (desktop mouse swipe as bonus)
+  var pmx=0, pmy=0, pdown=false;
+  boardCv.addEventListener("mousedown",function(e){ pmx=e.clientX; pmy=e.clientY; pdown=true; });
+  window.addEventListener("mouseup",function(e){
+    if(!pdown) return; pdown=false;
+    var dx=e.clientX-pmx, dy=e.clientY-pmy;
+    if(Math.abs(dx)<24 && Math.abs(dy)<24) return;
+    audio();
+    if(Math.abs(dx)>Math.abs(dy)) move(dx>0?"right":"left");
+    else move(dy>0?"down":"up");
+  });
+
+  var muteBtn=document.getElementById("muteBtn");
+  function refreshMute(){ if(window.BGM)BGM.setMuted(!!state.mute); muteBtn.textContent=state.mute?"🔇 静音":"🔊 音效"; }
+  muteBtn.addEventListener("click",function(){ state.mute=!state.mute; persist(); refreshMute(); if(!state.mute)audio(); });
+
+  // ----- loop -----
+  var lastT=0;
+  function frame(t){
+    if(!lastT) lastT=t;
+    var dt=(t-lastT)/1000; lastT=t; if(dt>0.1)dt=0.1;
+    if(parts.length){
+      for(var i=parts.length-1;i>=0;i--){
+        var p=parts[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vx*=0.92; p.vy*=0.92; p.life-=dt*1.8;
+        if(p.life<=0) parts.splice(i,1);
+      }
+      draw();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener("resize",resize);
+
+  // ----- auto mode (thumbnail) -----
+  var params=location.search||"";
+  if(params.indexOf("auto=1")>=0){
+    document.documentElement.classList.add("autoshot");
+    loadSave(); refreshMute();
+    emptyGrid(); state.phase="playing"; state.best=0; state.score=0;
+    // seed a demonstrative board so the capture looks like real play
+    var seed=[[2,4,2,8],[4,2,4,16],[8,16,8,2],[32,8,16,4]];
+    for(var r=0;r<SIZE;r++)for(var c=0;c<SIZE;c++) grid[r][c]=seed[r][c];
+    spawnTile();
+    resize(); updateHUD();
+  } else {
+    loadSave(); refreshMute(); emptyGrid(); resize(); updateHUD();
+  }
+
+  // ----- test hooks -----
+  window.__LMG={
+    get state(){return state;},
+    getGrid:function(){return grid;},
+    start:startGame,
+    move:move,
+    spawn:spawnTile,
+    hasMoves:hasMoves,
+    maxTile:maxTile,
+    setCell:function(r,c,v){grid[r][c]=v;},
+    step:function(){draw();}
+  };
+
+  requestAnimationFrame(frame);
+})();
+</script>
+
+<!-- 背景音乐：引擎在 ../_lib/bgm.js；静音跟随本游戏自己的开关 -->
+<script>
+(function () {
+  if (!window.BGM) return;
+  BGM.play('bright', { volume: 0.45 });
+})();
+</script>
+</body>
+</html>

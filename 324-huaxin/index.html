@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>花信 · 一拍绽放</title>
+<style>
+  :root{
+    --yuebai:#F4F1E9;      /* 月白 */
+    --qingbi:#5FA8A0;      /* 青碧 */
+    --zhushi:#C4553B;      /* 朱柿 唯一暖点 */
+    --ink:#3A3530;         /* 墨 */
+    --ink-soft:#7A726A;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--yuebai);overflow:hidden;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);}
+  #wrap{position:fixed;inset:0;}
+  canvas{display:block;width:100%;height:100%;touch-action:none;}
+
+  /* HUD */
+  #hud{position:absolute;inset:0;pointer-events:none;}
+  #topbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;
+    align-items:flex-start;padding:14px 18px;}
+  .score-box{font-weight:700;letter-spacing:.04em;}
+  #score{font-size:30px;line-height:1;}
+  #best{font-size:12px;color:var(--ink-soft);margin-top:4px;}
+  #combo-box{text-align:center;flex:1;}
+  #combo{font-size:34px;font-weight:800;color:var(--zhushi);transition:transform .08s;}
+  #combo small{font-size:13px;font-weight:600;color:var(--ink-soft);}
+  #spectrum{position:absolute;top:14px;left:50%;transform:translateX(-50%);
+    display:flex;gap:10px;margin-top:46px;}
+  .dot{width:14px;height:14px;border-radius:50%;border:2px solid rgba(58,53,48,.25);
+    background:transparent;transition:all .3s;box-shadow:0 0 0 0 transparent;}
+  .dot.lit{transform:scale(1.15);box-shadow:0 0 10px 1px currentColor;}
+  #judge{position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);
+    font-size:30px;font-weight:800;opacity:0;pointer-events:none;}
+  #progress{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(58,53,48,.08);}
+  #progress > i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--qingbi),var(--zhushi));}
+
+  /* overlays */
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;
+    align-items:center;text-align:center;padding:24px;background:rgba(244,241,233,.86);
+    backdrop-filter:blur(3px);pointer-events:auto;}
+  .overlay.hidden{display:none;}
+  h1{font-size:46px;margin:0;letter-spacing:.18em;font-weight:800;}
+  .sub{color:var(--ink-soft);letter-spacing:.22em;margin:6px 0 22px;font-size:14px;}
+  .how{max-width:430px;line-height:1.9;color:var(--ink);font-size:15px;margin-bottom:24px;}
+  .how b{color:var(--zhushi);}
+  button.cbtn{font:inherit;font-size:17px;font-weight:700;letter-spacing:.1em;color:var(--yuebai);
+    background:var(--zhushi);border:none;padding:13px 34px;border-radius:30px;cursor:pointer;
+    box-shadow:0 6px 18px rgba(196,85,59,.35);transition:transform .1s;}
+  button.cbtn:active{transform:scale(.96);}
+  button.ghost{background:transparent;color:var(--ink);border:1.5px solid rgba(58,53,48,.3);
+    box-shadow:none;margin-top:12px;font-size:14px;padding:9px 22px;}
+  #res-stats{display:grid;grid-template-columns:auto auto;gap:6px 26px;margin:14px 0 22px;
+    font-size:16px;color:var(--ink);}
+  #res-stats .k{color:var(--ink-soft);text-align:right;}
+  #res-stats .v{font-weight:700;text-align:left;}
+  #res-line{color:var(--ink-soft);font-size:14px;max-width:420px;line-height:1.8;margin-bottom:8px;}
+  .tip{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:var(--ink-soft);
+    font-size:12px;letter-spacing:.1em;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv"></canvas>
+  <div id="hud">
+    <div id="topbar">
+      <div class="score-box"><div id="score">0</div><div id="best">最佳 0</div></div>
+      <div id="combo-box"><div id="combo">0<small> 连</small></div></div>
+      <div style="width:64px"></div>
+    </div>
+    <div id="spectrum"></div>
+    <div id="judge"></div>
+    <div id="progress"><i></i></div>
+  </div>
+
+  <div id="menu" class="overlay">
+    <h1>花信</h1>
+    <div class="sub">二十四番花信风</div>
+    <div class="how">
+      跟着<b>五声</b>的节拍，在花朵飘到<b>朱柿信标</b>的瞬间<br>
+      点击 / 触摸 / 按空格，让它绽放。<br>
+      准一点，连击更长；<b>同色连绽</b>会开成重瓣。<br>
+      没有失败，漏拍只会温柔地断了连击。
+    </div>
+    <button class="cbtn" id="startBtn">开始听风</button>
+    <div class="tip">耳机更沉 · 手机横竖都能玩</div>
+  </div>
+
+  <div id="result" class="overlay hidden">
+    <h1 style="font-size:38px">这一阵风过了</h1>
+    <div id="res-stats"></div>
+    <div id="res-line"></div>
+    <button class="cbtn" id="againBtn">再来一阵</button>
+    <button class="ghost" id="homeBtn">回主页</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+  const elScore=document.getElementById('score'), elBest=document.getElementById('best');
+  const elCombo=document.getElementById('combo'), elJudge=document.getElementById('judge');
+  const elProg=document.querySelector('#progress > i'), elSpec=document.getElementById('spectrum');
+  const menu=document.getElementById('menu'), result=document.getElementById('result');
+  const resStats=document.getElementById('res-stats'), resLine=document.getElementById('res-line');
+
+  // 五声：宫商角徵羽 —— 中国传统色 + 频率(C 大调五声)
+  const COLORS=[
+    {name:'宫',c:'#E0A93B',freq:261.63}, // 缃黄
+    {name:'商',c:'#D9DEDA',freq:293.66}, // 霜白
+    {name:'角',c:'#5FA8A0',freq:329.63}, // 青碧
+    {name:'徵',c:'#C4553B',freq:392.00}, // 朱柿
+    {name:'羽',c:'#6B5B95',freq:440.00}, // 黛紫
+  ];
+  const ZHUSHI='#C4553B';
+
+  let W=0,H=0,DPR=1;
+  function resize(){
+    DPR=Math.min(2.6, window.devicePixelRatio||1);
+    W=cv.clientWidth; H=cv.clientHeight;
+    cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize',resize); resize();
+
+  // 枝干路径（二次贝塞尔）：右上起飞 -> 朱柿信标
+  function trackP(p){
+    const sx=W*0.94, sy=H*0.30, ex=W*0.30, ey=H*0.55, cx=W*0.64, cy=H*0.18;
+    const u=1-p;
+    return {x:u*u*sx+2*u*p*cx+p*p*ex, y:u*u*sy+2*u*p*cy+p*p*ey};
+  }
+  const TARGET=trackP(1);
+
+  // ---- 音频 ----
+  let actx=null, master=null;
+  function initAudio(){
+    if(actx) return;
+    actx=new (window.AudioContext||window.webkitAudioContext)();
+    master=actx.createGain(); master.gain.value=0.9;
+    const lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=4200;
+    master.connect(lp); lp.connect(actx.destination);
+  }
+  function tone(freq,when,dur,gainVal,bright){
+    if(!actx) return;
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    o.connect(g); g.connect(master);
+    g.gain.setValueAtTime(0.0001,when);
+    g.gain.linearRampToValueAtTime(gainVal,when+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,when+dur);
+    o.start(when); o.stop(when+dur+0.03);
+    if(bright){ // 叠加八度泛音，更亮
+      const o2=actx.createOscillator(), g2=actx.createGain();
+      o2.type='sine'; o2.frequency.value=freq*2;
+      o2.connect(g2); g2.connect(master);
+      g2.gain.setValueAtTime(0.0001,when);
+      g2.gain.linearRampToValueAtTime(gainVal*0.4,when+0.012);
+      g2.gain.exponentialRampToValueAtTime(0.0001,when+dur*0.8);
+      o2.start(when); o2.stop(when+dur+0.03);
+    }
+  }
+  function tick(when){
+    if(!actx) return;
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='triangle'; o.frequency.value=1180;
+    o.connect(g); g.connect(master);
+    g.gain.setValueAtTime(0.0001,when);
+    g.gain.linearRampToValueAtTime(0.05,when+0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001,when+0.05);
+    o.start(when); o.stop(when+0.06);
+  }
+
+  // ---- 曲目生成 ----
+  const TRAVEL=2.2;        // 花朵飘行时长
+  const LEAD=1.4;          // 起手留白
+  function buildSong(){
+    const rnd=Math.random;
+    // 旋律短语（五声游走），每局随机化
+    const phrase=[0,2,1,3,4,2,0,4,1,3,2,0,3,4,1,2];
+    for(let i=phrase.length-1;i>0;i--){ if(rnd()<0.3) phrase[i]=(phrase[i]+1+Math.floor(rnd()*3))%5; }
+    const notes=[]; const beatTimes=[];
+    const nBeats=72, bpm0=84, bpm1=112;
+    let t=LEAD;
+    for(let b=0;b<nBeats;b++){
+      const prog=b/nBeats, bpm=bpm0+(bpm1-bpm0)*prog, beat=60/bpm;
+      beatTimes.push(t);
+      // 八分音符密度随进度增加
+      const rest = (b%8===7) ? true : (b%4===3 && prog<0.3);
+      if(!rest){
+        notes.push({t, color:phrase[b%phrase.length]});
+        if(prog>0.35 && b%4===2 && rnd()<0.7){
+          notes.push({t:t+beat/2, color:phrase[(b+3)%phrase.length]});
+        }
+      }
+      t+=beat;
+    }
+    return {notes, beatTimes, duration:t+2.4};
+  }
+
+  // ---- 状态 ----
+  let state='menu';        // menu | play | result
+  let song=null, songStart=0, notes=[], beatIdx=0;
+  let score=0, combo=0, maxCombo=0, best=0;
+  let cntPerfect=0, cntGood=0, cntMiss=0;
+  let lastColor=-1, mergeStreak=0;
+  let collected=new Set();
+  let particles=[], ambient=[];
+  let pulse=0;
+
+  best=parseInt(localStorage.getItem('huaxin_best')||'0',10)||0;
+  elBest.textContent='最佳 '+best;
+
+  // 花信谱点
+  COLORS.forEach((c,i)=>{
+    const d=document.createElement('div'); d.className='dot'; d.style.color=c.c; d.style.borderColor=c.c;
+    d.dataset.i=i; elSpec.appendChild(d);
+  });
+  function refreshSpec(){
+    [...elSpec.children].forEach((d,i)=>{ if(collected.has(i)) d.classList.add('lit'); });
+  }
+
+  function resetGame(){
+    song=buildSong();
+    notes=song.notes.map(n=>({...n, judged:false, result:null}));
+    beatIdx=0; score=0; combo=0; maxCombo=0;
+    cntPerfect=0; cntGood=0; cntMiss=0; lastColor=-1; mergeStreak=0;
+    collected=new Set(); refreshSpec();
+    particles=[];
+    elScore.textContent='0'; elCombo.innerHTML='0<small> 连</small>'; elProg.style.width='0%';
+  }
+
+  function startGame(){
+    initAudio(); if(actx.state==='suspended') actx.resume();
+    resetGame();
+    songStart=actx.currentTime+0.25;
+    state='play'; menu.classList.add('hidden'); result.classList.add('hidden');
+  }
+
+  // ---- 判定 ----
+  function judgeAt(){
+    if(state!=='play') return;
+    const st=actx.currentTime-songStart;
+    let best=null, bd=1e9;
+    for(const n of notes){
+      if(n.judged) continue;
+      const d=Math.abs(st-n.t);
+      if(d<=0.22 && d<bd){ bd=d; best=n; }
+    }
+    if(!best) return; // 附近没花，空敲不罚
+    best.judged=true;
+    const pos=trackP(1-best.t>0? 1 : 1); // 在信标处判定
+    if(bd<=0.055) bloom(best,'perfect');
+    else if(bd<=0.12) bloom(best,'good');
+    else bloom(best,'off');
+  }
+
+  function bloom(note,res){
+    const col=COLORS[note.color];
+    if(res==='perfect'||res==='good'){
+      const base=(res==='perfect')?1.5:1.0;
+      const mult=1+Math.min(combo,30)*0.1;
+      let gain=Math.round(100*base*mult);
+      // 合并：同色连绽重瓣
+      let merged=false;
+      if(res==='perfect' && note.color===lastColor){
+        merged=true; mergeStreak++;
+        gain+=Math.round(gain*0.5*mergeStreak);
+      } else {
+        mergeStreak=(res==='perfect')?1:0;
+      }
+      lastColor=note.color;
+      score+=gain; combo++; if(combo>maxCombo)maxCombo=combo;
+      if(res==='perfect') cntPerfect++; else cntGood++;
+      tone(col.freq, actx.currentTime, 0.55, res==='perfect'?0.2:0.12, res==='perfect');
+      burst(TARGET.x,TARGET.y,col.c, res==='perfect'?26:18);
+      // 收集
+      if(!collected.has(note.color)){
+        collected.add(note.color); refreshSpec();
+        if(collected.size===5){ score+=500; burst(W*0.5,H*0.4,ZHUSHI,40); showJudge('花信谱齐 · +500',ZHUSHI); }
+      }
+      if(res==='perfect') showJudge(merged?('重瓣 ×'+mergeStreak):'Perfect', col.c);
+      else showJudge('Good', col.c);
+      elCombo.innerHTML=combo+'<small> 连</small>';
+      elCombo.style.transform='scale(1.25)'; setTimeout(()=>elCombo.style.transform='scale(1)',90);
+    } else {
+      // 漏 / 偏：断连击，无音
+      combo=0; mergeStreak=0; lastColor=-1; cntMiss++;
+      showJudge(res==='off'?'偏了':'漏了', '#9A9088');
+      elCombo.innerHTML='0<small> 连</small>';
+    }
+    elScore.textContent=score;
+  }
+
+  let judgeTimer=null;
+  function showJudge(txt,color){
+    elJudge.textContent=txt; elJudge.style.color=color;
+    elJudge.style.transition='none'; elJudge.style.opacity='1';
+    elJudge.style.transform='translate(-50%,-50%) scale(1.1)';
+    clearTimeout(judgeTimer);
+    judgeTimer=setTimeout(()=>{
+      elJudge.style.transition='opacity .5s, transform .5s';
+      elJudge.style.opacity='0'; elJudge.style.transform='translate(-50%,-90%) scale(1)';
+    },420);
+  }
+
+  // ---- 粒子 ----
+  function burst(x,y,color,n){
+    for(let i=0;i<n;i++){
+      const a=Math.random()*Math.PI*2, sp=40+Math.random()*150;
+      particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-40,
+        life:0.7+Math.random()*0.6, max:1.3, color, size:3+Math.random()*4,
+        rot:Math.random()*6, vr:(Math.random()-0.5)*6});
+    }
+    if(particles.length>500) particles.splice(0,particles.length-500);
+  }
+  function initAmbient(){
+    ambient=[];
+    for(let i=0;i<14;i++) ambient.push({x:Math.random()*W,y:Math.random()*H,
+      vy:6+Math.random()*14, vx:(Math.random()-0.5)*8, s:2+Math.random()*3,
+      rot:Math.random()*6, vr:(Math.random()-0.5)*1.5, c:Math.random()<0.5?COLORS[2].c:COLORS[0].c});
+  }
+  initAmbient();
+
+  // ---- 主循环 ----
+  let last=performance.now();
+  function frame(now){
+    const dt=Math.min(0.05,(now-last)/1000); last=now;
+    ctx.clearRect(0,0,W,H);
+    drawBG(dt);
+    if(state==='play'){
+      const st=actx.currentTime-songStart;
+      // 节拍 tick
+      while(beatIdx<song.beatTimes.length && st>=song.beatTimes[beatIdx]){
+        tick(songStart+song.beatTimes[beatIdx]); beatIdx++;
+      }
+      // 信标脉动
+      pulse=0.5+0.5*Math.sin(st*Math.PI*2/0.5);
+      // 漏判
+      for(const n of notes){
+        if(!n.judged && st-n.t>0.18){ n.judged=true; n.result='miss'; bloom(n,'miss'); }
+      }
+      drawTrack();
+      drawFlowers(st);
+      elProg.style.width=Math.max(0,Math.min(1, st/song.duration))*100+'%';
+      if(st>=song.duration){ endGame(); }
+    } else {
+      drawTrack();
+    }
+    drawParticles(dt);
+    requestAnimationFrame(frame);
+  }
+
+  function drawBG(dt){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#F7F4EC'); g.addColorStop(1,'#EDE8DC');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 青碧/朱柿 极淡晕染
+    const r1=ctx.createRadialGradient(W*0.7,H*0.25,0,W*0.7,H*0.25,Math.max(W,H)*0.4);
+    r1.addColorStop(0,'rgba(95,168,160,0.10)'); r1.addColorStop(1,'rgba(95,168,160,0)');
+    ctx.fillStyle=r1; ctx.fillRect(0,0,W,H);
+    const r2=ctx.createRadialGradient(W*0.25,H*0.7,0,W*0.25,H*0.7,Math.max(W,H)*0.35);
+    r2.addColorStop(0,'rgba(196,85,59,0.07)'); r2.addColorStop(1,'rgba(196,85,59,0)');
+    ctx.fillStyle=r2; ctx.fillRect(0,0,W,H);
+    // 环境飘瓣
+    for(const p of ambient){
+      p.x+=p.vx*dt; p.y+=p.vy*dt; p.rot+=p.vr*dt;
+      if(p.y>H+10){ p.y=-10; p.x=Math.random()*W; }
+      if(p.x<-10)p.x=W+10; if(p.x>W+10)p.x=-10;
+      drawPetal(p.x,p.y,p.s,p.rot,p.c,0.5);
+    }
+  }
+
+  function drawTrack(){
+    ctx.beginPath();
+    for(let i=0;i<=40;i++){ const p=trackP(i/40); if(i===0)ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); }
+    ctx.strokeStyle='rgba(58,53,48,0.18)'; ctx.lineWidth=3; ctx.lineCap='round'; ctx.stroke();
+    // 信标
+    const pr=22+pulse*5;
+    ctx.beginPath(); ctx.arc(TARGET.x,TARGET.y,pr,0,Math.PI*2);
+    ctx.strokeStyle='rgba(196,85,59,0.85)'; ctx.lineWidth=3; ctx.stroke();
+    ctx.beginPath(); ctx.arc(TARGET.x,TARGET.y,pr*0.55,0,Math.PI*2);
+    ctx.fillStyle='rgba(196,85,59,'+(0.12+pulse*0.12)+')'; ctx.fill();
+    // 信字
+    ctx.fillStyle='rgba(196,85,59,0.9)'; ctx.font='700 13px serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('信',TARGET.x,TARGET.y);
+  }
+
+  function drawFlowers(st){
+    for(const n of notes){
+      if(n.judged) continue;
+      const p=1-(n.t-st)/TRAVEL;       // 0->1 到信标
+      if(p<-0.05||p>1.25) continue;
+      const pos=trackP(Math.max(0,Math.min(1.05,p)));
+      const col=COLORS[n.color];
+      const grow=Math.min(1,Math.max(0.25,p));
+      drawFlower(pos.x,pos.y, 7+grow*7, col.c, p);
+    }
+  }
+
+  function drawFlower(x,y,r,color,prog){
+    // 花瓣
+    ctx.save(); ctx.translate(x,y);
+    const petals=5;
+    for(let i=0;i<petals;i++){
+      const a=i/petals*Math.PI*2 - Math.PI/2;
+      ctx.save(); ctx.rotate(a);
+      ctx.beginPath();
+      ctx.ellipse(0,-r*0.9,r*0.5,r*0.95,0,0,Math.PI*2);
+      ctx.fillStyle=color; ctx.globalAlpha=0.92; ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.arc(0,0,r*0.42,0,Math.PI*2);
+    ctx.fillStyle='rgba(255,250,240,0.95)'; ctx.fill();
+    ctx.lineWidth=1.4; ctx.strokeStyle='rgba(58,53,48,0.35)'; ctx.stroke();
+    ctx.restore();
+  }
+  function drawPetal(x,y,s,rot,color,alpha){
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+    ctx.beginPath(); ctx.ellipse(0,0,s*0.6,s,0,0,Math.PI*2);
+    ctx.fillStyle=color; ctx.globalAlpha=alpha; ctx.fill(); ctx.restore();
+  }
+
+  function drawParticles(dt){
+    for(let i=particles.length-1;i>=0;i--){
+      const p=particles[i];
+      p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=26*dt; p.life-=dt; p.rot+=p.vr*dt;
+      if(p.life<=0){ particles.splice(i,1); continue; }
+      drawPetal(p.x,p.y,p.size,p.rot,p.color,Math.max(0,p.life/p.max));
+    }
+  }
+
+  function endGame(){
+    state='result';
+    const acc=notes.length? Math.round((cntPerfect+cntGood)/notes.length*100):0;
+    const perfectRate=notes.length? Math.round(cntPerfect/notes.length*100):0;
+    if(score>best){ best=score; localStorage.setItem('huaxin_best',String(best)); }
+    elBest.textContent='最佳 '+best;
+    resStats.innerHTML=
+      '<div class="k">分数</div><div class="v">'+score+'</div>'+
+      '<div class="k">最大连击</div><div class="v">'+maxCombo+'</div>'+
+      '<div class="k">准度</div><div class="v">'+acc+'% （Perfect '+perfectRate+'%）</div>'+
+      '<div class="k">花信谱</div><div class="v">'+collected.size+' / 5</div>'+
+      '<div class="k">最佳</div><div class="v">'+best+'</div>';
+    let line;
+    if(collected.size===5 && perfectRate>=70) line='花信谱齐了，整支曲子被你开成了花信风——准不准，曲子都记着。';
+    else if(perfectRate<40) line='有些回应，慢一拍就错过了。不过风还会再来，随时能再开一次。';
+    else line='你把一朵朵花，准时开在了该开的地方。';
+    resLine.textContent=line;
+    result.classList.remove('hidden');
+  }
+
+  // ---- 输入 ----
+  function tap(e){ if(e&&e.cancelable)e.preventDefault(); judgeAt(); }
+  cv.addEventListener('pointerdown',tap);
+  window.addEventListener('keydown',e=>{ if(e.code==='Space'){ e.preventDefault(); if(state==='play')judgeAt(); } });
+
+  document.getElementById('startBtn').addEventListener('click',startGame);
+  document.getElementById('againBtn').addEventListener('click',startGame);
+  document.getElementById('homeBtn').addEventListener('click',()=>{ state='menu'; result.classList.add('hidden'); menu.classList.remove('hidden'); });
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

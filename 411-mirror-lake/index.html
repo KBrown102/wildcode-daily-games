@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>镜湖翻影 · Mirror Lake</title>
+<style>
+  :root{
+    --paper:#f3ecdd; --paper2:#e6dcc6; --ink:#2c2823; --ink2:#6b6358;
+    --line:#cfc3a8; --accent:#c4553b; --accent2:#3f7d76;
+    --card:#fbf7ec; --cardback:#cdbf9f;
+    --cols:4; --cgap:clamp(6px,1.6vw,12px);
+    --cw:clamp(54px,18vw,96px); --ch:clamp(72px,24vw,128px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    color:var(--ink);overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation;
+    background:
+      radial-gradient(120% 80% at 50% -10%, #fbf6ea 0%, var(--paper) 46%, var(--paper2) 100%);
+  }
+  /* 远山淡墨 + 湖面留白，纯装饰，不参与交互 */
+  body::before{
+    content:"";position:fixed;left:0;right:0;bottom:0;height:42%;
+    background:
+      radial-gradient(60% 120% at 18% 100%, rgba(63,125,118,.10), transparent 70%),
+      radial-gradient(70% 120% at 82% 100%, rgba(196,85,59,.07), transparent 70%);
+    pointer-events:none;z-index:0;
+  }
+  #app{position:fixed;inset:0;display:flex;flex-direction:column;z-index:1;max-width:820px;margin:0 auto;}
+  .topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px 4px;}
+  .brand{display:flex;flex-direction:column;line-height:1.05;margin-right:auto;}
+  .brand b{font-size:clamp(15px,4.4vw,20px);letter-spacing:2px;}
+  .brand small{font-size:11px;color:var(--ink2);letter-spacing:3px;}
+  .stat{display:flex;flex-direction:column;align-items:center;min-width:50px;padding:4px 9px;
+    border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.35);}
+  .stat b{font-size:clamp(13px,3.6vw,16px);font-variant-numeric:tabular-nums;color:var(--accent);}
+  .stat small{font-size:9px;color:var(--ink2);letter-spacing:1px;}
+  .btns{display:flex;gap:6px;flex-wrap:wrap;}
+  button.tb{appearance:none;border:1px solid var(--line);background:rgba(255,255,255,.4);
+    color:var(--ink);border-radius:11px;padding:8px 12px;font-size:13px;cursor:pointer;
+    transition:background .15s,border-color .15s,transform .08s;}
+  button.tb:hover{background:rgba(196,85,59,.12);border-color:var(--accent);}
+  button.tb:active{transform:translateY(1px);}
+  button.tb.on{background:rgba(196,85,59,.18);border-color:var(--accent);color:var(--accent);}
+
+  .board-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:6px 12px 14px;overflow:hidden;}
+  .board{display:grid;grid-template-columns:repeat(var(--cols),var(--cw));gap:var(--cgap);justify-content:center;}
+  .card{position:relative;width:var(--cw);height:var(--ch);perspective:600px;cursor:pointer;}
+  .inner{position:absolute;inset:0;transition:transform .42s cubic-bezier(.2,.7,.3,1);transform-style:preserve-3d;}
+  .card.up .inner{transform:rotateY(180deg);}
+  .face,.back{position:absolute;inset:0;border-radius:13px;backface-visibility:hidden;-webkit-backface-visibility:hidden;
+    display:flex;align-items:center;justify-content:center;box-shadow:0 3px 7px rgba(60,40,20,.18);}
+  .back{background:linear-gradient(150deg,#d7c9a8,#bda87f);border:1px solid #a9966c;
+    color:#7c6c48;font-size:calc(var(--cw)*.42);}
+  .back::after{content:"";position:absolute;inset:14%;border:1.5px solid rgba(124,108,72,.5);border-radius:8px;}
+  .face{background:var(--card);border:1px solid var(--line);transform:rotateY(180deg);color:var(--ink);}
+  .face svg{width:64%;height:64%;}
+  .card.matched .face{box-shadow:0 0 0 2.5px var(--accent2),0 4px 10px rgba(63,125,118,.3);
+    background:linear-gradient(160deg,#fbf7ec,#eef4ee);}
+  .card.matched{animation:pop .45s ease;}
+  @keyframes pop{0%{transform:scale(1);}45%{transform:scale(1.06);}100%{transform:scale(1);}}
+  .card.bad .inner{animation:shake .4s ease;}
+  @keyframes shake{0%,100%{transform:rotateY(180deg) translateX(0);}
+    25%{transform:rotateY(180deg) translateX(-5px);}75%{transform:rotateY(180deg) translateX(5px);}}
+  .card.preview .inner{transform:rotateY(180deg);}
+
+  .overlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 90% at 50% 0%, rgba(243,236,221,.96),rgba(230,220,198,.98));
+    backdrop-filter:blur(3px);padding:18px;}
+  .panel{width:min(460px,92vw);background:rgba(255,253,247,.92);border:1px solid var(--line);
+    border-radius:20px;padding:26px 24px;text-align:center;box-shadow:0 20px 60px rgba(80,60,30,.25);max-height:92vh;overflow:auto;}
+  .panel h1{margin:0 0 2px;font-size:27px;letter-spacing:3px;}
+  .panel .sub{color:var(--ink2);font-size:12px;letter-spacing:4px;margin-bottom:14px;}
+  .panel p{color:var(--ink2);font-size:13.5px;line-height:1.7;margin:8px 0;}
+  .panel .rules{text-align:left;background:rgba(196,85,59,.06);border:1px solid var(--line);
+    border-radius:13px;padding:12px 14px;font-size:12.5px;color:var(--ink2);line-height:1.6;margin:14px 0;}
+  .big{margin-top:10px;width:100%;padding:13px;border:none;border-radius:13px;cursor:pointer;
+    background:linear-gradient(180deg,var(--accent),#a8432d);color:#fff7f2;font-size:16px;font-weight:700;letter-spacing:2px;}
+  .ghost{margin-top:8px;width:100%;padding:11px;border:1px solid var(--line);border-radius:13px;cursor:pointer;
+    background:rgba(255,255,255,.4);color:var(--ink);font-size:14px;}
+  .levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin:14px 0;}
+  .lv{position:relative;padding:12px 6px;border:1px solid var(--line);border-radius:13px;cursor:pointer;
+    background:rgba(255,255,255,.45);transition:transform .08s,border-color .15s,background .15s;}
+  .lv:hover{border-color:var(--accent);background:rgba(196,85,59,.10);}
+  .lv:active{transform:translateY(1px);}
+  .lv.locked{opacity:.45;cursor:not-allowed;}
+  .lv b{display:block;font-size:15px;}
+  .lv small{font-size:10px;color:var(--ink2);}
+  .lv .stars{font-size:13px;color:#caa23a;letter-spacing:1px;height:16px;}
+  .lv .lock{position:absolute;top:6px;right:8px;font-size:12px;color:var(--ink2);}
+  .tip{text-align:center;color:var(--ink2);font-size:11px;padding:2px 0 4px;letter-spacing:.5px;min-height:14px;}
+
+  html.autoshot .overlay{display:none!important;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar">
+    <div class="brand"><b>镜湖翻影</b><small>MIRROR LAKE</small></div>
+    <div class="stat"><b id="stLevel">1</b><small>关卡</small></div>
+    <div class="stat"><b id="stFlips">0</b><small>翻牌</small></div>
+    <div class="stat"><b id="stPairs">0/0</b><small>配对</small></div>
+    <div class="stat"><b id="stBest">—</b><small>最佳</small></div>
+    <div class="btns">
+      <button class="tb" id="btnRestart">重开</button>
+      <button class="tb" id="btnLevels">选关</button>
+      <button class="tb" id="btnMute">♪</button>
+    </div>
+  </div>
+  <div class="board-wrap"><div class="board" id="board"></div></div>
+  <div class="tip" id="tip">轻点卡片，记住光的倒影，把成对的影儿唤醒</div>
+</div>
+
+<div class="overlay" id="ovStart">
+  <div class="panel">
+    <h1>镜湖翻影</h1><div class="sub">MIRROR LAKE</div>
+    <p>夜半的山湖，水面浮着一片片光的倒影。<br>轻点翻开，记住它们的位置，把成对的影儿唤醒。</p>
+    <div class="rules">
+      · 点两张卡片，相同则唤醒（配对成功）<br>
+      · 不相同会轻轻翻回，没有惩罚，慢慢来<br>
+      · 翻牌越少，星级越高；最佳成绩本地留存<br>
+      · 通关解锁更大的湖面，直到 6×5 的满湖星影
+    </div>
+    <button class="big" id="btnPlay">开始 · 第一片湖</button>
+  </div>
+</div>
+
+<div class="overlay" id="ovLevels">
+  <div class="panel">
+    <h1>选关</h1><div class="sub">CHOOSE A LAKE</div>
+    <div class="levels" id="lvGrid"></div>
+    <button class="ghost" id="btnLvClose">返回</button>
+  </div>
+</div>
+
+<div class="overlay" id="ovWin">
+  <div class="panel">
+    <h1 id="winTitle">湖面已醒</h1><div class="sub" id="winSub">LAKE CLEARED</div>
+    <p id="winScore"></p>
+    <p id="winStars" style="font-size:24px;letter-spacing:4px;color:#caa23a;"></p>
+    <button class="big" id="btnNext">下一片湖</button>
+    <button class="ghost" id="btnReplay">再玩一次</button>
+    <button class="ghost" id="btnLvFromWin">返回选关</button>
+  </div>
+</div>
+
+<script src="../_lib/bgm.js"></script>
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){return document.getElementById(id);};
+  var boardEl=$('board'), tipEl=$('tip');
+
+  // ---- 15 个极简水墨线描母题（单色描边，配对用）----
+  var ICONS={
+    moon:'<path d="M64 20a34 34 0 1 0 16 56A28 28 0 0 1 64 20Z" fill="currentColor" stroke="none"/>',
+    drop:'<path d="M50 22C50 22 28 52 28 68a22 22 0 0 0 44 0C72 52 50 22 50 22Z"/>',
+    lotus:'<path d="M50 72C40 58 40 44 50 38C60 44 60 58 50 72Z"/><path d="M50 72C33 62 25 50 30 41C41 46 49 58 50 72Z"/><path d="M50 72C67 62 75 50 70 41C59 46 51 58 50 72Z"/>',
+    star:'<path d="M50 20l9 23 24 2-18 16 6 24-21-13-21 13 6-24-18-16 24-2Z"/>',
+    fish:'<ellipse cx="46" cy="50" rx="24" ry="15"/><path d="M70 50l16-12v24Z"/>',
+    leaf:'<path d="M28 72C28 42 58 30 76 30C76 60 50 74 28 72Z"/><path d="M34 67L68 37"/>',
+    shell:'<path d="M22 66a30 26 0 0 1 56 0Z"/><path d="M50 40v26M36 47l6 19M64 47l-6 19"/>',
+    cloud:'<path d="M30 66a17 17 0 0 1 2-34a21 21 0 0 1 40 4a15 15 0 0 1-2 30Z"/>',
+    ripple:'<circle cx="50" cy="50" r="9"/><circle cx="50" cy="50" r="21" opacity=".6"/><circle cx="50" cy="50" r="33" opacity=".3"/>',
+    reed:'<path d="M50 82V28"/><path d="M50 30c11-6 18-15 18-24c-11 2-18 11-18 24Z"/>',
+    lantern:'<rect x="37" y="34" width="26" height="34" rx="9"/><path d="M44 34v-8h12v8M44 68v8h12v-8"/>',
+    dew:'<path d="M50 26c0 0 16 24 16 40a16 16 0 0 1-32 0C34 50 50 26 50 26Z"/><circle cx="44" cy="58" r="3.2" fill="currentColor" stroke="none"/>',
+    pebble:'<path d="M24 66c0-15 12-23 26-23s26 8 26 23a11 11 0 0 1-11 11H35a11 11 0 0 1-11-11Z"/>',
+    sun:'<circle cx="50" cy="50" r="15"/><path d="M50 16v11M50 73v11M16 50h11M73 50h11M27 27l8 8M65 65l8 8M73 27l-8 8M35 65l-8 8"/>',
+    firefly:'<circle cx="50" cy="50" r="8"/><path d="M50 14v11M50 75v11M14 50h11M75 50h11" opacity=".5"/><circle cx="30" cy="34" r="2.4" fill="currentColor" stroke="none" opacity=".6"/><circle cx="72" cy="66" r="2.4" fill="currentColor" stroke="none" opacity=".6"/>'
+  };
+  var MOTIFS=Object.keys(ICONS);
+  function motifSVG(m){return '<svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">'+ICONS[m]+'</svg>';}
+
+  // ---- 关卡：行×列，母题数 = (行×列)/2 ----
+  var LEVELS=[
+    {r:2,c:4,name:'初醒'}, {r:3,c:4,name:'微澜'}, {r:4,c:4,name:'清漪'},
+    {r:4,c:5,name:'映月'}, {r:5,c:6,name:'满湖'}
+  ];
+
+  // ---- 本地存档 ----
+  var KEY='mirrorlake_v1';
+  function loadStore(){try{return JSON.parse(localStorage.getItem(KEY))||{};}catch(e){return {};}}
+  function saveStore(s){try{localStorage.setItem(KEY,JSON.stringify(s));}catch(e){}}
+
+  var state=null, muted=false, previewAll=false;
+  function freshState(levelIdx){
+    var L=LEVELS[levelIdx];
+    var total=L.r*L.c, pairs=total/2;
+    // 取 pairs 个母题，每个两份，洗牌
+    var pool=[];
+    for(var i=0;i<pairs;i++){var m=MOTIFS[i%MOTIFS.length];pool.push(m,m);}
+    // Fisher-Yates
+    for(var j=pool.length-1;j>0;j--){var k=Math.floor(Math.random()*(j+1));var t=pool[j];pool[j]=pool[k];pool[k]=t;}
+    return {levelIdx:levelIdx,L:L,total:total,pairs:pairs,
+      board:pool.map(function(m){return {m:m,revealed:false,matched:false};}),
+      first:-1,flips:0,matched:0,lock:false,won:false};
+  }
+
+  function setCols(c){document.documentElement.style.setProperty('--cols',c);}
+
+  function render(){
+    if(!state)return;
+    setCols(state.L.c);
+    var h='';
+    for(var i=0;i<state.board.length;i++){
+      var cd=state.board[i];
+      var up=(previewAll||cd.revealed||cd.matched)?' up':'';
+      var mt=cd.matched?' matched':'';
+      var bad=(state._bad===i)?' bad':'';
+      var pv=previewAll?' preview':'';
+      h+='<div class="card'+up+mt+bad+pv+'" data-i="'+i+'">'+
+           '<div class="inner">'+
+             '<div class="face">'+motifSVG(cd.m)+'</div>'+
+             '<div class="back">湖</div>'+
+           '</div></div>';
+    }
+    boardEl.innerHTML=h;
+    $('stLevel').textContent=state.levelIdx+1;
+    $('stFlips').textContent=state.flips;
+    $('stPairs').textContent=state.matched+'/'+state.pairs;
+    var st=loadStore();
+    var best=st.best&&st.best[state.levelIdx];
+    $('stBest').textContent=(best&&best<9999)?best:'—';
+  }
+
+  function starsFor(levelIdx,flips){
+    var pairs=LEVELS[levelIdx].r*LEVELS[levelIdx].c/2;
+    var minFlips=pairs*2;
+    if(flips<=minFlips+pairs)return 3;
+    if(flips<=minFlips+pairs*2)return 2;
+    return 1;
+  }
+
+  function onCardClick(i){
+    if(previewAll||!state||state.won||state.lock)return;
+    var cd=state.board[i];
+    if(cd.matched||cd.revealed)return;
+    if(state.first===-1){
+      state.first=i;cd.revealed=true;state.flips++;render();beep(523.25,0.07,'sine',0.10);return;
+    }
+    if(state.first===i)return; // 同一张
+    var a=state.board[state.first];
+    cd.revealed=true;state.flips++;render();
+    if(a.m===cd.m){
+      a.matched=true;cd.matched=true;state.matched++;state.first=-1;
+      beep(659.25,0.10,'sine',0.12);setTimeout(function(){beep(783.99,0.12,'sine',0.10);},90);
+      if(state.matched>=state.pairs){winLevel();}
+    }else{
+      state.lock=true;state._bad=i;render();
+      beep(311.13,0.12,'sine',0.08);
+      var f=state.first;
+      setTimeout(function(){
+        state.board[f].revealed=false;state.board[i].revealed=false;
+        state.first=-1;state.lock=false;state._bad=-1;render();
+      },720);
+    }
+  }
+
+  function winLevel(){
+    state.won=true;
+    var st=loadStore();
+    st.best=st.best||{};
+    var prev=st.best[state.levelIdx];
+    if(!prev||state.flips<prev)st.best[state.levelIdx]=state.flips;
+    st.unlocked=Math.max(st.unlocked||0,Math.min(state.levelIdx+1,LEVELS.length-1));
+    saveStore(st);
+    var s=starsFor(state.levelIdx,state.flips);
+    $('winScore').innerHTML='翻牌 <b>'+state.flips+'</b> · 最佳 <b>'+(st.best[state.levelIdx])+'</b>';
+    $('winStars').textContent='★★★'.slice(0,s)+'☆☆☆'.slice(0,3-s);
+    var last=state.levelIdx>=LEVELS.length-1;
+    $('winTitle').textContent=last?'满湖星影':'湖面已醒';
+    $('winSub').textContent=last?'FULL LAKE':'LAKE CLEARED';
+    $('btnNext').textContent=last?'回到第一片湖':'下一片湖';
+    $('btnNext').dataset.last=last?'1':'';
+    $('ovWin').style.display='flex';
+    tipEl.textContent='这片湖，被你轻轻唤醒了。';
+  }
+
+  // ---- 选关 ----
+  function renderLevels(){
+    var st=loadStore();var unlocked=st.unlocked||0;
+    var g='';
+    for(var i=0;i<LEVELS.length;i++){
+      var L=LEVELS[i];
+      var locked=i>unlocked;
+      var best=st.best&&st.best[i];
+      var s=best?starsFor(i,best):0;
+      g+='<div class="lv'+(locked?' locked':'')+'" data-i="'+i+'">'+
+          (locked?'<span class="lock">🔒</span>':'')+
+          '<b>第 '+(i+1)+' 关</b><small>'+L.r+'×'+L.c+' · '+L.name+'</small>'+
+          '<div class="stars">'+(best?('★★★'.slice(0,s)+'☆☆☆'.slice(0,3-s)):'')+'</div>'+
+          (best?('<small>最佳 '+best+' 翻</small>'):'<small>&nbsp;</small>')+
+        '</div>';
+    }
+    $('lvGrid').innerHTML=g;
+  }
+
+  // ---- audio ----
+  var actx=null;
+  function audio(){if(muted)return null;if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return null;}}if(actx.state==='suspended')actx.resume();return actx;}
+  function beep(freq,dur,type,gain){
+    var a=audio();if(!a)return;
+    var o=a.createOscillator(),g=a.createGain();
+    o.type=type||'sine';o.frequency.value=freq;
+    g.gain.value=0;o.connect(g);g.connect(a.destination);
+    var t=a.currentTime;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(gain||0.12,t+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.1));
+    o.start(t);o.stop(t+(dur||0.1)+0.02);
+  }
+
+  // ---- 控制 ----
+  function startLevel(i){
+    state=freshState(i);previewAll=false;render();
+    $('ovStart').style.display='none';$('ovLevels').style.display='none';$('ovWin').style.display='none';
+    tipEl.textContent='轻点卡片，记住光的倒影，把成对的影儿唤醒';
+  }
+  function restart(){if(state)startLevel(state.levelIdx);}
+
+  boardEl.addEventListener('click',function(ev){
+    var t=ev.target.closest?ev.target.closest('.card'):null;
+    if(!t)return;onCardClick(parseInt(t.getAttribute('data-i'),10));
+  });
+
+  $('btnPlay').addEventListener('click',function(){startLevel(0);});
+  $('btnRestart').addEventListener('click',restart);
+  $('btnLevels').addEventListener('click',function(){renderLevels();$('ovLevels').style.display='flex';});
+  $('btnLvClose').addEventListener('click',function(){$('ovLevels').style.display='none';});
+  $('lvGrid').addEventListener('click',function(ev){
+    var t=ev.target.closest?ev.target.closest('.lv'):null;if(!t)return;
+    var i=parseInt(t.getAttribute('data-i'),10);
+    var st=loadStore();if(i>(st.unlocked||0))return;
+    startLevel(i);
+  });
+  $('btnNext').addEventListener('click',function(){
+    var last=$('btnNext').dataset.last;
+    startLevel(last?0:(state.levelIdx+1));
+  });
+  $('btnReplay').addEventListener('click',function(){startLevel(state.levelIdx);});
+  $('btnLvFromWin').addEventListener('click',function(){
+    $('ovWin').style.display='none';renderLevels();$('ovLevels').style.display='flex';
+  });
+  $('btnMute').addEventListener('click',function(){
+    muted=!muted;var st=loadStore();st.muted=muted;saveStore(st);
+    $('btnMute').textContent=muted?'✕':'♪';$('btnMute').classList.toggle('on',!muted);if(window.BGM)BGM.setMuted(muted);
+  });
+
+  // init
+  var params=new URLSearchParams(location.search);
+  var autoshot=params.has('auto');
+  if(autoshot){
+    document.documentElement.classList.add('autoshot');
+    state=freshState(0);previewAll=true;render();
+  }else{
+    var muteInit=loadStore().muted;
+    if(muteInit){muted=true;$('btnMute').textContent='✕';$('btnMute').classList.add('on');}if(window.BGM)BGM.setMuted(muted);
+  }
+
+  // 测试 / 自动化钩子
+  window.__ML={
+    get state(){return state?{board:state.board,flips:state.flips,matched:state.matched,
+      pairs:state.pairs,first:state.first,won:state.won,levelIdx:state.levelIdx}:null;},
+    start:startLevel, restart:restart, click:onCardClick,
+    cardCount:function(){return state?state.board.length:0;},
+    motifAt:function(i){return state?state.board[i].m:null;},
+    isMatched:function(i){return state?state.board[i].matched:false;},
+    // 找到第 idx 对的两个下标（同母题）
+    pairIndices:function(idx){var seen={},res=null;for(var i=0;i<state.board.length;i++){var m=state.board[i].m;if(seen[m]!==undefined){res=[seen[m],i];break;}seen[m]=i;}return res;},
+    findAnyMatch:function(){for(var m in {}){}var seen={};for(var i=0;i<state.board.length;i++){var k=state.board[i].m;if(seen[k]!==undefined)return [seen[k],i];seen[k]=i;}return null;},
+    solve:function(){
+      if(!state)return;var seen={};
+      for(var i=0;i<state.board.length;i++){
+        var k=state.board[i].m;
+        if(seen[k]!==undefined){onCardClick(seen[k]);onCardClick(i);}
+        else seen[k]=i;
+      }
+    },
+    levelCount:LEVELS.length,
+    starsFor:starsFor
+  };
+})();
+</script>
+
+<!-- 背景音乐：引擎在 ../_lib/bgm.js；静音跟随本游戏自己的开关 -->
+<script>
+(function () {
+  if (!window.BGM) return;
+  BGM.play('zen', { volume: 0.45 });
+})();
+</script>
+</body>
+</html>

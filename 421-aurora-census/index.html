@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#050a18">
+<title>照夜 · Aurora Census</title>
+<style>
+  :root{
+    --bg:#050a18; --ink:#cfe6ff; --ink2:#7f9fd0; --cyan:#6fe6d8; --aur:#7dffcf;
+    --mag:#c487ff; --gold:#ffd98a; --rare:#ff9ad5; --panel:rgba(10,20,42,.58);
+    --line:rgba(125,255,207,.26); --blk:rgba(6,12,28,.86);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Hiragino Sans GB",system-ui,-apple-system,"Segoe UI",sans-serif;
+    overflow:hidden;overscroll-behavior:none;}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column;}
+  #stageBox{position:relative;flex:1;display:flex;align-items:center;justify-content:center;min-height:0;}
+  #stage{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;}
+  .hud{position:absolute;left:0;right:0;display:flex;gap:10px;align-items:flex-start;
+    padding:10px 14px;z-index:5;pointer-events:none;}
+  .hud > *{pointer-events:auto;}
+  #top{top:0;justify-content:space-between;}
+  #bottom{bottom:0;align-items:center;flex-wrap:wrap;}
+  .pill{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:7px 13px;backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);
+    box-shadow:0 4px 24px rgba(0,0,0,.35);font-size:13px;line-height:1.3;}
+  .title{font-weight:700;letter-spacing:.5px;color:#eafbf4;}
+  .title b{color:var(--aur);}
+  .sub{color:var(--ink2);font-size:11.5px;margin-top:1px;}
+  .num{font-variant-numeric:tabular-nums;}
+  .btn{background:var(--panel);border:1px solid var(--line);border-radius:13px;color:var(--ink);
+    padding:9px 14px;font-size:14px;cursor:pointer;backdrop-filter:blur(9px);
+    -webkit-backdrop-filter:blur(9px);transition:.15s;user-select:none;white-space:nowrap;}
+  .btn:hover{border-color:var(--aur);color:#fff;box-shadow:0 0 16px rgba(125,255,207,.22);}
+  .btn:active{transform:translateY(1px);}
+  .btn.icon{padding:9px 11px;font-size:16px;}
+  .btn.primary{background:linear-gradient(135deg,rgba(125,255,207,.2),rgba(196,135,255,.2));
+    border-color:rgba(125,255,207,.5);font-weight:700;color:#eafff7;}
+  .bar{height:9px;border-radius:9px;background:rgba(255,255,255,.09);overflow:hidden;
+    width:150px;margin-top:5px;border:1px solid rgba(125,255,207,.18);}
+  .bar > i{display:block;height:100%;width:0%;border-radius:9px;
+    background:linear-gradient(90deg,#2fae9a,#7dffcf);transition:width .12s linear;}
+  .bar.super > i{background:linear-gradient(90deg,#c487ff,#ffd98a);}
+  #hint{font-size:12.5px;color:var(--ink2);max-width:44ch;text-align:center;}
+  #phaseTag{display:inline-block;min-width:56px;text-align:center;padding:3px 9px;border-radius:10px;
+    font-size:12px;font-weight:700;border:1px solid var(--line);}
+  #phaseTag.on{color:#062018;background:linear-gradient(135deg,#7dffcf,#5be0c0);}
+  #phaseTag.off{color:#e9dcff;background:linear-gradient(135deg,#6a4aa0,#9a6fd0);border-color:rgba(196,135,255,.4);}
+  .codexGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px;
+    max-height:56vh;overflow:auto;}
+  .sp{display:flex;align-items:center;gap:11px;background:rgba(255,255,255,.04);
+    border:1px solid var(--line);border-radius:12px;padding:9px 12px;text-align:left;}
+  .sp.locked{opacity:.42;filter:grayscale(.6);}
+  .sp .dot{width:30px;height:30px;border-radius:50%;flex:none;
+    box-shadow:0 0 14px currentColor;background:currentColor;}
+  .sp .nm{font-size:13.5px;color:#eafbf4;font-weight:600;}
+  .sp .ds{font-size:11px;color:var(--ink2);margin-top:2px;line-height:1.35;}
+  .sp .rk{font-size:10px;color:var(--rare);margin-left:auto;flex:none;}
+  /* modals */
+  .modal{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    background:rgba(3,7,18,.66);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    opacity:0;pointer-events:none;transition:.25s;padding:14px;}
+  .modal.show{opacity:1;pointer-events:auto;}
+  .card{background:var(--blk);border:1px solid var(--line);border-radius:20px;padding:24px 26px;
+    width:min(470px,92vw);box-shadow:0 20px 60px rgba(0,0,0,.6);text-align:center;}
+  .card h2{margin:0 0 6px;font-size:22px;color:#eafff7;letter-spacing:.5px;}
+  .card .lead{color:var(--aur);font-size:13px;letter-spacing:2px;margin:6px 0;}
+  .card p{color:var(--ink2);font-size:13.5px;line-height:1.7;margin:8px 0 16px;}
+  .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}
+  .stat{display:flex;justify-content:space-around;gap:8px;margin:12px 0;}
+  .stat div{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;
+    padding:10px 8px;min-width:78px;}
+  .stat b{display:block;font-size:20px;color:var(--aur);font-variant-numeric:tabular-nums;}
+  .stat span{font-size:11px;color:var(--ink2);}
+  html.autoshot .modal{display:none!important;}
+  @media (max-width:560px){
+    #hint{font-size:11px;max-width:100%;}
+    .btn{font-size:13px;padding:8px 11px;}
+    .title{font-size:14px;}
+    .bar{width:110px;}
+    .codexGrid{grid-template-columns:repeat(2,1fr);gap:7px;}
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stageBox">
+    <canvas id="stage"></canvas>
+
+    <div id="top" class="hud">
+      <div class="pill">
+        <div class="title">照夜 · <b>Aurora Census</b></div>
+        <div class="sub">今夜已观测 <span class="num" id="seen">0</span> / 7 种极光生物</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <div class="pill"><span class="sub">最高分 </span><b class="num" id="best" style="color:var(--gold)">0</b></div>
+        <button class="btn icon" id="btnCodex" title="生物图鉴">✦</button>
+        <button class="btn icon" id="btnMute" title="静音" aria-pressed="false">♪</button>
+      </div>
+    </div>
+
+    <div id="bottom" class="hud">
+      <div class="pill">
+        <div style="display:flex;gap:10px;align-items:center;">
+          <span class="sub">得分 <b class="num" id="score" style="color:#eafff7;font-size:16px">0</b></span>
+          <span class="sub">连测 <b class="num" id="combo" style="color:var(--mag)">×1</b></span>
+          <span id="phaseTag" class="on">极光·明</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:3px;">
+          <span class="sub" id="energyLbl">观测能量</span>
+        </div>
+        <div class="bar" id="energyBar"><i></i></div>
+      </div>
+      <div id="hint" class="pill">拖动观测光束，罩住浮现的极光生物收入图鉴。明相看得清，暗相才有稀有种。</div>
+      <button class="btn primary" id="btnRest">收工之夜</button>
+    </div>
+
+    <!-- start modal -->
+    <div class="modal show" id="mStart">
+      <div class="card">
+        <h2>照夜 · Aurora Census</h2>
+        <div class="lead">A URORA · C ENSUS</div>
+        <p>韦伯望远镜掠过极夜，海面浮起从未被记录的光。<br>
+           你是一名观测者——拖动光束罩住它们，一一记进图鉴。<br>
+           <b style="color:var(--aur)">极光明</b>时看得清普通生物，<b style="color:var(--rare)">极光暗</b>时稀有生物才肯现身。<br>
+           观测能量满溢，会进入片刻「超感」，一切尽在眼底。<br>
+           没有时限，也没有失败——今晚认出几种，都由你说了算。</p>
+        <div class="row"><button class="btn primary" id="btnStart">开始观测</button></div>
+      </div>
+    </div>
+
+    <!-- codex modal -->
+    <div class="modal" id="mCodex">
+      <div class="card" style="width:min(520px,94vw);">
+        <h2>极光生物图鉴</h2>
+        <p id="codexProgress">已记录 0 / 7 种。稀有生物只在极光熄灭的间隙现身。</p>
+        <div class="codexGrid" id="codexGrid"></div>
+        <div class="row" style="margin-top:14px;"><button class="btn" id="codexClose">关闭</button></div>
+      </div>
+    </div>
+
+    <!-- settle modal -->
+    <div class="modal" id="mSettle">
+      <div class="card">
+        <h2>收工之夜</h2>
+        <div class="lead" id="settleLead">今夜的星图，又亮了一点</div>
+        <div class="stat">
+          <div><b class="num" id="stScore">0</b><span>本夜得分</span></div>
+          <div><b class="num" id="stSeen">0</b><span>观测种类</span></div>
+          <div><b class="num" id="stCombo">0</b><span>最高连测</span></div>
+        </div>
+        <p id="settleText">你把今夜的光，都记下来了。</p>
+        <div class="row">
+          <button class="btn" id="btnSettleCodex">看图鉴</button>
+          <button class="btn primary" id="btnAgain">再观测一夜</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+// ============ 常量 ============
+var W=1000,H=620;
+var PENTA=[392.00,440.00,523.25,587.33,659.25,783.99]; // 五声音阶（含高八度）
+var LS_KEY='aurora_census_v1';
+// 7 种极光生物：4 常见（明相清晰）+ 3 稀有（仅暗相浮现）。编号 NO.001-007 呼应「1121 新物种」的编号感。
+var SPECIES=[
+  {code:'NO.001',name:'辉光水母',color:'#7dffcf',r:15,rare:false,ds:'极光亮起时，它像一滴悬停的海。'},
+  {code:'NO.002',name:'相位鳐',color:'#8fe3ff',r:18,rare:false,ds:'薄薄一片，掠过光束会泛起涟漪。'},
+  {code:'NO.003',name:'浮光藻',color:'#ffe08a',r:12,rare:false,ds:'成群漂浮，像被谁撒了一把星屑。'},
+  {code:'NO.004',name:'雾灯螅',color:'#a8ffd8',r:14,rare:false,ds:'触须轻轻摆，数着自己的呼吸。'},
+  {code:'NO.005',name:'绯夜磷虾',color:'#ff9ad5',r:17,rare:true, ds:'只在极光熄灭的那一瞬，泛出绯色。'},
+  {code:'NO.006',name:'幽蓝樽海鞘',color:'#b79aff',r:20,rare:true, ds:'深蓝里最安静的旅人，难得现身。'},
+  {code:'NO.007',name:'星芒管水母',color:'#fff2b0',r:22,rare:true, ds:'据说看见它的人，会记住整片夜空。'}
+];
+var AURORA_ON=4.6, AURORA_OFF=3.4, AURORA_CYCLE=AURORA_ON+AURORA_OFF; // 开关式明灭周期 8s
+
+// ============ 状态 ============
+var S=null;
+function newState(){
+  return {
+    phase:'menu', t:0, lastTs:0, t0:0,
+    score:0, combo:0, maxCombo:0, lastCatch:-99,
+    energy:0, super:0, seenCount:0,
+    seen:{}, best:0, bestSeen:0, mute:false,
+    beam:{x:W*0.5,y:H*0.5,tx:W*0.5,ty:H*0.5,speed:0},
+    creatures:[], motes:[], ripples:[], floaters:[],
+    spawnTimer:0, auroraFlash:0, trauma:0, win:false
+  };
+}
+function load(){
+  S=newState();
+  try{
+    var raw=localStorage.getItem(LS_KEY);
+    if(raw){var d=JSON.parse(raw);
+      S.best=Math.max(0,d.best|0); S.bestSeen=Math.max(0,d.bestSeen|0);
+      S.mute=!!d.mute;
+      if(d.seen&&typeof d.seen==='object'){S.seen=d.seen; S.seenCount=Object.keys(d.seen).length;}
+    }
+  }catch(e){}
+}
+function save(){
+  try{localStorage.setItem(LS_KEY,JSON.stringify({best:S.best,bestSeen:S.bestSeen,mute:S.mute,seen:S.seen}));}catch(e){}
+}
+
+// ============ 音频（五声音阶，静音门控） ============
+var actx=null;
+function audio(){
+  if(S&&S.mute) return null;
+  try{
+    if(!actx){var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return null; actx=new AC();}
+    if(actx.state==='suspended') actx.resume();
+    return actx;
+  }catch(e){return null;}
+}
+function tone(idx,dur,vol,type){
+  var a=audio(); if(!a) return;
+  try{
+    var t=a.currentTime, f=PENTA[Math.max(0,Math.min(PENTA.length-1,idx|0))];
+    var o=a.createOscillator(),g=a.createGain();
+    o.type=type||'sine'; o.frequency.setValueAtTime(f,t);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(vol||0.16,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.26));
+    o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+(dur||0.28));
+  }catch(e){}
+}
+function chord(idx,vol){ tone(idx,0.42,vol||0.14,'sine'); setTimeout(function(){tone(idx+2,0.42,vol||0.12,'sine');},90); }
+
+// ============ 画布 ============
+var cv=document.getElementById('stage'),ctx=cv.getContext('2d');
+var DPR=1,scaleF=1;
+function resize(){
+  var box=document.getElementById('stageBox');
+  var cw=box.clientWidth||window.innerWidth, ch=box.clientHeight||window.innerHeight;
+  DPR=Math.min(window.devicePixelRatio||1,2.6);
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  var f=Math.min(cw/W,ch/H);
+  cv.style.width=(W*f)+'px'; cv.style.height=(H*f)+'px';
+  scaleF=f; ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize);
+function toLogical(clientX,clientY){
+  var r=cv.getBoundingClientRect();
+  return {x:(clientX-r.left)*(W/(r.width||1)), y:(clientY-r.top)*(H/(r.height||1))};
+}
+
+// ============ 辅助 ============
+function rnd(a,b){return a+Math.random()*(b-a);}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function auroraOn(){ return (S.t%AURORA_CYCLE)<AURORA_ON; }
+function auroraPhase(){ var p=S.t%AURORA_CYCLE; if(p<AURORA_ON) return {on:true,p:p/AURORA_ON,left:AURORA_ON-p}; return {on:false,p:(p-AURORA_ON)/AURORA_OFF,left:AURORA_CYCLE-p}; }
+
+// ============ 生成 ============
+function spawnCreature(){
+  var on=auroraOn();
+  // 暗相：稀有出现概率提升；明相：只出普通种（偶发一只稀有的暗影但不激活）
+  var rareChance=on?0.0:0.42;
+  var rare=Math.random()<rareChance;
+  var pool=[]; for(var i=0;i<SPECIES.length;i++){ if(SPECIES[i].rare===rare) pool.push(i); }
+  var idx=pool[(Math.random()*pool.length)|0];
+  var sp=SPECIES[idx];
+  var margin=sp.r+26;
+  S.creatures.push({
+    kind:idx, x:rnd(margin,W-margin), y:rnd(margin+30,H-margin-30),
+    vx:rnd(-22,22), vy:rnd(-16,16), phase:rnd(0,6.283), r:sp.r,
+    born:S.t, life:0, caught:false, rare:sp.rare, active:true, glow:rnd(.7,1)
+  });
+}
+function seedMotes(){
+  S.motes=[];
+  for(var i=0;i<70;i++) S.motes.push({x:rnd(0,W),y:rnd(0,H),r:rnd(.5,1.8),a:rnd(.15,.7),ph:rnd(0,6.283),sp:rnd(.3,1.1)});
+}
+
+// ============ 收录（唯一得分来源：必须玩家把光束罩到生物上；noop 恒 0） ============
+function catchCreature(c){
+  if(c.caught) return;
+  c.caught=true;
+  S.combo++; if(S.combo>S.maxCombo) S.maxCombo=S.combo;
+  S.lastCatch=S.t;
+  var mult=1+Math.min(S.combo-1,20)*0.15; // 连测倍率，封顶 4×
+  if(S.super>0) mult*=1.5;
+  var base=c.rare?60:20;
+  S.score+=Math.round(base*mult);
+  // 充电宝：观测能量满 → 触发超感安全垫
+  S.energy=clamp(S.energy+(c.rare?26:16),0,100);
+  if(S.energy>=100 && S.super<=0){ S.super=5.0; S.energy=0; chord(4,0.16); addFloater(W*0.5,H*0.5,'超感 · 一切尽在眼底','#fff2b0'); }
+  // 首次记录进图鉴
+  if(!S.seen[c.kind]){ S.seen[c.kind]=1; S.seenCount=Object.keys(S.seen).length;
+    var sp=SPECIES[c.kind];
+    addFloater(c.x,c.y-24,sp.code+' '+sp.name,sp.color);
+    chord(c.rare?5:2,0.13);
+  }else{
+    tone(c.rare?5:(2+Math.min(S.combo-1,3)),0.22,0.13);
+  }
+  S.ripples.push({x:c.x,y:c.y,r:c.r,t0:S.t,color:SPECIES[c.kind].color,rare:c.rare});
+  S.trauma=Math.min(1,S.trauma+(c.rare?0.22:0.1));
+}
+function addFloater(x,y,text,color){ S.floaters.push({x:x,y:y,text:text,color:color,t0:S.t}); }
+
+// ============ 更新 ============
+function update(dt){
+  if(S.phase!=='play') { // 菜单/结算态也让微尘与极光时间流动，供截图有画面
+    S.t+=dt; updateMotes(dt); return;
+  }
+  S.t+=dt;
+  var ap=auroraPhase();
+  if(ap.on&&ap.left<0.55||(!ap.on&&ap.left<0.55)) S.auroraFlash=Math.min(1,S.auroraFlash+dt*4);
+  else S.auroraFlash=Math.max(0,S.auroraFlash-dt*2);
+  if(S.super>0) S.super=Math.max(0,S.super-dt);
+  // 连测计时：超过 2.6s 未收录，连测归零
+  if(S.combo>0 && S.t-S.lastCatch>2.6) S.combo=0;
+  // 陪练：随时间缓升生成密度与游速
+  S.spawnTimer-=dt;
+  var interval=Math.max(0.55,1.65-S.t*0.006);
+  if(S.spawnTimer<=0 && S.creatures.length<13){ spawnCreature(); S.spawnTimer=interval; }
+  var speedScale=1+Math.min(S.t*0.0025,0.7);
+  // 光束跟随（帧率无关的 approach）
+  var k=1-Math.pow(0.0006,dt);
+  var bpx=S.beam.x,bpy=S.beam.y;
+  S.beam.x+=(S.beam.tx-S.beam.x)*k; S.beam.y+=(S.beam.ty-S.beam.y)*k;
+  S.beam.speed=Math.hypot(S.beam.x-bpx,S.beam.y-bpy);
+  var catchR=22+(S.super>0?18:0); // 超感时罩取半径扩大
+  for(var i=S.creatures.length-1;i>=0;i--){
+    var c=S.creatures[i]; c.life+=dt;
+    c.x+=c.vx*dt*speedScale; c.y+=c.vy*dt*speedScale;
+    c.phase+=dt*1.6;
+    if(c.x<c.r||c.x>W-c.r){c.vx*=-1;c.x=clamp(c.x,c.r,W-c.r);}
+    if(c.y<c.r+10||c.y>H-c.r-10){c.vy*=-1;c.y=clamp(c.y,c.r+10,H-c.r-10);}
+    // 激活规则显式标记：稀有种仅暗相（或超感）可罩取；明相稀有种为「暗影」不参与判定
+    c.active=(!c.rare)||(!ap.on)||(S.super>0);
+    var dx=c.x-S.beam.x, dy=c.y-S.beam.y;
+    // 只有玩家正在拖动光束（本帧有位移）时才罩取——"划过才收"，静止不捡漏（noop 恒 0）
+    if(c.active && !c.caught && S.beam.speed>0.5 && dx*dx+dy*dy < (catchR+c.r*0.75)*(catchR+c.r*0.75)){
+      catchCreature(c);
+    }
+    if(c.caught) S.creatures.splice(i,1);
+  }
+  // 涟漪/浮字回收
+  S.ripples=S.ripples.filter(function(r){return S.t-r.t0<0.9;});
+  S.floaters=S.floaters.filter(function(f){return S.t-f.t0<1.5;});
+  S.trauma=Math.max(0,S.trauma-dt*1.8);
+  updateMotes(dt);
+}
+function updateMotes(dt){
+  for(var i=0;i<S.motes.length;i++){var m=S.motes[i]; m.ph+=dt*m.sp; m.y-=dt*3*m.sp; if(m.y<-3){m.y=H+3;m.x=rnd(0,W);}}
+}
+
+// ============ 渲染 ============
+function hexRgb(hex){ var h=hex.replace('#',''); if(h.length===3)h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]; }
+function rgba(hex,a){var c=hexRgb(hex);return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+
+function render(){
+  if(!S) return;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  var ap=auroraPhase();
+  var superOn=S.super>0;
+  var lum=ap.on?(0.62+0.38*ap.p):(0.18+0.12*(1-ap.p));
+  if(superOn) lum=Math.max(lum,0.8);
+  // 背景：深空渐变
+  var bg=ctx.createLinearGradient(0,0,0,H);
+  bg.addColorStop(0,superOn?'#0f2a34':'#050a18');
+  bg.addColorStop(0.55,superOn?'#0a1c2c':'#071029');
+  bg.addColorStop(1,'#040814');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+  // 抖动偏移
+  var sh=S.trauma*S.trauma*7;
+  var ox=rnd(-sh,sh), oy=rnd(-sh,sh);
+  ctx.save(); ctx.translate(ox,oy);
+
+  // 极光带（开关式明灭的核心视觉）：明相铺满流动光幕，暗相收缩为远天一线
+  drawAurora(ap,lum,superOn);
+  // 星尘
+  ctx.save();
+  for(var i=0;i<S.motes.length;i++){var m=S.motes[i];
+    var a=m.a*(0.5+0.5*Math.sin(m.ph))*(superOn?1:0.75);
+    ctx.fillStyle='rgba(200,235,255,'+a.toFixed(3)+')';
+    ctx.beginPath(); ctx.arc(m.x,m.y,m.r,0,6.283); ctx.fill();
+  }
+  ctx.restore();
+
+  // 涟漪（罩取反馈）
+  for(var r=0;r<S.ripples.length;r++){
+    var rp=S.ripples[r], age=(S.t-rp.t0)/0.9;
+    if(age>=1)continue;
+    ctx.strokeStyle=rgba(rp.color,(1-age)*0.8);
+    ctx.lineWidth=(rp.rare?3:2)*(1-age)+0.5;
+    ctx.beginPath(); ctx.arc(rp.x,rp.y,rp.r+age*46,0,6.283); ctx.stroke();
+  }
+
+  // 生物
+  var sorted=S.creatures.slice().sort(function(a,b){return a.y-b.y;});
+  for(var j=0;j<sorted.length;j++) drawCreature(sorted[j],ap,superOn);
+
+  // 观测光束
+  drawBeam(superOn);
+
+  // 浮字
+  ctx.textAlign='center';
+  for(var f=0;f<S.floaters.length;f++){
+    var fl=S.floaters[f], fa=(S.t-fl.t0)/1.5;
+    if(fa>=1)continue;
+    ctx.globalAlpha=Math.max(0,1-fa);
+    ctx.fillStyle=fl.color; ctx.font='600 15px "PingFang SC",sans-serif';
+    ctx.fillText(fl.text,fl.x,fl.y-fa*40);
+  }
+  ctx.globalAlpha=1;
+  ctx.restore();
+
+  // 暗相压暗罩（超感时撤去）
+  if(!ap.on&&!superOn){
+    ctx.fillStyle='rgba(2,4,14,0.34)'; ctx.fillRect(0,0,W,H);
+  }
+}
+
+function drawAurora(ap,lum,superOn){
+  var bands=[
+    {y:96,amp:34,col:'#3fd6a8',sp:0.55,ph:0.0},
+    {y:150,amp:48,col:'#6fb0ff',sp:0.4,ph:1.7},
+    {y:70, amp:26,col:'#b98cff',sp:0.7,ph:3.1}
+  ];
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  var spread=ap.on?1:(0.22+0.3*(1-ap.p));
+  if(superOn) spread=1;
+  for(var b=0;b<bands.length;b++){
+    var bd=bands[b];
+    var n=42, pts=[];
+    for(var i=0;i<=n;i++){
+      var x=i/n*W;
+      var y=bd.y + Math.sin(x*0.006+S.t*bd.sp+bd.ph)*bd.amp*spread
+             + Math.sin(x*0.013-S.t*bd.sp*0.6+bd.ph*2)*bd.amp*0.4*spread;
+      pts.push([x,y]);
+    }
+    var grad=ctx.createLinearGradient(0,40,0,250);
+    grad.addColorStop(0,rgba(bd.col,0));
+    grad.addColorStop(0.45,rgba(bd.col,(0.20*lum*spread+0.03).toFixed(3)));
+    grad.addColorStop(0.75,rgba(bd.col,(0.10*lum*spread).toFixed(3)));
+    grad.addColorStop(1,rgba(bd.col,0));
+    ctx.fillStyle=grad;
+    ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]);
+    for(var k=1;k<pts.length;k++) ctx.lineTo(pts[k][0],pts[k][1]);
+    ctx.lineTo(W,pts[pts.length-1][1]+70*spread);
+    for(var m=pts.length-1;m>=0;m--) ctx.lineTo(pts[m][0],pts[m][1]+70*spread);
+    ctx.closePath(); ctx.fill();
+    // 亮边
+    ctx.strokeStyle=rgba(bd.col,(0.24*lum*spread).toFixed(3));
+    ctx.lineWidth=1.6; ctx.beginPath();
+    ctx.moveTo(pts[0][0],pts[0][1]);
+    for(var q=1;q<pts.length;q++) ctx.lineTo(pts[q][0],pts[q][1]);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCreature(c,ap,superOn){
+  var sp=SPECIES[c.kind];
+  var inactive=c.rare&&!ap.on&&superOn===false && !c.active;
+  var alpha=c.active?(0.72+0.28*Math.sin(c.phase)):(0.10+0.06*Math.sin(c.phase));
+  if(superOn&&c.rare) alpha=Math.max(alpha,0.9);
+  var bob=Math.sin(c.phase)*3;
+  var x=c.x,y=c.y+bob, r=c.r;
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  // 外辉光（径向渐变；半径有限，杜绝 NaN）
+  var glowR=(r*2.6+18*(c.glow||1)); if(!(glowR>1)||!isFinite(glowR)) glowR=60;
+  var g=ctx.createRadialGradient(x,y,0,x,y,glowR);
+  g.addColorStop(0,rgba(sp.color,(0.55*alpha).toFixed(3)));
+  g.addColorStop(0.4,rgba(sp.color,(0.22*alpha).toFixed(3)));
+  g.addColorStop(1,rgba(sp.color,0));
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,glowR,0,6.283); ctx.fill();
+  // 本体
+  ctx.globalAlpha=clamp(alpha+0.2,0,1);
+  ctx.fillStyle=rgba(sp.color,0.9);
+  ctx.beginPath(); ctx.arc(x,y,r,0,6.283); ctx.fill();
+  // 高光核
+  ctx.fillStyle='rgba(255,255,255,'+(0.6*alpha).toFixed(3)+')';
+  ctx.beginPath(); ctx.arc(x-r*0.28,y-r*0.3,r*0.32,0,6.283); ctx.fill();
+  // 触须/星芒：按种类给一点差异
+  ctx.strokeStyle=rgba(sp.color,0.5*alpha); ctx.lineWidth=1.4;
+  var arms=c.rare?5:3;
+  for(var a=0;a<arms;a++){
+    var ang=c.phase*0.4+a*(6.283/arms);
+    var len=r*(1.5+0.4*Math.sin(c.phase*2+a));
+    ctx.beginPath(); ctx.moveTo(x+Math.cos(ang)*r*0.8,y+Math.sin(ang)*r*0.8);
+    ctx.quadraticCurveTo(x+Math.cos(ang)*len*0.7,y+Math.sin(ang)*len*0.7+r*0.5,
+      x+Math.cos(ang+0.3)*len,y+Math.sin(ang+0.3)*len);
+    ctx.stroke();
+  }
+  // 稀有标识：一圈虚线光环
+  if(c.rare&&c.active){
+    ctx.setLineDash([3,5]); ctx.strokeStyle=rgba(sp.color,0.7);
+    ctx.lineWidth=1.2; ctx.beginPath(); ctx.arc(x,y,r+9,0,6.283); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+function drawBeam(superOn){
+  var bx=S.beam.x,by=S.beam.y;
+  var col=superOn?'#ffe9a8':'#eafff7';
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  var gr=superOn?118:78;
+  var g=ctx.createRadialGradient(bx,by,0,bx,by,gr);
+  g.addColorStop(0,rgba(col,0.5));
+  g.addColorStop(0.35,rgba(superOn?'#c487ff':'#7dffcf',0.16));
+  g.addColorStop(1,rgba(col,0));
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(bx,by,gr,0,6.283); ctx.fill();
+  // 罩取环（半径=catchR 的可视化，把"还没发生的事"画出来）
+  var catchR=22+(superOn?18:0);
+  ctx.strokeStyle=rgba(col,0.85); ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(bx,by,catchR+8,0,6.283); ctx.stroke();
+  ctx.strokeStyle=rgba(col,0.35); ctx.lineWidth=1;
+  ctx.setLineDash([4,6]); ctx.beginPath(); ctx.arc(bx,by,catchR+8+6,0,6.283); ctx.stroke();
+  ctx.setLineDash([]);
+  // 十字准星
+  ctx.strokeStyle=rgba(col,0.9); ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.moveTo(bx-7,by);ctx.lineTo(bx+7,by);ctx.moveTo(bx,by-7);ctx.lineTo(bx,by+7); ctx.stroke();
+  ctx.restore();
+}
+
+// ============ HUD ============
+function updateHUD(){
+  if(!S) return;
+  document.getElementById('score').textContent=S.score;
+  document.getElementById('combo').textContent='×'+(1+Math.min(Math.max(S.combo-1,0),20)*0.15).toFixed(2).replace(/\.00$/,'');
+  document.getElementById('best').textContent=Math.max(S.best,S.score);
+  document.getElementById('seen').textContent=S.seenCount;
+  var ap=auroraPhase();
+  var tag=document.getElementById('phaseTag');
+  if(ap.on){tag.className='on';tag.textContent='极光·明';}
+  else{tag.className='off';tag.textContent='极光·暗';}
+  if(S.super>0){tag.className='off';tag.textContent='超感 '+S.super.toFixed(1)+'s';}
+  var bar=document.getElementById('energyBar');
+  bar.firstElementChild.style.width=(S.super>0?100:S.energy)+'%';
+  bar.classList.toggle('super',S.super>0);
+  document.getElementById('energyLbl').textContent=S.super>0?'超感进行中':'观测能量';
+}
+
+// ============ 主循环 ============
+var hudTick=0;
+function tick(ts){
+  if(!S.t0) S.t0=ts;
+  if(!S.lastTs) S.lastTs=ts;
+  var dt=(ts-S.lastTs)/1000; S.lastTs=ts;
+  if(dt<0)dt=0; if(dt>0.1)dt=0.1;
+  update(dt);
+  render();
+  hudTick+=dt; if(hudTick>0.06){hudTick=0; updateHUD();}
+  requestAnimationFrame(tick);
+}
+
+// ============ 交互 ============
+function moveBeam(clientX,clientY){
+  var p=toLogical(clientX,clientY);
+  S.beam.tx=clamp(p.x,0,W); S.beam.ty=clamp(p.y,0,H);
+}
+cv.addEventListener('pointerdown',function(e){ moveBeam(e.clientX,e.clientY); });
+cv.addEventListener('pointermove',function(e){ if(e.buttons||e.pointerType==='touch'||S.phase==='play') moveBeam(e.clientX,e.clientY); });
+window.addEventListener('pointerup',function(){});
+
+document.getElementById('btnMute').onclick=function(){
+  S.mute=!S.mute; this.textContent=S.mute?'♪̸':'♪';
+  this.setAttribute('aria-pressed',S.mute?'true':'false'); save();
+};
+document.getElementById('btnCodex').onclick=function(){ buildCodex(); showModal('mCodex'); };
+document.getElementById('codexClose').onclick=function(){ hideModal('mCodex'); };
+document.getElementById('btnStart').onclick=function(){ startNight(); };
+document.getElementById('btnRest').onclick=function(){ settle(); };
+document.getElementById('btnAgain').onclick=function(){ hideModal('mSettle'); startNight(); };
+document.getElementById('btnSettleCodex').onclick=function(){ buildCodex(); showModal('mCodex'); };
+
+function showModal(id){ document.getElementById(id).classList.add('show'); }
+function hideModal(id){ document.getElementById(id).classList.remove('show'); }
+
+function startNight(){
+  S.phase='play';
+  S.score=0; S.combo=0; S.maxCombo=0; S.lastCatch=-99;
+  S.energy=0; S.super=0; S.seenCount=Object.keys(S.seen).length;
+  S.creatures=[]; S.ripples=[]; S.floaters=[]; S.spawnTimer=0.2; S.win=false;
+  S.beam.x=W*0.5; S.beam.y=H*0.62; S.beam.tx=S.beam.x; S.beam.ty=S.beam.y;
+  S.t=0; S.t0=0; S.lastTs=0;
+  hideModal('mStart'); hideModal('mSettle');
+  for(var i=0;i<4;i++) spawnCreature();
+  updateHUD();
+}
+function settle(){
+  if(S.phase!=='play') return;
+  // 结算顺序：先判 win，再算分（finalScore 冻结），再停表
+  S.win=S.seenCount>=SPECIES.length;
+  var finalScore=S.score + (S.win?300:0);
+  S.score=finalScore;
+  if(finalScore>S.best){S.best=finalScore;}
+  if(S.seenCount>S.bestSeen){S.bestSeen=S.seenCount;}
+  S.phase='settle';
+  save();
+  document.getElementById('stScore').textContent=finalScore;
+  document.getElementById('stSeen').textContent=S.seenCount+' / 7';
+  document.getElementById('stCombo').textContent=S.maxCombo;
+  document.getElementById('settleLead').textContent=S.win?'完整星图 · 七种皆已记录':'今夜的星图，又亮了一点';
+  document.getElementById('settleText').textContent=S.win
+    ? '七种光，都被你认出来了。这一夜值得被记住。'
+    : (S.seenCount>0?'你把今夜的光，都记下来了。还有几种，留给下一夜。':'夜还长，慢慢来——光会等你。');
+  showModal('mSettle');
+}
+function buildCodex(){
+  document.getElementById('codexProgress').textContent='已记录 '+S.seenCount+' / 7 种。稀有生物只在极光熄灭的间隙现身。';
+  var grid=document.getElementById('codexGrid'); grid.innerHTML='';
+  for(var i=0;i<SPECIES.length;i++){
+    var sp=SPECIES[i], got=!!S.seen[i];
+    var d=document.createElement('div'); d.className='sp'+(got?'':' locked');
+    d.innerHTML='<div class="dot" style="color:'+sp.color+'"></div>'+
+      '<div><div class="nm">'+(got?sp.name:'？？？')+'</div>'+
+      '<div class="ds">'+(got?sp.ds:sp.code+' · 尚未记录')+'</div></div>'+
+      (sp.rare?'<div class="rk">稀有</div>':'');
+    grid.appendChild(d);
+  }
+}
+
+// ============ 测试钩子 ============
+window.__AURORA={
+  state:function(){return {phase:S.phase,t:S.t,score:S.score,combo:S.combo,maxCombo:S.maxCombo,
+    energy:S.energy,superT:S.super,seenCount:S.seenCount,seen:JSON.parse(JSON.stringify(S.seen)),
+    creatures:S.creatures.length,best:S.best,auroraOn:auroraOn(),
+    clist:S.creatures.map(function(c){return {x:c.x,y:c.y,kind:c.kind,rare:c.rare,active:c.active};})};},
+  start:function(){startNight();},
+  setBeam:function(x,y){S.beam.tx=x;S.beam.ty=y;}, // 模拟指针目标，位移由 update 平滑产生
+  setTime:function(t){S.t=t;},
+  spawn:function(kind,x,y){var sp=SPECIES[kind];S.creatures.push({kind:kind,x:x,y:y,vx:0,vy:0,phase:0,r:sp.r,born:S.t,life:0,caught:false,rare:sp.rare,active:true,glow:1});return S.creatures.length-1;},
+  catchAt:function(kind){ // 强制罩取指定 kind（用于逻辑验收）
+    for(var i=0;i<S.creatures.length;i++){var c=S.creatures[i];if(c.kind===kind&&!c.caught){catchCreature(c);S.creatures.splice(i,1);return true;}}
+    return false;},
+  update:function(dt){update(dt);},
+  render:function(){render();},
+  settle:function(){settle();},
+  reset:function(){try{localStorage.removeItem(LS_KEY);}catch(e){} load();},
+  species:function(){return SPECIES.map(function(s){return {code:s.code,name:s.name,rare:s.rare};});},
+  addEnergy:function(v){S.energy=clamp(S.energy+v,0,100);if(S.energy>=100&&S.super<=0){S.super=5;S.energy=0;}}
+};
+
+// ============ 启动 ============
+load();
+document.getElementById('btnMute').textContent=S.mute?'♪̸':'♪';
+document.getElementById('btnMute').setAttribute('aria-pressed',S.mute?'true':'false');
+seedMotes();
+resize();
+updateHUD();
+// ?auto=1：直接开局 + 隐藏遮罩，供 make_thumbs 截真实画面
+var params=new URLSearchParams(location.search);
+if(params.get('auto')==='1'){
+  document.documentElement.classList.add('autoshot');
+  startNight();
+  // 种子化摆几条生物在光束附近，保证截图有内容
+  for(var a=0;a<3;a++) spawnCreature();
+  for(var b=0;b<2;b++) spawnCreature();
+}
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

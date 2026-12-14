@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>果熟了 · 接果篮</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#1b1430;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;}
+  #cv{display:block;position:fixed;inset:0;touch-action:none;}
+  /* 开场遮罩：淡出后必须同步 pointerEvents='none'，否则开局点击被它吃掉 */
+  #mask{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;color:#fff7e8;
+    background:radial-gradient(120% 90% at 50% 30%,rgba(60,40,90,.55),rgba(20,14,40,.92));
+    transition:opacity .6s ease;padding:24px;box-sizing:border-box;
+    pointer-events:none;}  /* 关键：让首次点击穿透到 canvas，否则开局点击被遮罩吃掉 */
+  #mask.hide{opacity:0;}
+  #mask h1{font-size:clamp(34px,9vw,64px);margin:0 0 6px;letter-spacing:.08em;
+    text-shadow:0 2px 18px rgba(255,180,90,.4);}
+  #mask .sub{font-size:clamp(14px,4vw,20px);opacity:.9;margin-bottom:22px;color:#ffe9c7;}
+  #mask .how{font-size:clamp(12px,3.4vw,15px);line-height:1.9;opacity:.82;max-width:560px;}
+  #mask .go{margin-top:24px;font-size:clamp(15px,4.2vw,20px);padding:12px 30px;border-radius:999px;
+    background:linear-gradient(180deg,#ffd28a,#ff9f5a);color:#5a2a10;font-weight:700;
+    box-shadow:0 6px 22px rgba(255,150,80,.45);animation:pulse 1.6s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
+  /* 控制按钮：固定右上角（禁止右下角） */
+  #sound{position:fixed;top:14px;right:14px;z-index:30;border:none;cursor:pointer;
+    background:rgba(255,255,255,.14);color:#fff7e8;font-size:13px;padding:8px 12px;
+    border-radius:10px;backdrop-filter:blur(4px);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button id="sound">声音：开</button>
+<div id="mask">
+  <h1>果熟了</h1>
+  <div class="sub">接住落下来的果子</div>
+  <div class="how">
+    拖动屏幕（或移动鼠标）让篮子接住掉落的果子。<br>
+    连续接住会累加连击，分数翻倍涨得更快。<br>
+    发黑发皱的是坏果，别去接它，接了会扣分。<br>
+    一局 60 秒，尽量拿高分，破了纪录再来一局。
+  </div>
+  <div class="go">点击任意处 · 开始</div>
+</div>
+<script>
+(function(){
+  "use strict";
+  // ===== 顶层共享变量（带默认值，避免跨 handler 引用报错）=====
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var mask = document.getElementById('mask');
+  var soundBtn = document.getElementById('sound');
+  var W = window.innerWidth || 800, H = window.innerHeight || 600;
+  var DPR = Math.min(2, window.devicePixelRatio || 1);
+  var mx = W/2, my = H/2;          // 指针坐标
+  var downX = 0, downY = 0, lastDownT = 0;
+  var started = false, muted = false;
+  var actx = null;
+  var ROUND = 60;                  // 每局秒数
+  var basketW, basketH, basketY, fruitR;
+  var GOOD_COLORS = ['#ff7a6b','#ffb14e','#ffd86b','#8fd06b','#e98ad0','#7ad0c4'];
+
+  var basket = { x: W/2, targetX: W/2, bob: 0 };
+  var S = null;
+  function freshState(){
+    return {
+      mode:'enter',          // enter | play | over
+      score:0, best:loadBest(), combo:0, maxCombo:0,
+      timeLeft:ROUND, t:0, spawnT:0.5,
+      fruits:[], particles:[], floaters:[], leaves:[],
+    };
+  }
+
+  // ===== 工具函数 =====
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function lerp(a,b,t){ return a+(b-a)*t; }
+  function rand(a,b){ return a+Math.random()*(b-a); }
+  function pick(arr){ return arr[(Math.random()*arr.length)|0]; }
+
+  // ===== 布局 / 尺寸自适应 =====
+  function layout(){
+    basketW = clamp(W*0.17, 76, 168);
+    basketH = basketW*0.52;
+    basketY = H - Math.max(74, H*0.15);
+    fruitR  = clamp(W*0.024, 13, 27);
+    basket.x = clamp(basket.x, basketW/2, W-basketW/2);
+    basket.targetX = clamp(basket.targetX, basketW/2, W-basketW/2);
+  }
+  function resize(){
+    W = window.innerWidth || 800; H = window.innerHeight || 600;
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layout();
+  }
+
+  // ===== 音频（WebAudio 合成，零依赖；首次手势时初始化）=====
+  function initAudio(){
+    if(actx){ if(actx.resume) try{actx.resume();}catch(e){} return; }
+    try{ var AC = window.AudioContext || window.webkitAudioContext; actx = new AC(); }
+    catch(e){ actx = null; }
+  }
+  function tone(freq, dur, type, vol){
+    if(muted || !actx) return;
+    try{
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type||'sine'; o.frequency.value = freq;
+      var t0 = actx.currentTime;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(vol||0.18, t0+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0); o.stop(t0+dur+0.03);
+    }catch(e){}
+  }
+  function chime(combo){
+    var notes = [523.25,587.33,659.25,783.99,880.0,987.77];
+    tone(notes[Math.min(notes.length-1,(combo-1)%notes.length)], 0.26, 'sine', 0.16);
+    if(combo>1) tone(notes[Math.min(notes.length-1,(combo-1)%notes.length)]*1.5, 0.18,'triangle',0.06);
+  }
+  function buzz(){ tone(150, 0.18, 'square', 0.10); }
+  function thud(){ tone(220, 0.10, 'sine', 0.07); }
+  function fanfare(){ [523.25,659.25,783.99,1046.5].forEach(function(f,i){ setTimeout(function(){tone(f,0.3,'sine',0.14);},i*90); }); }
+
+  // ===== 存档（最高分，localStorage，失败降级）=====
+  function bestKey(){ return 'dg:best:194'; }
+  function loadBest(){ try{ return parseInt(localStorage.getItem(bestKey())||'0',10)||0; }catch(e){ return 0; } }
+  function saveBest(v){ try{ localStorage.setItem(bestKey(), String(v)); }catch(e){} }
+
+  // ===== 生成 =====
+  function makeLeaf(){
+    return { x:rand(0,W), y:rand(-H,H), s:rand(4,9), vy:rand(12,30), vx:rand(-8,8), rot:rand(0,6.28), vr:rand(-1,1), a:rand(0.25,0.6) };
+  }
+  function spawnFruit(ramp){
+    var x = fruitR + Math.random()*(W-2*fruitR);
+    var good = Math.random() > 0.17;
+    var fall = lerp(H*0.34, H*0.84, ramp);
+    S.fruits.push({
+      x:x, y:-fruitR, spd:fall*rand(0.85,1.18), rot:rand(0,6.28), vr:rand(-1.6,1.6),
+      good:good, color: good ? pick(GOOD_COLORS) : '#5d4a32', r:fruitR, caught:false, wob:rand(0,6.28)
+    });
+    if(S.fruits.length > 42) S.fruits.shift();
+  }
+  function addFloater(x,y,text,color){
+    S.floaters.push({x:x,y:y,text:text,color:color,life:0.9,vy:-46});
+    if(S.floaters.length>24) S.floaters.shift();
+  }
+  function burst(x,y,color){
+    var n = 10;
+    for(var i=0;i<n;i++){
+      var a = rand(0,6.28), sp = rand(40,160);
+      S.particles.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-40,life:rand(0.4,0.8),color:color,r:rand(2,4)});
+    }
+    if(S.particles.length>160) S.particles.splice(0,S.particles.length-160);
+  }
+  function puff(x,y){
+    for(var i=0;i<5;i++){
+      S.particles.push({x:x,y:y,vx:rand(-30,30),vy:rand(-10,30),life:rand(0.3,0.6),color:'rgba(180,170,160,0.7)',r:rand(2,4)});
+    }
+  }
+
+  // ===== 状态切换 =====
+  function startGame(){
+    S.mode = 'play';
+    S.score = 0; S.combo = 0; S.maxCombo = 0;
+    S.timeLeft = ROUND; S.fruits.length = 0; S.particles.length = 0; S.floaters.length = 0;
+    S.spawnT = 0.4;
+    basket.x = basket.targetX = W/2;
+  }
+  function endRound(){
+    S.mode = 'over';
+    if(S.score > S.best){ S.best = S.score; saveBest(S.best); fanfare(); }
+    else { thud(); }
+  }
+  function catchFruit(f){
+    if(f.good){
+      S.combo++; if(S.combo>S.maxCombo) S.maxCombo=S.combo;
+      var mult = Math.min(5, 1 + Math.floor(S.combo/4)*0.5);
+      var gain = Math.round(10*mult);
+      S.score += gain;
+      addFloater(f.x, basketY-basketH, '+'+gain, '#fff0c2');
+      burst(f.x, basketY-basketH, f.color);
+      chime(S.combo);
+    } else {
+      S.score = Math.max(0, S.score-15);
+      S.combo = 0;
+      addFloater(f.x, basketY-basketH, '-15', '#ff9a9a');
+      burst(f.x, basketY-basketH, '#7a6a4a');
+      buzz();
+    }
+  }
+
+  // ===== 更新 =====
+  function update(dt){
+    S.t += dt;
+    basket.bob = Math.sin(S.t*1.6)* (S.mode==='play'?3:6);
+    // 装饰落叶
+    if(S.leaves.length < 14){ for(var k=0;k<3;k++) S.leaves.push(makeLeaf()); }
+    for(var i=0;i<S.leaves.length;i++){
+      var lf=S.leaves[i]; lf.y+=lf.vy*dt; lf.x+=lf.vx*dt; lf.rot+=lf.vr*dt;
+      if(lf.y>H+20){ lf.y=-20; lf.x=rand(0,W); }
+    }
+
+    if(S.mode==='play'){
+      S.timeLeft -= dt;
+      // 篮子跟随指针（缓动）
+      basket.x += (basket.targetX - basket.x) * Math.min(1, 18*dt);
+      basket.x = clamp(basket.x, basketW/2, W-basketW/2);
+      // 生成
+      var ramp = 1 - S.timeLeft/ROUND;
+      var spawnInterval = lerp(0.95, 0.42, ramp);
+      S.spawnT -= dt;
+      if(S.spawnT <= 0){ spawnFruit(ramp); S.spawnT = spawnInterval * rand(0.7,1.25); }
+      // 果子下落 + 接取判定
+      var catchY = basketY - basketH*0.5;
+      for(var i=S.fruits.length-1;i>=0;i--){
+        var f = S.fruits[i];
+        f.y += f.spd*dt; f.rot += f.vr*dt; f.wob += dt*3;
+        if(!f.caught && f.y+f.r >= catchY && f.y-f.r < basketY+basketH &&
+           Math.abs(f.x-basket.x) <= basketW*0.5 + f.r*0.45){
+          f.caught = true; catchFruit(f); S.fruits.splice(i,1); continue;
+        }
+        if(f.y - f.r > H + 40){
+          S.fruits.splice(i,1);
+          if(f.good){ S.combo = 0; }   // 漏接好果只断连击，不扣分
+          puff(f.x, H-20); thud();
+        }
+      }
+      if(S.timeLeft <= 0){ S.timeLeft = 0; endRound(); }
+    }
+    // 粒子 / 飘字（所有模式都更新，让终章更顺）
+    for(var p=S.particles.length-1;p>=0;p--){
+      var pa=S.particles[p]; pa.life-=dt; pa.x+=pa.vx*dt; pa.y+=pa.vy*dt; pa.vy+=220*dt;
+      if(pa.life<=0) S.particles.splice(p,1);
+    }
+    for(var q=S.floaters.length-1;q>=0;q--){
+      var fl=S.floaters[q]; fl.life-=dt; fl.y+=fl.vy*dt;
+      if(fl.life<=0) S.floaters.splice(q,1);
+    }
+  }
+
+  // ===== 绘制 =====
+  function drawBg(){
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#3a2a5e'); g.addColorStop(0.45,'#5a3b6e'); g.addColorStop(1,'#caa06a');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    // 远山
+    ctx.fillStyle = 'rgba(40,28,60,0.55)';
+    ctx.beginPath(); ctx.moveTo(0,H*0.72);
+    ctx.quadraticCurveTo(W*0.25,H*0.62,W*0.5,H*0.72);
+    ctx.quadraticCurveTo(W*0.78,H*0.82,W,H*0.7); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(30,20,46,0.5)';
+    ctx.beginPath(); ctx.moveTo(0,H*0.82);
+    ctx.quadraticCurveTo(W*0.35,H*0.74,W*0.6,H*0.84);
+    ctx.quadraticCurveTo(W*0.85,H*0.9,W,H*0.83); ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+  }
+  function drawLeaves(){
+    for(var i=0;i<S.leaves.length;i++){
+      var l=S.leaves[i]; ctx.save();
+      ctx.globalAlpha=l.a; ctx.translate(l.x,l.y); ctx.rotate(l.rot);
+      ctx.fillStyle='#e9c98a';
+      ctx.beginPath(); ctx.ellipse(0,0,l.s,l.s*0.45,0,0,6.28); ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha=1;
+  }
+  function drawFruit(f){
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+    if(f.good){
+      var gr = ctx.createRadialGradient(-f.r*0.3,-f.r*0.3,f.r*0.2,0,0,f.r);
+      gr.addColorStop(0,'#ffffff'); gr.addColorStop(0.25,f.color); gr.addColorStop(1,shade(f.color,-0.35));
+      ctx.fillStyle=gr;
+      ctx.beginPath(); ctx.arc(0,0,f.r,0,6.28); ctx.fill();
+      // 高光
+      ctx.fillStyle='rgba(255,255,255,0.5)';
+      ctx.beginPath(); ctx.arc(-f.r*0.32,-f.r*0.32,f.r*0.22,0,6.28); ctx.fill();
+      // 叶子
+      ctx.fillStyle='#6cbf5a';
+      ctx.beginPath(); ctx.ellipse(f.r*0.15,-f.r*0.92,f.r*0.34,f.r*0.16,0.6,0,6.28); ctx.fill();
+    } else {
+      var g2 = ctx.createRadialGradient(0,0,f.r*0.2,0,0,f.r);
+      g2.addColorStop(0,'#8a7350'); g2.addColorStop(1,'#3f3322');
+      ctx.fillStyle=g2; ctx.beginPath(); ctx.arc(0,0,f.r,0,6.28); ctx.fill();
+      // 发皱的暗斑
+      ctx.fillStyle='rgba(20,15,10,0.7)';
+      ctx.beginPath(); ctx.arc(-f.r*0.2,f.r*0.1,f.r*0.28,0,6.28); ctx.fill();
+      ctx.beginPath(); ctx.arc(f.r*0.3,-f.r*0.1,f.r*0.2,0,6.28); ctx.fill();
+    }
+    ctx.restore();
+  }
+  function drawBasket(){
+    var bx = basket.x, by = basketY + basket.bob;
+    var topW = basketW, botW = basketW*0.66, h = basketH;
+    ctx.save();
+    // 篮身
+    ctx.beginPath();
+    ctx.moveTo(bx-topW/2, by-h/2);
+    ctx.lineTo(bx+topW/2, by-h/2);
+    ctx.lineTo(bx+botW/2, by+h/2);
+    ctx.lineTo(bx-botW/2, by+h/2);
+    ctx.closePath();
+    var bg = ctx.createLinearGradient(bx-topW/2,0,bx+topW/2,0);
+    bg.addColorStop(0,'#a9743f'); bg.addColorStop(0.5,'#d59a5a'); bg.addColorStop(1,'#a9743f');
+    ctx.fillStyle=bg; ctx.fill();
+    // 编织纹
+    ctx.strokeStyle='rgba(90,55,25,0.55)'; ctx.lineWidth=Math.max(1.5,basketW*0.02);
+    for(var i=1;i<4;i++){ var yy=by-h/2 + h*i/4; ctx.beginPath(); ctx.moveTo(bx-topW/2 + (topW-botW)/2*(i/4), yy); ctx.lineTo(bx+topW/2 - (topW-botW)/2*(i/4), yy); ctx.stroke(); }
+    for(var j=-2;j<=2;j++){ var xx=bx + j*topW*0.22; ctx.beginPath(); ctx.moveTo(xx, by-h/2); ctx.lineTo(xx*(botW/topW)+bx*(1-botW/topW), by+h/2); ctx.stroke(); }
+    // 篮口
+    ctx.strokeStyle='#7a4d24'; ctx.lineWidth=Math.max(2,basketW*0.04);
+    ctx.beginPath(); ctx.ellipse(bx, by-h/2, topW/2, h*0.16, 0,0,6.28); ctx.stroke();
+    ctx.fillStyle='rgba(120,80,40,0.4)';
+    ctx.beginPath(); ctx.ellipse(bx, by-h/2, topW/2*0.92, h*0.12, 0,0,6.28); ctx.fill();
+    ctx.restore();
+  }
+  function drawParticles(){
+    for(var i=0;i<S.particles.length;i++){
+      var p=S.particles[i]; ctx.globalAlpha=Math.max(0,Math.min(1,p.life*1.4));
+      ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,6.28); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+  function drawFloaters(){
+    ctx.textAlign='center'; ctx.font='700 '+Math.max(14,basketW*0.18)+'px sans-serif';
+    for(var i=0;i<S.floaters.length;i++){
+      var f=S.floaters[i]; ctx.globalAlpha=Math.max(0,Math.min(1,f.life*1.3));
+      ctx.fillStyle=f.color; ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha=1;
+  }
+  function drawHUD(){
+    if(S.mode==='enter') return;
+    ctx.textAlign='left';
+    ctx.fillStyle='#fff7e8'; ctx.font='700 '+Math.max(18,Math.min(30,W*0.045))+'px sans-serif';
+    ctx.fillText('得分 '+S.score, 18, 40);
+    ctx.font='600 '+Math.max(12,Math.min(16,W*0.026))+'px sans-serif';
+    ctx.fillStyle='rgba(255,247,232,0.8)';
+    ctx.fillText('最高 '+S.best, 18, 62);
+    // 连击
+    if(S.combo>1){
+      var mult = Math.min(5, 1 + Math.floor(S.combo/4)*0.5);
+      ctx.textAlign='center';
+      ctx.fillStyle='#ffe08a'; ctx.font='700 '+Math.max(16,Math.min(24,W*0.038))+'px sans-serif';
+      ctx.fillText('连击 x'+S.combo+'  ('+mult.toFixed(1)+'倍)', W/2, 38);
+    }
+    // 时间条
+    ctx.textAlign='right';
+    ctx.fillStyle='#fff7e8'; ctx.font='700 '+Math.max(16,Math.min(26,W*0.04))+'px sans-serif';
+    ctx.fillText(Math.ceil(S.timeLeft)+'s', W-18, 40);
+    var barW=Math.min(W*0.5,260), bx=W-barW-18, by=52;
+    ctx.fillStyle='rgba(255,255,255,0.22)'; ctx.fillRect(bx,by,barW,6);
+    ctx.fillStyle='#ffce7a'; ctx.fillRect(bx,by,barW*Math.max(0,S.timeLeft/ROUND),6);
+  }
+  function drawOver(){
+    ctx.fillStyle='rgba(20,14,40,0.72)'; ctx.fillRect(0,0,W,H);
+    ctx.textAlign='center';
+    ctx.fillStyle='#fff7e8'; ctx.font='700 '+Math.max(26,Math.min(46,W*0.07))+'px sans-serif';
+    ctx.fillText('时间到！', W/2, H*0.34);
+    ctx.font='700 '+Math.max(30,Math.min(54,W*0.085))+'px sans-serif';
+    ctx.fillStyle='#ffd28a';
+    ctx.fillText('本局 '+S.score, W/2, H*0.46);
+    ctx.font='600 '+Math.max(15,Math.min(22,W*0.034))+'px sans-serif';
+    ctx.fillStyle='#fff7e8';
+    var bestTxt = (S.score>=S.best && S.score>0) ? '新纪录！最高 '+S.best : '最高 '+S.best;
+    ctx.fillText(bestTxt, W/2, H*0.53);
+    ctx.fillStyle='rgba(255,247,232,0.85)'; ctx.font='500 '+Math.max(13,Math.min(18,W*0.028))+'px sans-serif';
+    ctx.fillText('接住的每一颗，都算数。', W/2, H*0.60);
+    ctx.fillStyle='#ffe08a'; ctx.font='700 '+Math.max(15,Math.min(22,W*0.036))+'px sans-serif';
+    ctx.fillText('点击任意处 · 再来一局', W/2, H*0.69);
+  }
+  function draw(){
+    ctx.fillStyle='#1b1430'; ctx.fillRect(0,0,W,H);  // 硬清屏
+    drawBg();
+    drawLeaves();
+    for(var i=0;i<S.fruits.length;i++) drawFruit(S.fruits[i]);
+    drawBasket();
+    drawParticles();
+    drawFloaters();
+    drawHUD();
+    if(S.mode==='over') drawOver();
+  }
+  // 颜色加深
+  function shade(hex, amt){
+    var c = hex.replace('#',''); if(c.length===3) c=c[0]+c[0]+c[1]+c[1]+c[2]+c[2];
+    var r=parseInt(c.substr(0,2),16),g=parseInt(c.substr(2,2),16),b=parseInt(c.substr(4,2),16);
+    r=clamp(Math.round(r*(1+amt)),0,255); g=clamp(Math.round(g*(1+amt)),0,255); b=clamp(Math.round(b*(1+amt)),0,255);
+    return 'rgb('+r+','+g+','+b+')';
+  }
+
+  // ===== 输入（单绑定 + 70ms 防抖；指针移动控制篮子）=====
+  function onDown(e){
+    var t = performance.now();
+    if(t - lastDownT < 70) return;       // 防抖
+    lastDownT = t;
+    if(e.clientX!=null){ mx=e.clientX; my=e.clientY; }
+    if(!started){
+      started = true; initAudio();
+      mask.classList.add('hide');
+      startGame();
+      return;
+    }
+    if(S.mode==='over'){ startGame(); return; }
+    if(S.mode==='play'){ /* 轻点也可做点反馈，但不影响篮子跟随 */ }
+  }
+  function onMove(e){
+    if(e.clientX!=null){ mx=e.clientX; my=e.clientY; }
+    if(S.mode==='play'){ basket.targetX = clamp(mx, basketW/2, W-basketW/2); }
+  }
+  function onKey(e){
+    if(S.mode!=='play') return;
+    if(e.key==='ArrowLeft') basket.targetX = clamp(basket.targetX - W*0.06, basketW/2, W-basketW/2);
+    if(e.key==='ArrowRight') basket.targetX = clamp(basket.targetX + W*0.06, basketW/2, W-basketW/2);
+  }
+  cv.addEventListener('pointerdown', onDown);
+  cv.addEventListener('pointermove', onMove);
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
+  soundBtn.addEventListener('click', function(e){
+    e.stopPropagation();
+    muted = !muted;
+    soundBtn.textContent = muted ? '声音：关' : '声音：开';
+    if(!muted) initAudio();
+  });
+
+  // ===== 主循环（测试时 requestAnimationFrame 为 no-op，手动驱动）=====
+  var last = (typeof performance!=='undefined' && performance.now) ? performance.now() : 0;
+  function loop(t){
+    var dt = Math.min(0.05, ((t-last)/1000) || 0); last = t;
+    update(dt); draw();
+    if(typeof requestAnimationFrame!=='undefined') requestAnimationFrame(loop);
+  }
+
+  // ===== 启动 =====
+  resize();
+  S = freshState();
+
+  // 探针：必须用 getter，否则 restart 后拿不到新 S
+  window.__G = {
+    get S(){ return S; },
+    get basket(){ return basket; },
+    startGame: startGame, endRound: endRound, update: update, draw: draw,
+    resize: resize, spawnFruit: spawnFruit, catchFruit: catchFruit,
+    initAudio: initAudio, setMuted: function(v){ muted=v; },
+    get started(){ return started; }
+  };
+
+  if(typeof requestAnimationFrame!=='undefined') requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

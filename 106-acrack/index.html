@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>帘 · 留一条缝</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#14100e;height:100%;width:100%;
+    -webkit-tap-highlight-color:transparent;touch-action:none;overscroll-behavior:none;}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%;touch-action:none;}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:3;
+    background:radial-gradient(ellipse 78% 68% at 50% 52%, rgba(0,0,0,0) 40%, rgba(8,5,4,.30) 74%, rgba(6,4,3,.62) 100%);}
+  #dim{position:fixed;inset:0;pointer-events:none;z-index:4;background:#0a0705;opacity:.30;transition:opacity .5s linear;}
+  #snd{position:fixed;top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
+    z-index:9;width:38px;height:38px;border-radius:19px;border:1px solid rgba(226,205,170,.26);
+    background:rgba(28,22,18,.5);color:rgba(232,214,184,.72);font-size:15px;line-height:1;
+    cursor:pointer;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+    display:flex;align-items:center;justify-content:center;padding:0;font-family:serif;}
+  #snd:active{transform:scale(.93);}
+  #mask{position:fixed;inset:0;z-index:20;background:#14100e;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;transition:opacity 1s ease;
+    font-family:"Songti SC","STSong","SimSun",serif;color:#e6d6bc;padding:24px;box-sizing:border-box;text-align:center;}
+  #mask h1{font-size:clamp(25px,6.4vw,40px);font-weight:400;letter-spacing:.30em;margin:0 0 6px;
+    text-indent:.30em;color:#eadcc4;}
+  #mask .sub{font-size:clamp(11px,2.7vw,14px);letter-spacing:.18em;color:rgba(214,192,160,.5);margin-bottom:30px;}
+  #mask ul{list-style:none;padding:0;margin:0 0 34px;max-width:400px;}
+  #mask li{font-size:clamp(12.5px,3.1vw,15px);line-height:2.15;color:rgba(224,205,175,.80);letter-spacing:.055em;}
+  #mask li b{font-weight:400;color:#f0dfc2;border-bottom:1px solid rgba(212,168,104,.42);padding-bottom:1px;}
+  #mask .tip{font-size:clamp(10.5px,2.5vw,12.5px);color:rgba(196,176,148,.42);letter-spacing:.10em;margin-top:-22px;margin-bottom:32px;}
+  #bStart{font-family:inherit;font-size:clamp(13px,3.2vw,16px);letter-spacing:.42em;text-indent:.42em;
+    color:#f2e2c6;background:rgba(96,72,44,.20);border:1px solid rgba(214,174,110,.44);
+    border-radius:2px;padding:13px 34px;cursor:pointer;transition:background .3s,border-color .3s;}
+  #bStart:hover{background:rgba(126,96,58,.32);border-color:rgba(226,190,128,.68);}
+  #bStart:active{transform:scale(.97);}
+  #fin{position:fixed;inset:0;z-index:15;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;opacity:0;pointer-events:none;transition:opacity 2.4s ease;
+    font-family:"Songti SC","STSong","SimSun",serif;text-align:center;padding:26px;box-sizing:border-box;
+    background:radial-gradient(ellipse 62% 52% at 50% 50%, rgba(20,14,9,.80) 0%, rgba(16,11,8,.56) 62%, rgba(14,10,7,.10) 100%);}
+  #fin.on{opacity:1;pointer-events:auto;}
+  #fin p{margin:0 0 15px;font-size:clamp(13.5px,3.5vw,18px);line-height:2.05;letter-spacing:.14em;
+    color:rgba(238,220,190,.90);}
+  #fin p.s{font-size:clamp(11.5px,2.8vw,14px);color:rgba(206,184,152,.58);letter-spacing:.10em;line-height:1.95;}
+  #bMore{margin-top:22px;font-family:inherit;font-size:clamp(11.5px,2.8vw,13.5px);letter-spacing:.34em;
+    text-indent:.34em;color:rgba(232,212,178,.72);background:transparent;
+    border:1px solid rgba(206,170,112,.34);border-radius:2px;padding:10px 26px;cursor:pointer;}
+  #bMore:hover{border-color:rgba(226,190,128,.62);color:#f2e2c6;}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="dim"></div>
+<div id="vig"></div>
+<button id="snd" aria-label="sound">&#9834;</button>
+<div id="fin">
+  <p>门不必全开，也不必关死。</p>
+  <p>留一条缝，就算开着门。</p>
+  <p class="s">说不出口的那个「不」，<br>其实不是把人关在外面，<br>只是给自己留一点地方。</p>
+  <button id="bMore">再坐一会儿</button>
+</div>
+<div id="mask">
+  <h1>帘</h1>
+  <div class="sub">留 一 条 缝</div>
+  <ul>
+    <li>上下<b>拖动竹帘</b>，决定门开多大</li>
+    <li>门外有人来敲门，<b>点他</b>就放他进来</li>
+    <li><b>按住屋里</b>，歇一会儿</li>
+    <li>不收也不会有人生气</li>
+  </ul>
+  <div class="tip">没有分数，也不会失败。看着也行。</div>
+  <button id="bStart">进 屋</button>
+</div>
+<script>
+"use strict";
+/* ============ 顶层状态（跨 handler 共享，必须先声明） ============ */
+var cv=null, ctx=null, W=1, H=1, DPR=1, S=null;
+var mx=0, my=0, pressing=false, downX=0, downY=0, lastDownT=-9999;
+var dragMode='', dragStartY=0, dragStartOpen=0, pendGuest=-1, moved=false;
+var AC=null, MG=null, soundOn=true, started=false, lastT=0, rafId=0;
+var dimEl=null, finEl=null, finShown=false;
+
+/* ============ 确定性随机 ============ */
+function mkRng(seed){var s=seed>>>0;return function(){s^=s<<13;s>>>=0;s^=s>>17;s^=s<<5;s>>>=0;return (s>>>0)/4294967296;};}
+var rnd=mkRng(1060805);
+function R(a,b){return a+(b-a)*rnd();}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function lerp(a,b,t){return a+(b-a)*t;}
+function ease3(t){return t<0?0:(t>1?1:t*t*(3-2*t));}
+
+/* ============ 八音齐套（金石土革丝木匏竹） ============ */
+/* 每位来客固定一种材质音色，八种全集不重复 */
+var BAYIN=[
+  {n:'jin',  f:523.25, kind:'box'},
+  {n:'shi',  f:783.99, kind:'child'},
+  {n:'tu',   f:293.66, kind:'pack'},
+  {n:'ge',   f:110.00, kind:'dog'},
+  {n:'si',   f:392.00, kind:'umbrella'},
+  {n:'mu',   f:659.25, kind:'cane'},
+  {n:'pao',  f:440.00, kind:'baby'},
+  {n:'zhu',  f:587.33, kind:'bird'}
+];
+/* 门外站位：gx 相对门框宽 0..1，d=景深档 0近 1中 2远 */
+var SPOT=[
+  {gx:0.175,d:0},{gx:0.435,d:0},{gx:0.735,d:0},
+  {gx:0.295,d:1},{gx:0.585,d:1},{gx:0.870,d:1},
+  {gx:0.095,d:2},{gx:0.690,d:2}
+];
+
+/* ============ 音频（WebAudio 合成，零外部依赖） ============ */
+function initAudio(){
+  if(AC) return;
+  try{
+    var C=window.AudioContext||window.webkitAudioContext;
+    if(!C) return;
+    AC=new C();
+    MG=AC.createGain(); MG.gain.value=0.30; MG.connect(AC.destination);
+  }catch(e){ AC=null; }
+}
+function noiseBuf(dur){
+  var n=Math.max(1,Math.floor(AC.sampleRate*dur));
+  var b=AC.createBuffer(1,n,AC.sampleRate), d=b.getChannelData(0);
+  for(var i=0;i<n;i++) d[i]=(Math.random()*2-1);
+  return b;
+}
+/* 八音敲门声：不同材质不同合成方式 */
+function knockSound(name,freq,vol){
+  if(!AC||!soundOn) return;
+  var t=AC.currentTime, g=AC.createGain(); g.connect(MG);
+  var v=(vol==null?1:vol);
+  try{
+    if(name==='ge'){ /* 革 · 鼓 */
+      var src=AC.createBufferSource(); src.buffer=noiseBuf(0.30);
+      var bp=AC.createBiquadFilter(); bp.type='lowpass'; bp.frequency.value=260;
+      var o=AC.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(freq*1.6,t);
+      o.frequency.exponentialRampToValueAtTime(freq*0.7,t+0.16);
+      var og=AC.createGain(); og.gain.setValueAtTime(0.55*v,t); og.gain.exponentialRampToValueAtTime(0.001,t+0.30);
+      src.connect(bp); bp.connect(g); o.connect(og); og.connect(g);
+      g.gain.setValueAtTime(0.30*v,t); g.gain.exponentialRampToValueAtTime(0.0008,t+0.34);
+      src.start(t); src.stop(t+0.32); o.start(t); o.stop(t+0.32);
+    }else if(name==='mu'){ /* 木 · 木鱼 */
+      var s2=AC.createBufferSource(); s2.buffer=noiseBuf(0.10);
+      var bp2=AC.createBiquadFilter(); bp2.type='bandpass'; bp2.frequency.value=freq*1.4; bp2.Q.value=7;
+      s2.connect(bp2); bp2.connect(g);
+      g.gain.setValueAtTime(0.34*v,t); g.gain.exponentialRampToValueAtTime(0.0008,t+0.13);
+      s2.start(t); s2.stop(t+0.12);
+    }else if(name==='tu'){ /* 土 · 埙 */
+      var o3=AC.createOscillator(); o3.type='sine'; o3.frequency.value=freq;
+      var n3=AC.createBufferSource(); n3.buffer=noiseBuf(0.9);
+      var bp3=AC.createBiquadFilter(); bp3.type='bandpass'; bp3.frequency.value=freq*2.1; bp3.Q.value=3;
+      var ng=AC.createGain(); ng.gain.value=0.05*v;
+      o3.connect(g); n3.connect(bp3); bp3.connect(ng); ng.connect(g);
+      g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.20*v,t+0.14);
+      g.gain.exponentialRampToValueAtTime(0.0008,t+0.86);
+      o3.start(t); o3.stop(t+0.88); n3.start(t); n3.stop(t+0.88);
+    }else if(name==='si'){ /* 丝 · 琴弦 */
+      var o4=AC.createOscillator(); o4.type='sawtooth'; o4.frequency.value=freq;
+      var lp=AC.createBiquadFilter(); lp.type='lowpass';
+      lp.frequency.setValueAtTime(freq*5,t); lp.frequency.exponentialRampToValueAtTime(freq*1.2,t+0.5);
+      o4.connect(lp); lp.connect(g);
+      g.gain.setValueAtTime(0.20*v,t); g.gain.exponentialRampToValueAtTime(0.0008,t+0.72);
+      o4.start(t); o4.stop(t+0.74);
+    }else if(name==='pao'){ /* 匏 · 笙（双音） */
+      var oa=AC.createOscillator(), ob=AC.createOscillator();
+      oa.type='square'; ob.type='square';
+      oa.frequency.value=freq; ob.frequency.value=freq*1.5;
+      var lp5=AC.createBiquadFilter(); lp5.type='lowpass'; lp5.frequency.value=1500;
+      oa.connect(lp5); ob.connect(lp5); lp5.connect(g);
+      g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.11*v,t+0.10);
+      g.gain.setValueAtTime(0.11*v,t+0.30); g.gain.exponentialRampToValueAtTime(0.0008,t+0.66);
+      oa.start(t); oa.stop(t+0.68); ob.start(t); ob.stop(t+0.68);
+    }else if(name==='zhu'){ /* 竹 · 笛 */
+      var o6=AC.createOscillator(); o6.type='sine'; o6.frequency.setValueAtTime(freq*0.985,t);
+      o6.frequency.linearRampToValueAtTime(freq,t+0.09);
+      var n6=AC.createBufferSource(); n6.buffer=noiseBuf(0.5);
+      var hp=AC.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=2200;
+      var ng6=AC.createGain(); ng6.gain.setValueAtTime(0.045*v,t); ng6.gain.exponentialRampToValueAtTime(0.0005,t+0.18);
+      o6.connect(g); n6.connect(hp); hp.connect(ng6); ng6.connect(g);
+      g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.17*v,t+0.07);
+      g.gain.exponentialRampToValueAtTime(0.0008,t+0.60);
+      o6.start(t); o6.stop(t+0.62); n6.start(t); n6.stop(t+0.62);
+    }else{ /* 金 · 编钟 / 石 · 磬 */
+      var isJin=(name==='jin');
+      var o7=AC.createOscillator(); o7.type='triangle'; o7.frequency.value=freq;
+      var o8=AC.createOscillator(); o8.type='sine'; o8.frequency.value=freq*(isJin?2.76:3.01);
+      var g8=AC.createGain(); g8.gain.setValueAtTime(0.10*v,t);
+      g8.gain.exponentialRampToValueAtTime(0.0005,t+(isJin?0.9:0.5));
+      o7.connect(g); o8.connect(g8); g8.connect(g);
+      var dur=isJin?1.5:0.85;
+      g.gain.setValueAtTime(0.19*v,t); g.gain.exponentialRampToValueAtTime(0.0006,t+dur);
+      o7.start(t); o7.stop(t+dur+0.02); o8.start(t); o8.stop(t+dur+0.02);
+    }
+  }catch(e){}
+}
+/* 竹帘沙沙 */
+function rustle(amt){
+  if(!AC||!soundOn) return;
+  var t=AC.currentTime, a=clamp(amt,0,1);
+  try{
+    var s=AC.createBufferSource(); s.buffer=noiseBuf(0.16);
+    var bp=AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=2400+a*1800; bp.Q.value=1.1;
+    var g=AC.createGain();
+    g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.030*(0.35+a),t+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0004,t+0.15);
+    s.connect(bp); bp.connect(g); g.connect(MG);
+    s.start(t); s.stop(t+0.16);
+  }catch(e){}
+}
+/* 收下某位：暖和的一声 */
+function chime(f,v){
+  if(!AC||!soundOn) return;
+  var t=AC.currentTime;
+  try{
+    var o=AC.createOscillator(); o.type='sine'; o.frequency.value=f;
+    var o2=AC.createOscillator(); o2.type='sine'; o2.frequency.value=f*2;
+    var g2=AC.createGain(); g2.gain.setValueAtTime(0.05*(v||1),t); g2.gain.exponentialRampToValueAtTime(0.0004,t+0.7);
+    var g=AC.createGain();
+    g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.15*(v||1),t+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0006,t+1.25);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(MG);
+    o.start(t); o.stop(t+1.28); o2.start(t); o2.stop(t+1.28);
+  }catch(e){}
+}
+/* 呼吸低鸣 */
+function hum(up){
+  if(!AC||!soundOn) return;
+  var t=AC.currentTime;
+  try{
+    var o=AC.createOscillator(); o.type='sine';
+    o.frequency.setValueAtTime(up?146.83:174.61,t);
+    o.frequency.linearRampToValueAtTime(up?174.61:146.83,t+0.9);
+    var g=AC.createGain();
+    g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(0.075,t+0.35);
+    g.gain.exponentialRampToValueAtTime(0.0005,t+1.1);
+    o.connect(g); g.connect(MG); o.start(t); o.stop(t+1.12);
+  }catch(e){}
+}
+/* ============ 布局：每帧现算，resize 无残留 ============ */
+function geo(){
+  var port = H > W*1.06;
+  var fw = port ? Math.min(W*0.90, H*0.66) : Math.min(W*0.58, H*1.05);
+  var fh = port ? H*0.52 : H*0.60;
+  var fx = W*0.5;
+  var fy = port ? H*0.115 : H*0.100;
+  var y1 = fy+fh;
+  return {port:port, fw:fw, fh:fh, fx:fx, fy:fy,
+    x0:fx-fw/2, x1:fx+fw/2, y0:fy, y1:y1,
+    floorH:H-y1, MIN:Math.min(W,H)};
+}
+/* 来客在屏幕上的锚点 */
+function guestPos(g,G){
+  var sc = 1 - g.d*0.17;
+  var bx = G.x0 + G.fw*g.gx;
+  var by = G.y1 - g.d*G.fh*0.052 - (g.kind==='bird'? G.fh*0.30 : 0);
+  var hgt = G.fh*0.58*sc*(g.kind==='child'?0.66:(g.kind==='dog'?0.34:(g.kind==='bird'?0.20:1)));
+  return {x:bx, y:by, s:sc, h:hgt};
+}
+/* 屋内落座点 */
+function seatPos(i,G){
+  var n=8, t=(i+0.5)/n;
+  var x = G.x0 + G.fw*(0.10+0.80*t);
+  var y = G.y1 + G.floorH*(0.30 + (i%2)*0.20);
+  return {x:x,y:y};
+}
+
+/* ============ 状态 ============ */
+function newState(){
+  var gs=[], i;
+  for(i=0;i<8;i++){
+    gs.push({
+      i:i, name:BAYIN[i].n, f:BAYIN[i].f, kind:BAYIN[i].kind,
+      gx:SPOT[i].gx, d:SPOT[i].d,
+      knockT: 2.2 + i*1.35 + rnd()*2.2,   /* 距下次敲门 */
+      knockPh: 0,                          /* 敲门余韵 0..1 */
+      sway: rnd()*6.283,
+      glow: 0,                             /* 提示脉动 */
+      taken:false, walk:0,                 /* 进屋进度 */
+      settled:false, lamp:0,               /* 终章门口小灯 */
+      gift:0
+    });
+  }
+  return {
+    open: 0.58, openT: 0.58,          /* 帘开合：默认留一条更大的缝 */
+    vOpen: 0,
+    ease: 0,                          /* 自在弧线 0..1 */
+    warm: 0.18,                       /* 屋内暖度 */
+    guests: gs,
+    taken: 0,
+    restT: 0,                         /* 累计歇息秒 */
+    resting: 0,                       /* 当前按住呼吸 0..1 */
+    breath: 0,
+    dragged: 0,                       /* 累计拖帘量 */
+    idle: 0,
+    gifts: [],                        /* 门槛上的小礼物 */
+    dust:[], motes:[], sparks:[], ripples:[],
+    done:false, dt2:0, seq:-1, tSeq:0,
+    hintG:-1, hintLamp:0,
+    t:0
+  };
+}
+
+/* ============ 粒子 ============ */
+function addSpark(x,y,n,hue){
+  for(var i=0;i<n;i++){
+    if(S.sparks.length>110) break;
+    var a=rnd()*6.283, sp=R(12,52);
+    S.sparks.push({x:x,y:y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-R(6,26),
+      life:R(0.7,1.7),age:0,r:R(0.8,2.3),h:hue||42});
+  }
+}
+function addRipple(x,y,r0,mx2){
+  if(S.ripples.length>16) return;
+  S.ripples.push({x:x,y:y,r:r0||2,max:mx2||60,age:0,life:R(1.0,1.6)});
+}
+function seedDust(){
+  S.dust.length=0; S.motes.length=0;
+  for(var i=0;i<64;i++) S.dust.push({x:rnd(),y:rnd(),vx:R(-0.006,0.006),vy:R(-0.010,-0.002),r:R(0.5,1.5),a:R(0.10,0.42),ph:rnd()*6.28});
+  for(var j=0;j<70;j++) S.motes.push({x:rnd(),y:rnd(),vy:R(-0.014,-0.003),vx:R(-0.008,0.008),r:R(0.5,1.9),a:R(0.12,0.5),ph:rnd()*6.28});
+}
+
+/* ============ 更新 ============ */
+function update(dt){
+  if(dt>0.05) dt=0.05;
+  S.t += dt;
+  S.idle += dt;
+  var G=geo();
+
+  /* --- 帘：弹性跟随目标 --- */
+  var before=S.open;
+  S.openT=clamp(S.openT,0,1);
+  S.open += (S.openT-S.open)*Math.min(1,dt*7.5);
+  S.vOpen = (S.open-before)/Math.max(dt,0.0001);
+  if(Math.abs(S.open-before)>0.004){
+    S.dragged += Math.abs(S.open-before);
+    S.dt2 += dt;
+    if(S.dt2>0.10){ S.dt2=0; rustle(clamp(Math.abs(S.vOpen)*1.4,0.05,1)); }
+  }
+
+  /* --- 呼吸 --- */
+  S.breath += dt*(S.resting>0.2? 0.42 : 0.60);
+  if(pressing && dragMode==='rest'){
+    S.resting = Math.min(1, S.resting+dt*0.55);
+    S.restT += dt;
+    if(S.resting>0.28 && S.resting-dt*0.55<=0.28) hum(true);
+  }else{
+    if(S.resting>0.28 && S.resting-dt*0.30<=0.28) hum(false);
+    S.resting = Math.max(0, S.resting-dt*0.30);
+  }
+
+  /* --- 屋内暖度：歇息 + 收下的人 + 帘关得多则屋内相对更暖 --- */
+  var closeW = 1-S.open;
+  var wTarget = 0.16 + S.taken*0.062 + S.resting*0.20 + closeW*0.16 + S.ease*0.16;
+  S.warm += (clamp(wTarget,0,1)-S.warm)*Math.min(1,dt*1.1);
+
+  /* --- 来客 --- */
+  var quiet = 0.30 + 0.70*(1-S.resting);   /* 歇息时外面自动变轻 */
+  var i,g;
+  for(i=0;i<S.guests.length;i++){
+    g=S.guests[i];
+    g.sway += dt*(0.5+i*0.06);
+    g.knockPh = Math.max(0, g.knockPh - dt*1.5);
+    g.glow = Math.max(0, g.glow - dt*0.7);
+
+    if(g.taken){
+      if(g.walk<1){ g.walk=Math.min(1,g.walk+dt*0.42); if(g.walk>=1) g.settled=true; }
+      continue;
+    }
+    /* 未收下的：偶尔敲门，不生气不离开 */
+    g.knockT -= dt*(S.resting>0.5?0.45:1);
+    if(g.knockT<=0){
+      g.knockT = R(5.5,11.5);
+      g.knockPh = 1;
+      var vis = guestVisible(g,G);
+      knockSound(g.name, g.f, (0.32+0.68*vis)*quiet);
+      var p=guestPos(g,G);
+      addRipple(p.x, Math.max(curtainY(G), p.y-p.h*0.55), 3, G.fh*0.10);
+    }
+  }
+
+  /* --- 温柔指引（零文字）：卡住时给一点脉动提示 --- */
+  S.hintG=-1; S.hintLamp=0;
+  if(!S.done){
+    if(S.ease>0.50 && S.taken<1){
+      var cand=-1, best=9;
+      for(i=0;i<S.guests.length;i++){ if(!S.guests[i].taken && S.guests[i].d<best){best=S.guests[i].d;cand=i;} }
+      S.hintG=cand;
+      if(cand>=0) S.guests[cand].glow=Math.max(S.guests[cand].glow, 0.55+0.45*Math.sin(S.t*2.0));
+    }else if(S.ease>0.78 && S.restT<4){
+      S.hintLamp = 0.5+0.5*Math.sin(S.t*1.7);
+    }
+  }
+
+  /* --- 自在弧线：留一条缝就慢慢涨；全开全关不掉只是慢 --- */
+  if(!S.done){
+    var inCrack = (S.open>=0.20 && S.open<=0.66);
+    var rate = inCrack ? 0.0205 : 0.0042;
+    if(S.ease>0.50 && S.taken<1) rate*=0.13;
+    if(S.ease>0.78 && S.restT<4) rate*=0.13;
+    if(S.dragged<0.25) rate*=0.55;   /* 还没真正动过帘 */
+    S.ease = clamp(S.ease + rate*dt, 0, 1);
+    if(S.ease>=1){ S.done=true; S.seq=0; S.tSeq=0; }
+  }
+
+  /* --- 终章序列 --- */
+  if(S.done){
+    S.tSeq += dt;
+    S.openT = lerp(S.openT, 0.33, Math.min(1,dt*0.55));
+    var step=Math.floor(S.tSeq/1.05);
+    while(S.seq<step && S.seq<8){
+      S.seq++;
+      var k=S.seq-1;
+      if(k>=0 && k<8){
+        S.guests[k].lamp=0.0001;
+        knockSound(S.guests[k].name, S.guests[k].f, 0.55);
+        var pp=guestPos(S.guests[k],G);
+        addSpark(pp.x, pp.y-pp.h*0.20, 8, 40);
+      }
+    }
+    for(i=0;i<8;i++){ if(S.guests[i].lamp>0) S.guests[i].lamp=Math.min(1,S.guests[i].lamp+dt*0.55); }
+    if(S.tSeq>10.2 && !finShown){ finShown=true; if(finEl) finEl.classList.add('on'); }
+  }
+
+  /* --- 闲置彩蛋：有人把一样小东西轻轻放在门槛上，然后退回去 --- */
+  if(S.idle>15 && !S.done && S.gifts.length<5){
+    var pool=[];
+    for(i=0;i<8;i++){ if(!S.guests[i].taken) pool.push(i); }
+    if(pool.length){
+      var gi=pool[Math.floor(rnd()*pool.length)];
+      var gp=guestPos(S.guests[gi],G);
+      S.gifts.push({gx:(gp.x-G.x0)/G.fw, a:0, ph:rnd()*6.28, hue:[42,36,50,30,46][S.gifts.length%5]});
+      S.guests[gi].gift=1;
+      chime(S.guests[gi].f*2, 0.35);
+      addSpark(gp.x, G.y1-G.fh*0.02, 6, 44);
+    }
+    S.idle=0;
+  }
+  for(i=0;i<S.gifts.length;i++){ S.gifts[i].a=Math.min(1,S.gifts[i].a+dt*0.5); }
+  for(i=0;i<8;i++){ if(S.guests[i].gift>0) S.guests[i].gift=Math.max(0,S.guests[i].gift-dt*0.35); }
+
+  /* --- 粒子 --- */
+  var sp;
+  for(i=S.sparks.length-1;i>=0;i--){
+    sp=S.sparks[i]; sp.age+=dt;
+    if(sp.age>=sp.life){ S.sparks.splice(i,1); continue; }
+    sp.x+=sp.vx*dt; sp.y+=sp.vy*dt; sp.vy+=26*dt; sp.vx*=(1-1.1*dt); sp.vy*=(1-0.8*dt);
+  }
+  for(i=S.ripples.length-1;i>=0;i--){
+    var rp=S.ripples[i]; rp.age+=dt;
+    if(rp.age>=rp.life){ S.ripples.splice(i,1); continue; }
+    rp.r = rp.r + (rp.max-rp.r)*Math.min(1,dt*2.0);
+  }
+  for(i=0;i<S.dust.length;i++){
+    var d=S.dust[i]; d.x+=d.vx*dt; d.y+=d.vy*dt; d.ph+=dt*0.8;
+    if(d.y<-0.05){d.y=1.05;d.x=rnd();} if(d.x<-0.05)d.x=1.05; if(d.x>1.05)d.x=-0.05;
+  }
+  for(i=0;i<S.motes.length;i++){
+    var m=S.motes[i]; m.x+=m.vx*dt; m.y+=m.vy*dt; m.ph+=dt*0.9;
+    if(m.y<-0.05){m.y=1.05;m.x=rnd();} if(m.x<-0.05)m.x=1.05; if(m.x>1.05)m.x=-0.05;
+  }
+
+  /* --- CSS 压暗层跟随暖度（避免每帧整屏 fillRect） --- */
+  syncDim();
+}
+var _lastDim=-1;
+function syncDim(){
+  if(!dimEl) return;
+  var v=Math.round(clamp(0.32-S.warm*0.30,0.02,0.40)*100)/100;
+  if(v!==_lastDim){ _lastDim=v; dimEl.style.opacity=String(v); }
+}
+function curtainY(G){ return G.y0 + G.fh*(1-S.open); }
+function guestVisible(g,G){
+  var p=guestPos(g,G), top=p.y-p.h, cy=curtainY(G);
+  if(top>=cy) return 1;
+  if(p.y<=cy) return 0;
+  return clamp((p.y-cy)/Math.max(p.h,1),0,1);
+}
+/* ============ 绘制工具 ============ */
+function rgba(r,g,b,a){ return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+(Math.round(a*1000)/1000)+')'; }
+function warmMix(t){ /* 屋内墙色随暖度：更亮一些 */
+  return {r:lerp(54,96,t), g:lerp(44,70,t), b:lerp(36,52,t)};
+}
+
+/* ---- 剪影：八类来客，零文字靠形状辨认 ---- */
+function drawSil(x,y,h,kind,col,alpha,sway){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.globalAlpha=alpha;
+  ctx.fillStyle=col;
+  var s=h, w=h*0.30, sw=Math.sin(sway)*0.020;
+  ctx.rotate(sw);
+  if(kind==='dog'){
+    ctx.beginPath();
+    ctx.ellipse(0,-s*0.52,s*0.62,s*0.34,0,0,6.283); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(s*0.58,-s*0.92,s*0.27,s*0.24,0,0,6.283); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(s*0.46,-s*1.10); ctx.lineTo(s*0.40,-s*1.42); ctx.lineTo(s*0.66,-s*1.12); ctx.closePath(); ctx.fill();
+    ctx.fillRect(-s*0.44,-s*0.30,s*0.16,s*0.30);
+    ctx.fillRect(s*0.24,-s*0.30,s*0.16,s*0.30);
+    ctx.save(); ctx.translate(-s*0.58,-s*0.66); ctx.rotate(-0.5+Math.sin(sway*2.2)*0.30);
+    ctx.fillRect(0,-s*0.06,s*0.50,s*0.11); ctx.restore();
+    ctx.restore(); return;
+  }
+  if(kind==='bird'){
+    ctx.beginPath(); ctx.ellipse(0,-s*0.55,s*0.52,s*0.40,0.15,0,6.283); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-s*0.36,-s*1.02,s*0.30,s*0.28,0,0,6.283); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-s*0.62,-s*1.04); ctx.lineTo(-s*0.96,-s*0.96); ctx.lineTo(-s*0.62,-s*0.90); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(s*0.30,-s*0.72); ctx.quadraticCurveTo(s*1.10,-s*0.90+Math.sin(sway*1.6)*s*0.10,s*1.24,-s*0.34); 
+    ctx.quadraticCurveTo(s*0.80,-s*0.50,s*0.30,-s*0.46); ctx.closePath(); ctx.fill();
+    ctx.fillRect(-s*0.16,-s*0.16,s*0.07,s*0.18); ctx.fillRect(s*0.06,-s*0.16,s*0.07,s*0.18);
+    ctx.restore(); return;
+  }
+  /* 人形通用：腿-身-头 */
+  var legT=-s*0.44, bodyT=-s*0.86, headR=s*0.115;
+  ctx.fillRect(-w*0.44,legT,w*0.30,s*0.44);
+  ctx.fillRect(w*0.14,legT,w*0.30,s*0.44);
+  ctx.beginPath();
+  ctx.moveTo(-w*0.52,legT+s*0.02);
+  ctx.quadraticCurveTo(-w*0.62,bodyT+s*0.10,-w*0.40,bodyT);
+  ctx.lineTo(w*0.40,bodyT);
+  ctx.quadraticCurveTo(w*0.62,bodyT+s*0.10,w*0.52,legT+s*0.02);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.arc(0,bodyT-headR*1.05,headR,0,6.283); ctx.fill();
+
+  if(kind==='box'){
+    ctx.fillRect(-w*0.46,-s*0.66,w*0.92,w*0.62);
+    ctx.globalAlpha=alpha*0.55;
+    ctx.fillRect(-w*0.46,-s*0.66+w*0.28,w*0.92,s*0.014);
+    ctx.globalAlpha=alpha;
+  }else if(kind==='child'){
+    /* 矮一点，抱着一只小球 */
+    ctx.beginPath(); ctx.arc(w*0.40,-s*0.56,w*0.24,0,6.283); ctx.fill();
+  }else if(kind==='pack'){
+    ctx.beginPath();
+    ctx.ellipse(-w*0.66,-s*0.72,w*0.42,s*0.22,0.12,0,6.283); ctx.fill();
+  }else if(kind==='umbrella'){
+    ctx.save(); ctx.translate(w*0.30,-s*1.12); ctx.rotate(0.18+Math.sin(sway*0.8)*0.04);
+    ctx.beginPath(); ctx.arc(0,0,s*0.34,Math.PI,6.283); ctx.fill();
+    ctx.fillRect(-s*0.012,0,s*0.024,s*0.42);
+    ctx.restore();
+  }else if(kind==='cane'){
+    ctx.save(); ctx.translate(w*0.58,-s*0.02); ctx.rotate(0.06);
+    ctx.fillRect(-s*0.013,-s*0.80,s*0.026,s*0.80);
+    ctx.beginPath(); ctx.arc(-s*0.055,-s*0.80,s*0.055,-0.2,Math.PI+0.2); ctx.fill();
+    ctx.restore();
+  }else if(kind==='baby'){
+    ctx.beginPath(); ctx.ellipse(w*0.10,-s*0.60,w*0.40,w*0.24,-0.22,0,6.283); ctx.fill();
+    ctx.beginPath(); ctx.arc(w*0.44,-s*0.66,w*0.15,0,6.283); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ---- 门外夜景 ---- */
+function drawOutside(G){
+  var cy=curtainY(G), gapH=G.y1-cy;
+  if(gapH<=0.5) return;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(G.x0, cy, G.fw, gapH); ctx.clip();
+
+  /* 天 */
+  var sk=ctx.createLinearGradient(0,G.y0,0,G.y1);
+  sk.addColorStop(0,'#0d1626'); sk.addColorStop(0.55,'#152136'); sk.addColorStop(1,'#1e2b3c');
+  ctx.fillStyle=sk; ctx.fillRect(G.x0,G.y0,G.fw,G.fh);
+
+  /* 星 */
+  var st=mkRng(24601);
+  ctx.fillStyle='rgba(218,230,248,0.70)';
+  for(var i=0;i<44;i++){
+    var sx=G.x0+st()*G.fw, sy=G.y0+st()*G.fh*0.55, sr=0.5+st()*1.0;
+    var tw=0.45+0.55*Math.sin(S.t*0.8+i*1.7);
+    ctx.globalAlpha=0.32+0.55*tw;
+    ctx.beginPath(); ctx.arc(sx,sy,sr,0,6.283); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  /* 月：开得大才看得见 */
+  var mx2=G.x0+G.fw*0.74, my2=G.y0+G.fh*0.20;
+  var mg=ctx.createRadialGradient(mx2,my2,0,mx2,my2,G.fh*0.22);
+  mg.addColorStop(0,'rgba(238,234,216,0.44)'); mg.addColorStop(1,'rgba(238,234,216,0)');
+  ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(mx2,my2,G.fh*0.22,0,6.283); ctx.fill();
+  ctx.fillStyle='rgba(246,242,224,0.92)';
+  ctx.beginPath(); ctx.arc(mx2,my2,G.fh*0.044,0,6.283); ctx.fill();
+
+  /* 远山 */
+  ctx.fillStyle='rgba(14,20,32,0.85)';
+  ctx.beginPath(); ctx.moveTo(G.x0,G.y1);
+  var hr=mkRng(777), n=9;
+  for(var k=0;k<=n;k++){
+    var t=k/n, hx=G.x0+G.fw*t;
+    var hy=G.y1-G.fh*(0.16+0.10*Math.sin(t*5.1)+hr()*0.035);
+    ctx.lineTo(hx,hy);
+  }
+  ctx.lineTo(G.x1,G.y1); ctx.closePath(); ctx.fill();
+
+  /* 台阶地面 */
+  var gg=ctx.createLinearGradient(0,G.y1-G.fh*0.16,0,G.y1);
+  gg.addColorStop(0,'rgba(22,26,32,0.9)'); gg.addColorStop(1,'rgba(34,32,32,0.98)');
+  ctx.fillStyle=gg; ctx.fillRect(G.x0,G.y1-G.fh*0.17,G.fw,G.fh*0.17);
+
+  /* 来客（未进屋的） */
+  for(var q=0;q<S.guests.length;q++){
+    var g=S.guests[q];
+    if(g.taken && g.walk>0.42) continue;
+    var p=guestPos(g,G);
+    var fade=1-g.d*0.20;
+    var col='rgba('+Math.round(lerp(28,58,g.knockPh*0.6+g.glow*0.5))+','
+      +Math.round(lerp(32,52,g.knockPh*0.5+g.glow*0.4))+','
+      +Math.round(lerp(42,58,0.3))+',1)';
+    /* 脚下始终一点微光，让他们在夜色里被看见 */
+    var baseGlow=0.18 + 0.12*g.d;
+    var bg2=ctx.createRadialGradient(p.x,p.y-p.h*0.12,0,p.x,p.y-p.h*0.12,p.h*0.70);
+    bg2.addColorStop(0,'rgba(218,172,108,'+(baseGlow+0.18*g.knockPh+0.22*g.glow)+')');
+    bg2.addColorStop(1,'rgba(218,172,108,0)');
+    ctx.fillStyle=bg2; ctx.beginPath(); ctx.arc(p.x,p.y-p.h*0.12,p.h*0.70,0,6.283); ctx.fill();
+    /* 敲门时身边一圈微光 */
+    if(g.knockPh>0.02 || g.glow>0.02){
+      var pw=Math.max(g.knockPh,g.glow);
+      var rg=ctx.createRadialGradient(p.x,p.y-p.h*0.45,0,p.x,p.y-p.h*0.45,p.h*0.95);
+      rg.addColorStop(0,rgba(226,178,104,0.22*pw)); rg.addColorStop(1,rgba(226,178,104,0));
+      ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(p.x,p.y-p.h*0.45,p.h*0.95,0,6.283); ctx.fill();
+    }
+    var wob=Math.sin(g.sway)*0.5 + g.knockPh*Math.sin(S.t*22)*0.35;
+    var yy=p.y;
+    if(g.taken){ /* 正在往里走：先走到门中央 */
+      var t2=ease3(g.walk/0.42);
+      yy = lerp(p.y, G.y1+2, t2);
+    }
+    drawSil(p.x, yy, p.h, g.kind, col, 0.94*fade, wob);
+    /* 终章：门口点一盏小灯 */
+    if(g.lamp>0){
+      var lx=p.x, ly=p.y-p.h*0.05;
+      var lg=ctx.createRadialGradient(lx,ly,0,lx,ly,p.h*0.70);
+      lg.addColorStop(0,rgba(255,206,124,0.50*g.lamp)); lg.addColorStop(1,rgba(255,190,110,0));
+      ctx.fillStyle=lg; ctx.beginPath(); ctx.arc(lx,ly,p.h*0.70,0,6.283); ctx.fill();
+      ctx.fillStyle=rgba(255,226,168,0.92*g.lamp);
+      ctx.beginPath(); ctx.arc(lx,ly,Math.max(1.2,p.h*0.045),0,6.283); ctx.fill();
+    }
+  }
+
+  /* 门槛上的小礼物 */
+  for(var gi=0;gi<S.gifts.length;gi++){
+    var gf=S.gifts[gi], gx2=G.x0+G.fw*gf.gx, gy2=G.y1-G.fh*0.014;
+    var pu=0.72+0.28*Math.sin(S.t*1.3+gf.ph);
+    var r2=Math.max(1.4,G.fh*0.013);
+    var gr=ctx.createRadialGradient(gx2,gy2,0,gx2,gy2,r2*5);
+    gr.addColorStop(0,'hsla('+gf.hue+',72%,68%,'+(0.34*gf.a*pu)+')');
+    gr.addColorStop(1,'hsla('+gf.hue+',72%,68%,0)');
+    ctx.fillStyle=gr; ctx.beginPath(); ctx.arc(gx2,gy2,r2*5,0,6.283); ctx.fill();
+    ctx.fillStyle='hsla('+gf.hue+',66%,80%,'+(0.85*gf.a)+')';
+    ctx.beginPath(); ctx.arc(gx2,gy2,r2,0,6.283); ctx.fill();
+  }
+
+  /* 门外飘的光尘 */
+  for(var mi=0;mi<S.motes.length;mi++){
+    var mo=S.motes[mi];
+    var ox=G.x0+mo.x*G.fw, oy=cy+((mo.y*1.0)%1)*Math.max(gapH,1);
+    ctx.fillStyle=rgba(198,214,236,mo.a*0.34*(0.5+0.5*Math.sin(mo.ph)));
+    ctx.beginPath(); ctx.arc(ox,oy,mo.r*0.9,0,6.283); ctx.fill();
+  }
+
+  /* 帘上/缝口涟漪 */
+  for(var ri=0;ri<S.ripples.length;ri++){
+    var rp=S.ripples[ri], k2=1-rp.age/rp.life;
+    ctx.strokeStyle=rgba(232,198,146,0.20*k2);
+    ctx.lineWidth=Math.max(0.6,G.MIN*0.0016);
+    ctx.beginPath(); ctx.ellipse(rp.x,rp.y,rp.r,rp.r*0.42,0,0,6.283); ctx.stroke();
+  }
+  ctx.restore();
+}
+/* ---- 竹帘 ---- */
+function drawCurtain(G){
+  var cy=curtainY(G), ch=cy-G.y0;
+  if(ch<=0.5) return;
+  var slats=26, cr=mkRng(31415);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(G.x0,G.y0,G.fw,Math.max(ch,0)); ctx.clip();
+  /* 帘底色 */
+  var bg=ctx.createLinearGradient(0,G.y0,0,cy);
+  bg.addColorStop(0,'#3d3429'); bg.addColorStop(0.5,'#4f4438'); bg.addColorStop(1,'#5c4f41');
+  ctx.fillStyle=bg; ctx.fillRect(G.x0,G.y0,G.fw,ch);
+  /* 竹片：上密下疏（卷起感） */
+  for(var i=0;i<slats;i++){
+    var t0=Math.pow(i/slats,0.86), t1=Math.pow((i+1)/slats,0.86);
+    var yA=G.y0+ch*t0, yB=G.y0+ch*t1, hgt=yB-yA;
+    if(hgt<0.4) continue;
+    var v=cr();
+    var base=lerp(68,104,v*0.6+t0*0.4);
+    ctx.fillStyle=rgba(base*1.00, base*0.88, base*0.66, 1);
+    ctx.fillRect(G.x0, yA, G.fw, hgt*0.86);
+    /* 竹片高光 */
+    ctx.fillStyle=rgba(216,188,132,0.13+0.07*v);
+    ctx.fillRect(G.x0, yA+hgt*0.10, G.fw, Math.max(0.5,hgt*0.16));
+    /* 片间缝隙漏一线外光 */
+    ctx.fillStyle=rgba(145,165,196,0.17*S.open);
+    ctx.fillRect(G.x0, yB-Math.max(0.5,hgt*0.12), G.fw, Math.max(0.5,hgt*0.12));
+  }
+  /* 左右穿绳 */
+  ctx.strokeStyle='rgba(28,22,16,0.42)'; ctx.lineWidth=Math.max(0.8,G.MIN*0.0022);
+  ctx.beginPath(); ctx.moveTo(G.x0+G.fw*0.14,G.y0); ctx.lineTo(G.x0+G.fw*0.14,cy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(G.x0+G.fw*0.86,G.y0); ctx.lineTo(G.x0+G.fw*0.86,cy); ctx.stroke();
+  ctx.restore();
+
+  /* 帘下沿：横木 + 流苏 */
+  var barH=Math.max(2.2,G.fh*0.014);
+  ctx.fillStyle='#241d15'; ctx.fillRect(G.x0,cy-barH*0.5,G.fw,barH);
+  ctx.fillStyle='rgba(180,148,96,0.24)'; ctx.fillRect(G.x0,cy-barH*0.5,G.fw,Math.max(0.6,barH*0.28));
+  var tn=13, sway=Math.sin(S.t*0.8)*0.9 + clamp(S.vOpen,-1.2,1.2)*5;
+  ctx.strokeStyle='rgba(150,120,74,0.42)'; ctx.lineWidth=Math.max(0.7,G.MIN*0.0015);
+  for(var k=0;k<tn;k++){
+    var fx2=G.x0+G.fw*((k+0.5)/tn);
+    var len=G.fh*0.020*(0.7+0.5*((k*7)%5)/5);
+    ctx.beginPath(); ctx.moveTo(fx2,cy+barH*0.4);
+    ctx.quadraticCurveTo(fx2+sway*0.4,cy+len*0.6,fx2+sway,cy+len);
+    ctx.stroke();
+  }
+}
+
+/* ---- 屋内 ---- */
+function drawRoom(G){
+  var wm=warmMix(S.warm);
+  /* 硬清屏：屋内墙面 */
+  var wall=ctx.createLinearGradient(0,0,0,H);
+  wall.addColorStop(0, rgba(wm.r*0.62,wm.g*0.62,wm.b*0.66,1));
+  wall.addColorStop(0.55, rgba(wm.r*0.86,wm.g*0.84,wm.b*0.86,1));
+  wall.addColorStop(1, rgba(wm.r*0.50,wm.g*0.46,wm.b*0.48,1));
+  ctx.fillStyle=wall; ctx.fillRect(0,0,W,H);
+
+  /* 墙上横向木纹 */
+  ctx.strokeStyle=rgba(wm.r*1.36,wm.g*1.30,wm.b*1.24,0.13);
+  ctx.lineWidth=1;
+  for(var i=1;i<9;i++){
+    var yy=H*i/9;
+    ctx.beginPath(); ctx.moveTo(0,yy); ctx.lineTo(W,yy); ctx.stroke();
+  }
+  /* 地板 */
+  var fl=ctx.createLinearGradient(0,G.y1,0,H);
+  fl.addColorStop(0, rgba(wm.r*0.72,wm.g*0.60,wm.b*0.50,1));
+  fl.addColorStop(1, rgba(wm.r*0.44,wm.g*0.36,wm.b*0.32,1));
+  ctx.fillStyle=fl; ctx.fillRect(0,G.y1,W,H-G.y1);
+  ctx.strokeStyle=rgba(20,14,10,0.16); ctx.lineWidth=1;
+  for(var j=1;j<6;j++){
+    var fy2=G.y1+(H-G.y1)*Math.pow(j/6,1.35);
+    ctx.beginPath(); ctx.moveTo(0,fy2); ctx.lineTo(W,fy2); ctx.stroke();
+  }
+}
+
+/* ---- 门框 ---- */
+function drawFrame(G){
+  var t=Math.max(3,G.MIN*0.016);
+  ctx.fillStyle='#241c14';
+  ctx.fillRect(G.x0-t,G.y0-t,G.fw+t*2,t);
+  ctx.fillRect(G.x0-t,G.y0-t,t,G.fh+t*2);
+  ctx.fillRect(G.x1,G.y0-t,t,G.fh+t*2);
+  ctx.fillRect(G.x0-t,G.y1,G.fw+t*2,t*1.15);
+  ctx.fillStyle='rgba(176,142,90,0.16)';
+  ctx.fillRect(G.x0-t,G.y0-t,G.fw+t*2,Math.max(1,t*0.24));
+  ctx.fillRect(G.x0-t,G.y1,G.fw+t*2,Math.max(1,t*0.22));
+}
+
+/* ---- 从缝里漏进屋的光带 ---- */
+function drawLightBand(G){
+  if(S.open<=0.02) return;
+  var spread=G.fw*(0.10+0.34*S.open);
+  var reach=(H-G.y1)*(0.30+0.62*S.open);
+  ctx.save();
+  var lg=ctx.createLinearGradient(0,G.y1,0,G.y1+reach);
+  var a=0.16+0.16*S.open;
+  lg.addColorStop(0,rgba(178,196,226,a));
+  lg.addColorStop(1,rgba(150,172,208,0));
+  ctx.fillStyle=lg;
+  ctx.beginPath();
+  ctx.moveTo(G.x0,G.y1); ctx.lineTo(G.x1,G.y1);
+  ctx.lineTo(G.x1+spread,G.y1+reach); ctx.lineTo(G.x0-spread,G.y1+reach);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+/* ---- 油灯 ---- */
+function drawLamp(G){
+  var lx=G.x0+G.fw*(G.port?0.80:0.84), ly=G.y1+G.floorH*0.42;
+  var s=G.MIN*0.030;
+  var flick=0.86+0.14*Math.sin(S.t*7.1)+0.06*Math.sin(S.t*13.3);
+  var open=S.open;
+  flick *= (1 - open*0.10*(0.5+0.5*Math.sin(S.t*3.2)));   /* 开得大时风让它晃 */
+  var hint=S.hintLamp;
+  var pw=(0.55+0.45*S.warm)*flick*(1+hint*0.35);
+  var sRad=s*13;
+  var rg=ctx.createRadialGradient(lx,ly-s*0.9,0,lx,ly-s*0.9,sRad);
+  rg.addColorStop(0,rgba(255,204,132,0.46*pw));
+  rg.addColorStop(0.22,rgba(255,188,106,0.24*pw));
+  rg.addColorStop(0.50,rgba(240,164,82,0.09*pw));
+  rg.addColorStop(1,rgba(230,150,70,0));
+  ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(lx,ly-s*0.9,sRad,0,6.283); ctx.fill();
+  /* 灯座 */
+  ctx.fillStyle='rgba(38,28,20,0.94)';
+  ctx.beginPath(); ctx.ellipse(lx,ly,s*0.72,s*0.26,0,0,6.283); ctx.fill();
+  ctx.fillRect(lx-s*0.09,ly-s*0.62,s*0.18,s*0.62);
+  ctx.beginPath(); ctx.ellipse(lx,ly-s*0.66,s*0.44,s*0.17,0,0,6.283); ctx.fill();
+  /* 火苗 */
+  var fh2=s*(0.52+0.10*Math.sin(S.t*6.3))*flick;
+  ctx.fillStyle=rgba(255,214,140,0.95);
+  ctx.beginPath();
+  ctx.moveTo(lx,ly-s*0.70-fh2);
+  ctx.quadraticCurveTo(lx+s*0.19,ly-s*0.70-fh2*0.42,lx,ly-s*0.66);
+  ctx.quadraticCurveTo(lx-s*0.19,ly-s*0.70-fh2*0.42,lx,ly-s*0.70-fh2);
+  ctx.fill();
+  ctx.fillStyle=rgba(255,246,214,0.85);
+  ctx.beginPath(); ctx.ellipse(lx,ly-s*0.70-fh2*0.34,s*0.06,fh2*0.30,0,0,6.283); ctx.fill();
+}
+
+/* ---- 你（背影，坐着） ---- */
+function drawYou(G){
+  var yx=G.x0+G.fw*(G.port?0.20:0.16), yy=G.y1+G.floorH*0.66;
+  var s=G.MIN*0.075*(G.port?1.05:1.0);
+  var br=Math.sin(S.breath)*(0.012+S.resting*0.030);
+  ctx.save();
+  ctx.translate(yx,yy);
+  ctx.scale(1+br*0.5,1-br);
+  /* 影子 */
+  ctx.fillStyle='rgba(16,10,6,0.28)';
+  ctx.beginPath(); ctx.ellipse(0,s*0.06,s*0.72,s*0.14,0,0,6.283); ctx.fill();
+  /* 身体（盘坐的团） */
+  var bodyCol='rgba('+Math.round(lerp(38,66,S.warm))+','+Math.round(lerp(30,48,S.warm))+','+Math.round(lerp(26,38,S.warm))+',0.96)';
+  ctx.fillStyle=bodyCol;
+  ctx.beginPath();
+  ctx.moveTo(-s*0.62,0);
+  ctx.quadraticCurveTo(-s*0.60,-s*0.86,0,-s*0.90);
+  ctx.quadraticCurveTo(s*0.60,-s*0.86,s*0.62,0);
+  ctx.closePath(); ctx.fill();
+  /* 头 */
+  ctx.beginPath(); ctx.arc(0,-s*1.08,s*0.26,0,6.283); ctx.fill();
+  ctx.restore();
+  /* 呼吸圈 */
+  if(S.resting>0.02){
+    var rr=G.MIN*(0.055+0.085*S.resting)*(1+0.10*Math.sin(S.breath));
+    var rg=ctx.createRadialGradient(yx,yy-s*0.6,rr*0.3,yx,yy-s*0.6,rr);
+    rg.addColorStop(0,rgba(255,206,140,0.13*S.resting));
+    rg.addColorStop(1,rgba(255,190,120,0));
+    ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(yx,yy-s*0.6,rr,0,6.283); ctx.fill();
+    ctx.strokeStyle=rgba(255,214,158,0.16*S.resting);
+    ctx.lineWidth=Math.max(0.7,G.MIN*0.0014);
+    ctx.beginPath(); ctx.arc(yx,yy-s*0.6,rr*0.86,0,6.283); ctx.stroke();
+  }
+}
+
+/* ---- 已进屋的人：屋里一枚安静暖光 ---- */
+function drawSeated(G){
+  for(var i=0;i<S.guests.length;i++){
+    var g=S.guests[i];
+    if(!g.taken || g.walk<=0.42) continue;
+    var p=guestPos(g,G), st=seatPos(i,G);
+    var t=ease3((g.walk-0.42)/0.58);
+    var x=lerp(G.fx,st.x,t), y=lerp(G.y1+2,st.y,t);
+    var h=lerp(p.h*0.9,p.h*0.42,t);
+    var glow=0.30+0.70*t;
+    var rg=ctx.createRadialGradient(x,y-h*0.4,0,x,y-h*0.4,h*1.5);
+    rg.addColorStop(0,rgba(255,198,120,0.20*glow)); rg.addColorStop(1,rgba(250,180,104,0));
+    ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(x,y-h*0.4,h*1.5,0,6.283); ctx.fill();
+    var cc='rgba('+Math.round(lerp(60,112,t))+','+Math.round(lerp(44,78,t))+','+Math.round(lerp(34,50,t))+',0.92)';
+    drawSil(x,y,h,g.kind,cc,0.88,Math.sin(S.t*0.5+i));
+    ctx.fillStyle='rgba(20,12,8,0.20)';
+    ctx.beginPath(); ctx.ellipse(x,y+h*0.03,h*0.52,h*0.10,0,0,6.283); ctx.fill();
+  }
+}
+
+/* ---- 屋内浮尘 ---- */
+function drawDust(G){
+  for(var i=0;i<S.dust.length;i++){
+    var d=S.dust[i];
+    var x=d.x*W, y=G.y1*0.15+d.y*(H-G.y1*0.15);
+    ctx.fillStyle=rgba(255,222,176,d.a*0.30*(0.4+0.6*Math.sin(d.ph))*(0.35+S.warm));
+    ctx.beginPath(); ctx.arc(x,y,d.r,0,6.283); ctx.fill();
+  }
+}
+function drawSparks(){
+  for(var i=0;i<S.sparks.length;i++){
+    var s=S.sparks[i], k=1-s.age/s.life;
+    ctx.fillStyle='hsla('+s.h+',82%,74%,'+(0.55*k)+')';
+    ctx.beginPath(); ctx.arc(s.x,s.y,s.r*k+0.3,0,6.283); ctx.fill();
+  }
+}
+/* ---- 极淡的自在弧线指示（一道地板上的暖痕，无数字无文字） ---- */
+function drawArc(G){
+  var w=G.fw*0.46, x=G.fx-w/2, y=H-Math.max(16,G.floorH*0.10);
+  ctx.strokeStyle='rgba(226,196,150,0.10)';
+  ctx.lineWidth=Math.max(1,G.MIN*0.0018); ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+w,y); ctx.stroke();
+  var e=S.ease;
+  var gr=ctx.createLinearGradient(x,0,x+w*Math.max(e,0.001),0);
+  gr.addColorStop(0,'rgba(240,196,120,0.10)'); gr.addColorStop(1,'rgba(255,214,150,0.42)');
+  ctx.strokeStyle=gr;
+  ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+w*e,y); ctx.stroke();
+}
+
+/* ============ 主绘制 ============ */
+function draw(){
+  var G=geo();
+  drawRoom(G);        /* 含硬清屏 */
+  drawLightBand(G);
+  drawOutside(G);
+  drawCurtain(G);
+  drawFrame(G);
+  drawSeated(G);
+  drawLamp(G);
+  drawYou(G);
+  drawDust(G);
+  drawSparks();
+  drawArc(G);
+}
+/* ============ 交互 ============ */
+function pt(e){
+  var r=cv.getBoundingClientRect();
+  return {x:(e.clientX-r.left), y:(e.clientY-r.top)};
+}
+/* 命中来客：只用躯干核心，不吞透明边缘 */
+function hitGuest(x,y,G){
+  var best=-1, bd=1e9;
+  for(var i=0;i<S.guests.length;i++){
+    var g=S.guests[i];
+    if(g.taken) continue;
+    if(guestVisible(g,G)<0.22) continue;
+    var p=guestPos(g,G);
+    var cxx=p.x, cyy=p.y-p.h*0.50;
+    var rx=Math.max(G.MIN*0.030, p.h*0.42), ry=Math.max(G.MIN*0.035, p.h*0.52);
+    var dx=(x-cxx)/rx, dy=(y-cyy)/ry;
+    var dd=dx*dx+dy*dy;
+    if(dd<=1 && dd<bd){ bd=dd; best=i; }
+  }
+  return best;
+}
+function takeGuest(i){
+  var g=S.guests[i];
+  if(!g || g.taken) return;
+  var G=geo();
+  g.taken=true; g.walk=0.0001; S.taken++;
+  var p=guestPos(g,G);
+  chime(g.f, 0.9);
+  addSpark(p.x, p.y-p.h*0.45, 16, 42);
+  addRipple(p.x, Math.max(curtainY(G)+2,p.y-p.h*0.30), 4, G.fh*0.22);
+  S.idle=0;
+}
+function onDown(e){
+  if(!started) return;
+  var now=(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+  if(now-lastDownT<70) return;
+  lastDownT=now;
+  var p=pt(e); mx=p.x; my=p.y;
+  downX=p.x; downY=p.y; moved=false; pressing=true; pendGuest=-1;
+  var G=geo();
+  /* 屋内（门槛以下）= 歇一会儿 */
+  if(p.y > G.y1 + Math.max(4,G.MIN*0.012)){
+    dragMode='rest'; S.idle=0; return;
+  }
+  /* 门框内：先看有没有点到人 */
+  if(p.x>=G.x0-G.MIN*0.02 && p.x<=G.x1+G.MIN*0.02 && p.y>=G.y0-G.MIN*0.02 && p.y<=G.y1+G.MIN*0.02){
+    var hi=hitGuest(p.x,p.y,G);
+    if(hi>=0){ pendGuest=hi; dragMode='maybe'; S.idle=0; return; }
+  }
+  /* 其他 = 拖帘 */
+  dragMode='curtain'; dragStartY=p.y; dragStartOpen=S.openT; S.idle=0;
+}
+function onMove(e){
+  var p=pt(e); mx=p.x; my=p.y;
+  if(!pressing) return;
+  var dx=p.x-downX, dy=p.y-downY;
+  if(!moved && (dx*dx+dy*dy) > 64) {
+    moved=true;
+    if(dragMode==='maybe'){ dragMode='curtain'; dragStartY=downY; dragStartOpen=S.openT; pendGuest=-1; }
+  }
+  if(moved && dragMode==='curtain'){
+    var G=geo();
+    S.openT = clamp(dragStartOpen - (p.y-dragStartY)/G.fh, 0, 1);
+    S.idle=0;
+  }
+}
+function onUp(){
+  if(!pressing){ dragMode=''; return; }
+  pressing=false;
+  if(dragMode==='maybe' && !moved && pendGuest>=0) takeGuest(pendGuest);
+  else if(dragMode==='curtain' && !moved){
+    /* 只是轻轻碰了一下帘：让它晃一晃 */
+    rustle(0.22);
+    var G=geo();
+    addRipple(mx, clamp(my,G.y0,G.y1), 3, G.fh*0.08);
+  }
+  pendGuest=-1; dragMode=''; moved=false;
+}
+
+/* ============ 尺寸 ============ */
+function resize(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  W=Math.max(1, cv.clientWidth||window.innerWidth);
+  H=Math.max(1, cv.clientHeight||window.innerHeight);
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  _lastDim=-1;
+}
+
+/* ============ 循环 ============ */
+function loop(t){
+  rafId=requestAnimationFrame(loop);
+  if(!lastT) lastT=t;
+  var dt=(t-lastT)/1000; lastT=t;
+  if(dt>0.1) dt=0.1;
+  if(started) update(dt);
+  draw();
+}
+
+/* ============ 启动 ============ */
+function boot(){
+  cv=document.getElementById('cv');
+  ctx=cv.getContext('2d');
+  dimEl=document.getElementById('dim');
+  finEl=document.getElementById('fin');
+  S=newState();
+  seedDust();
+  resize();
+  window.addEventListener('resize',resize);
+  window.addEventListener('orientationchange',function(){setTimeout(resize,120);});
+  cv.addEventListener('pointerdown',onDown,{passive:true});
+  window.addEventListener('pointermove',onMove,{passive:true});
+  window.addEventListener('pointerup',onUp,{passive:true});
+  window.addEventListener('pointercancel',onUp,{passive:true});
+
+  var sb=document.getElementById('snd');
+  if(sb) sb.addEventListener('pointerdown',function(ev){
+    ev.stopPropagation(); soundOn=!soundOn;
+    sb.innerHTML = soundOn ? '&#9834;' : '&#9834;';
+    sb.style.opacity = soundOn ? '1' : '0.36';
+  },{passive:true});
+
+  var bm=document.getElementById('bMore');
+  if(bm) bm.addEventListener('pointerdown',function(ev){
+    ev.stopPropagation();
+    if(finEl) finEl.classList.remove('on');
+  },{passive:true});
+
+  var mk=document.getElementById('mask'), bs=document.getElementById('bStart');
+  if(bs) bs.addEventListener('click',function(){
+    initAudio();
+    if(AC && AC.state==='suspended'){ try{AC.resume();}catch(e){} }
+    started=true; lastT=0; S.idle=0;
+    if(mk){
+      mk.style.opacity='0';
+      mk.style.pointerEvents='none';          /* 关键：淡出期间不吃点击 */
+      setTimeout(function(){ if(mk&&mk.parentNode) mk.parentNode.removeChild(mk); },1100);
+    }
+  });
+  rafId=requestAnimationFrame(loop);
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot);
+else boot();
+
+/* 测试探针 */
+Object.defineProperty(globalThis,'__G',{get:function(){
+  return {S:S,W:W,H:H,geo:geo,update:update,draw:draw,curtainY:curtainY,
+    guestPos:guestPos,guestVisible:guestVisible,hitGuest:hitGuest,takeGuest:takeGuest,
+    onDown:onDown,onMove:onMove,onUp:onUp,resize:resize,BAYIN:BAYIN,
+    setStarted:function(v){started=v;}, setPress:function(v){pressing=v;},
+    setMode:function(m){dragMode=m;}};
+},configurable:true});
+</script>
+</body>
+</html>

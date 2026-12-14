@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>迷你高尔夫 · 一杆入洞</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0e1a12;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:none;}
+  #game{display:block;width:100vw;height:100vh;touch-action:none;cursor:crosshair;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+"use strict";
+(function(){
+  const FW = 600, FH = 900;            // 虚拟场地
+  const R = 11, HR = 17;               // 球半径、洞半径
+  const MAXSPEED = 13.5;               // 最大初速
+  let downScreen = null, curScreen = null;   // [ChargeControl] 屏幕坐标锚点，用于归一化蓄力
+  function screenOf(e){ return { x:(e.touches?e.touches[0].clientX:e.clientX), y:(e.touches?e.touches[0].clientY:e.clientY) }; }
+  const FRICTION = 0.986;              // 摩擦
+  const REST = 0.7;                    // 弹性
+  const SINK_SPEED = 3.4;              // 入洞限速
+  const WELL = 0.9;                    // 洞口吸力
+
+  const cv = document.getElementById('game');
+  const ctx = cv.getContext('2d');
+  let cssW=600, cssH=900, dpr=1, scale=1, offX=0, offY=0;
+
+  // ---------- 关卡数据 ----------
+  // 球恒在场地中心；洞在四角随机（见 loadHole）；障碍只分布在四角周边的"框区"，
+  // 每个角保留 140×140 净空，保证任意角的洞都进得去、不被障碍封死。
+  const HOLES = [
+    {par:2, walls:[], pillars:[]},
+    {par:3, walls:[], pillars:[{x:230,y:235,r:44}]},
+    {par:3, walls:[{x:140,y:0,w:90,h:62},{x:370,y:838,w:90,h:62}], pillars:[]},
+    {par:4, walls:[{x:0,y:300,w:62,h:130},{x:538,y:300,w:62,h:130}], pillars:[]},
+    {par:3, walls:[], pillars:[{x:215,y:215,r:42},{x:385,y:215,r:42},{x:215,y:685,r:42}]},
+    {par:4, walls:[{x:0,y:690,w:155,h:50},{x:300,y:0,w:58,h:165}], pillars:[]},
+    {par:4, walls:[{x:0,y:700,w:150,h:50},{x:460,y:150,w:58,h:62}], pillars:[]},
+    {par:5, walls:[], pillars:[{x:215,y:215,r:40},{x:385,y:215,r:40},{x:215,y:685,r:40},{x:385,y:685,r:40}]},
+    {par:5, walls:[{x:140,y:0,w:95,h:60},{x:0,y:700,w:150,h:50},{x:460,y:300,w:60,h:150}], pillars:[]},
+    {par:4, walls:[{x:0,y:300,w:62,h:220},{x:538,y:300,w:62,h:220}], pillars:[]},
+    {par:4, walls:[], pillars:[{x:215,y:215,r:46},{x:385,y:215,r:46},{x:215,y:685,r:46}]},
+    {par:5, walls:[{x:140,y:0,w:90,h:62},{x:370,y:838,w:90,h:62},{x:0,y:420,w:160,h:50}], pillars:[]},
+    {par:5, walls:[{x:300,y:0,w:58,h:165}], pillars:[{x:215,y:215,r:44},{x:385,y:215,r:44},{x:215,y:685,r:44},{x:385,y:685,r:44}]},
+    {par:5, walls:[{x:0,y:250,w:210,h:50},{x:390,y:600,w:210,h:50}], pillars:[]},
+    {par:5, walls:[{x:0,y:330,w:270,h:50},{x:330,y:520,w:270,h:50},{x:140,y:0,w:90,h:62}], pillars:[]},
+    {par:6, walls:[{x:0,y:300,w:260,h:50},{x:340,y:600,w:260,h:50}], pillars:[{x:215,y:215,r:40},{x:385,y:215,r:40},{x:215,y:685,r:40},{x:385,y:685,r:40}]},
+    {par:6, walls:[{x:0,y:300,w:260,h:50},{x:340,y:600,w:260,h:50},{x:255,y:0,w:50,h:200},{x:295,y:700,w:50,h:200}], pillars:[]},
+    {par:6, walls:[{x:0,y:300,w:320,h:46},{x:280,y:554,w:320,h:46},{x:140,y:0,w:90,h:62},{x:370,y:838,w:90,h:62}], pillars:[{x:215,y:215,r:38},{x:385,y:215,r:38},{x:215,y:685,r:38},{x:385,y:685,r:38}]}
+  ];
+  const CORNERS = [[85,85],[515,85],[85,815],[515,815]];   // TL / TR / BL / BR（洞口净空中心）
+
+  // ---------- 状态 ----------
+  let state = 'aim';           // aim / roll / sunk / summary
+  let holeIndex = 0;
+  let strokes = 0;
+  let totalStrokes = 0;
+  let ball = {x:0,y:0,vx:0,vy:0};
+  let aiming = false;
+  let aimDir = {x:1,y:0};
+  let aimPower = 0;
+  let holeStars = 0;
+  let lastStars = 0;
+  let sinkAt = 0;
+  let best = parseInt(localStorage.getItem('minigolf_best')||'0',10) || 0;
+  let muted = localStorage.getItem('minigolf_mute')==='1';
+  let cur = HOLES[0];
+  let shake = 0;
+
+  // 按钮布局（虚拟坐标）
+  const btnSound = {x:FW-52,y:14,w:38,h:38};
+  const btnReset = {x:FW-100,y:14,w:38,h:38};
+
+  function loadHole(i){
+    cur = HOLES[i];
+    ball.x = 300; ball.y = 450; ball.vx=0; ball.vy=0;          // 球恒在场地中心
+    const ci = Math.floor(Math.random()*4);                   // 洞在四角随机
+    cur.hole = CORNERS[ci].slice();
+    strokes = 0; aiming=false; aimPower=0; state='aim';
+  }
+
+  // ---------- 物理 ----------
+  function collideBounds(){
+    if(ball.x < R){ ball.x=R; ball.vx=-ball.vx*REST; }
+    if(ball.x > FW-R){ ball.x=FW-R; ball.vx=-ball.vx*REST; }
+    if(ball.y < R){ ball.y=R; ball.vy=-ball.vy*REST; }
+    if(ball.y > FH-R){ ball.y=FH-R; ball.vy=-ball.vy*REST; }
+  }
+  function collideRect(w){
+    const cx = Math.max(w.x, Math.min(ball.x, w.x+w.w));
+    const cy = Math.max(w.y, Math.min(ball.y, w.y+w.h));
+    let dx = ball.x-cx, dy = ball.y-cy;
+    let d2 = dx*dx+dy*dy;
+    if(d2 > R*R) return;
+    if(d2 > 1e-6){
+      const d = Math.sqrt(d2); const nx=dx/d, ny=dy/d; const ov=R-d;
+      ball.x += nx*ov; ball.y += ny*ov;
+      const vn = ball.vx*nx + ball.vy*ny;
+      if(vn<0){ ball.vx -= (1+REST)*vn*nx; ball.vy -= (1+REST)*vn*ny; }
+    } else {
+      // 圆心在矩形内：推到最近边
+      const left=ball.x-w.x, right=w.x+w.w-ball.x, top=ball.y-w.y, bot=w.y+w.h-ball.y;
+      const m=Math.min(left,right,top,bot);
+      if(m===left){ ball.x=w.x-R; ball.vx=-Math.abs(ball.vx)*REST; }
+      else if(m===right){ ball.x=w.x+w.w+R; ball.vx=Math.abs(ball.vx)*REST; }
+      else if(m===top){ ball.y=w.y-R; ball.vy=-Math.abs(ball.vy)*REST; }
+      else { ball.y=w.y+w.h+R; ball.vy=Math.abs(ball.vy)*REST; }
+    }
+  }
+  function collidePillar(p){
+    let dx=ball.x-p.x, dy=ball.y-p.y; let d=Math.hypot(dx,dy); const rr=R+p.r;
+    if(d>rr || d<1e-6) return;
+    const nx=dx/d, ny=dy/d, ov=rr-d;
+    ball.x+=nx*ov; ball.y+=ny*ov;
+    const vn=ball.vx*nx+ball.vy*ny;
+    if(vn<0){ ball.vx-=(1+REST)*vn*nx; ball.vy-=(1+REST)*vn*ny; }
+  }
+  function physicsStep(){
+    if(!ball || !cur) return;
+    let speed = Math.hypot(ball.vx||0,ball.vy||0);
+    let steps = Math.max(1, Math.min(40, Math.ceil(speed/4)));
+    for(let s=0;s<steps;s++){
+      ball.x += ball.vx/steps; ball.y += ball.vy/steps;
+      collideBounds();
+      for(const w of cur.walls) collideRect(w);
+      for(const p of cur.pillars) collidePillar(p);
+    }
+    ball.vx*=FRICTION; ball.vy*=FRICTION;
+    // 洞口吸力
+    const dh = Math.hypot(ball.x-cur.hole[0], ball.y-cur.hole[1]);
+    if(dh < HR*2.4){
+      const ax=(cur.hole[0]-ball.x)/dh, ay=(cur.hole[1]-ball.y)/dh;
+      const pull = WELL*(1 - dh/(HR*2.4));
+      ball.vx += ax*pull; ball.vy += ay*pull;
+    }
+    speed = Math.hypot(ball.vx,ball.vy);
+    if(speed < 0.04){ ball.vx=0; ball.vy=0; }
+    // 入洞判定
+    if(dh < HR){
+      if(dh < HR*0.55 || (dh < HR*0.92 && speed < SINK_SPEED)){
+        sink();
+      }
+    } else if(speed < 0.04){
+      state='aim';
+    }
+  }
+
+  function sink(){
+    state='sunk'; sinkAt=performance.now();
+    if(strokes <= cur.par) lastStars=3;
+    else if(strokes === cur.par+1) lastStars=2;
+    else lastStars=1;
+    totalStrokes += 0; // 已计入
+    playSink();
+    if(holeIndex === HOLES.length-1){
+      if(best===0 || totalStrokes < best){ best=totalStrokes; localStorage.setItem('minigolf_best', String(best)); }
+    }
+  }
+  function nextHole(){
+    holeIndex++;
+    if(holeIndex >= HOLES.length){ state='summary'; return; }
+    loadHole(holeIndex);
+  }
+  function shoot(){
+    if(state!=='aim' || aimPower < 0.08) return;
+    ball.vx = aimDir.x*MAXSPEED*aimPower;
+    ball.vy = aimDir.y*MAXSPEED*aimPower;
+    strokes++; totalStrokes++;
+    state='roll'; aiming=false; aimPower=0;
+    playHit();
+  }
+
+  // ---------- 音频 ----------
+  let actx=null;
+  function ac(){ if(!actx){ try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } return actx; }
+  function tone(freq,dur,type,gain){
+    if(muted) return; const c=ac(); if(!c) return;
+    const o=c.createOscillator(), g=c.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    g.gain.value=gain||0.12; o.connect(g); g.connect(c.destination);
+    const t=c.currentTime; g.gain.setValueAtTime(gain||0.12,t);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.start(t); o.stop(t+dur+0.02);
+  }
+  function playHit(){ tone(170,0.12,'triangle',0.16); }
+  function playWall(){ if(!muted) tone(680,0.04,'square',0.05); }
+  function playSink(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>tone(f,0.22,'sine',0.13),i*70)); }
+  function playWin(){ [523,659,784,1047,1319].forEach((f,i)=>setTimeout(()=>tone(f,0.3,'sine',0.14),i*110)); }
+
+  // ---------- 输入 ----------
+  function toVirtual(e){
+    const rect = cv.getBoundingClientRect();
+    const cx = (e.touches?e.touches[0].clientX:e.clientX);
+    const cy = (e.touches?e.touches[0].clientY:e.clientY);
+    return { x:(cx-rect.left-offX)/scale, y:(cy-rect.top-offY)/scale };
+  }
+  function inRect(p,r){ return p.x>=r.x && p.x<=r.x+r.w && p.y>=r.y && p.y<=r.y+r.h; }
+
+  function onDown(e){
+    e.preventDefault(); ac();
+    const p = toVirtual(e);
+    if(state==='summary'){ holeIndex=0; totalStrokes=0; loadHole(0); playWall(); return; }
+    if(state==='sunk'){ nextHole(); return; }
+    if(inRect(p,btnSound)){ muted=!muted; localStorage.setItem('minigolf_mute', muted?'1':'0'); return; }
+    if(inRect(p,btnReset)){ totalStrokes-=strokes; loadHole(holeIndex); playWall(); return; }
+    if(state==='aim'){ aiming=true; downScreen=screenOf(e); updateAim(p); }
+  }
+  function onMove(e){
+    if(!aiming) return; e.preventDefault();
+    curScreen=screenOf(e);
+    updateAim(toVirtual(e));
+  }
+  function onUp(e){
+    if(!aiming) return; e.preventDefault();
+    aiming=false; shoot();
+  }
+  function updateAim(p){
+    const dx = ball.x - p.x, dy = ball.y - p.y;
+    const len = Math.hypot(dx,dy);
+    if(len < 1){ aimPower=0; return; }
+    aimDir.x = dx/len; aimDir.y = dy/len;
+    // [ChargeControl] 满蓄力 = 视口短边*0.34（屏幕像素距离），不再写死 175
+    if(downScreen && curScreen){
+      const sr = cv.getBoundingClientRect();
+      const spd = Math.hypot(curScreen.x-downScreen.x, curScreen.y-downScreen.y);
+      aimPower = Math.max(0, Math.min(1, spd/(Math.min(sr.width,sr.height)*0.34)));
+    }
+  }
+
+  // [ChargeControl] move 绑 window（不只 canvas），拖出画面也持续更新蓄力
+  cv.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  cv.addEventListener('touchstart', onDown, {passive:false});
+  window.addEventListener('touchmove', onMove, {passive:false});
+  window.addEventListener('touchend', onUp, {passive:false});
+
+  // ---------- 轨迹预测 ----------
+  function predict(){
+    if(aimPower<0.08) return [];
+    const p={x:ball.x,y:ball.y};
+    const v={x:aimDir.x*MAXSPEED*aimPower, y:aimDir.y*MAXSPEED*aimPower};
+    const pts=[{x:p.x,y:p.y}];
+    for(let i=0;i<200;i++){
+      const sp=Math.hypot(v.x,v.y); const st=Math.max(1,Math.min(40,Math.ceil(sp/4)));
+      for(let s=0;s<st;s++){
+        p.x+=v.x/st; p.y+=v.y/st;
+        if(p.x<R){p.x=R;v.x=-v.x*REST;} if(p.x>FW-R){p.x=FW-R;v.x=-v.x*REST;}
+        if(p.y<R){p.y=R;v.y=-v.y*REST;} if(p.y>FH-R){p.y=FH-R;v.y=-v.y*REST;}
+        for(const w of cur.walls){
+          const cx=Math.max(w.x,Math.min(p.x,w.x+w.w)), cy=Math.max(w.y,Math.min(p.y,w.y+w.h));
+          let dx=p.x-cx,dy=p.y-cy,d2=dx*dx+dy*dy;
+          if(d2<R*R && d2>1e-6){ const d=Math.sqrt(d2),nx=dx/d,ny=dy/d,ov=R-d; p.x+=nx*ov;p.y+=ny*ov; const vn=v.x*nx+v.y*ny; if(vn<0){v.x-=(1+REST)*vn*nx;v.y-=(1+REST)*vn*ny;} }
+        }
+        for(const pl of cur.pillars){ let dx=p.x-pl.x,dy=p.y-pl.y,d=Math.hypot(dx,dy),rr=R+pl.r; if(d<rr&&d>1e-6){const nx=dx/d,ny=dy/d,ov=rr-d;p.x+=nx*ov;p.y+=ny*ov;const vn=v.x*nx+v.y*ny;if(vn<0){v.x-=(1+REST)*vn*nx;v.y-=(1+REST)*vn*ny;}} }
+      }
+      pts.push({x:p.x,y:p.y});
+      if(Math.hypot(v.x,v.y)<0.4) break;
+    }
+    return pts;
+  }
+
+  // ---------- 绘制 ----------
+  function roundRect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+
+  function draw(){
+    if(!ctx || !cur || !ball) return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,cssW,cssH);
+    ctx.save();
+    ctx.translate(offX,offY); ctx.scale(scale,scale);
+
+    // 场地背景
+    const g = ctx.createLinearGradient(0,0,0,FH);
+    g.addColorStop(0,'#1c3a24'); g.addColorStop(1,'#16301d');
+    ctx.fillStyle=g; ctx.fillRect(0,0,FW,FH);
+    // 细草纹
+    ctx.fillStyle='rgba(255,255,255,0.025)';
+    for(let i=0;i<FW;i+=24){ for(let j=0;j<FH;j+=24){ if(((i+j)/24)%2===0) ctx.fillRect(i,j,24,24); } }
+
+    // 边框
+    ctx.strokeStyle='rgba(255,255,255,0.18)'; ctx.lineWidth=4; ctx.strokeRect(2,2,FW-4,FH-4);
+
+    // 墙
+    for(const w of cur.walls){ ctx.fillStyle='#5a3d2b'; roundRect(w.x,w.y,w.w,w.h,8); ctx.fill(); ctx.fillStyle='rgba(0,0,0,0.18)'; roundRect(w.x,w.y,w.w,8,8); ctx.fill(); }
+    // 柱
+    for(const p of cur.pillars){ ctx.fillStyle='#5a3d2b'; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,7); ctx.fill(); ctx.fillStyle='rgba(255,255,255,0.12)'; ctx.beginPath(); ctx.arc(p.x-p.r*0.3,p.y-p.r*0.3,p.r*0.5,0,7); ctx.fill(); }
+
+    // 洞
+    const hx=cur.hole[0], hy=cur.hole[1];
+    ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(hx,hy+2,HR+3,0,7); ctx.fill();
+    ctx.fillStyle='#0a0a0a'; ctx.beginPath(); ctx.arc(hx,hy,HR,0,7); ctx.fill();
+    // 旗
+    ctx.strokeStyle='#e8e8e8'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(hx,hy); ctx.lineTo(hx,hy-58); ctx.stroke();
+    ctx.fillStyle='#e23b3b'; ctx.beginPath(); ctx.moveTo(hx,hy-58); ctx.lineTo(hx+26,hy-50); ctx.lineTo(hx,hy-42); ctx.closePath(); ctx.fill();
+    if(state==='aim'){ // 洞口微光提示
+      ctx.strokeStyle='rgba(255,255,255,'+(0.25+0.15*Math.sin(performance.now()/300))+')'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(hx,hy,HR+5,0,7); ctx.stroke();
+    }
+
+    // 瞄准
+    if(aiming && aimPower>0.02){
+      const pts=predict();
+      if(pts.length > 1){
+        ctx.setLineDash([6,8]); ctx.lineWidth=2; ctx.strokeStyle='rgba(255,255,255,0.55)';
+        ctx.beginPath(); ctx.moveTo(pts[0].x,pts[0].y); for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x,pts[i].y); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // 拉杆指示
+      ctx.strokeStyle='rgba(255,220,90,0.8)'; ctx.lineWidth=3;
+      ctx.beginPath(); ctx.moveTo(ball.x,ball.y); ctx.lineTo(ball.x-aimDir.x*aimPower*MAXDRAG, ball.y-aimDir.y*aimPower*MAXDRAG); ctx.stroke();
+      // 力度环
+      ctx.strokeStyle='rgba(255,255,255,0.3)'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(ball.x,ball.y,R+7,0,7); ctx.stroke();
+      ctx.strokeStyle='hsl('+(120-aimPower*120)+',80%,55%)'; ctx.beginPath(); ctx.arc(ball.x,ball.y,R+7,-Math.PI/2,-Math.PI/2+aimPower*7,false); ctx.stroke();
+    }
+
+    // 球
+    if(shake>0){ ctx.save(); ctx.translate((Math.random()-0.5)*shake,(Math.random()-0.5)*shake); shake*=0.85; if(shake<0.3)shake=0; }
+    ctx.fillStyle='rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.arc(ball.x+3,ball.y+4,R,0,7); ctx.fill();
+    const bg=ctx.createRadialGradient(ball.x-4,ball.y-4,2,ball.x,ball.y,R);
+    bg.addColorStop(0,'#ffffff'); bg.addColorStop(1,'#cfd6dd');
+    ctx.fillStyle=bg; ctx.beginPath(); ctx.arc(ball.x,ball.y,R,0,7); ctx.fill();
+    if(shake>0) ctx.restore();
+
+    // HUD
+    drawHUD();
+    if(state==='sunk') drawSunk();
+    if(state==='summary') drawSummary();
+
+    ctx.restore();
+  }
+
+  function drawHUD(){
+    ctx.fillStyle='rgba(0,0,0,0.42)'; roundRect(10,10,FW-20,52,12); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.textAlign='left'; ctx.textBaseline='middle';
+    ctx.font='bold 22px sans-serif';
+    ctx.fillText('第 '+(holeIndex+1)+'/'+(HOLES.length)+' 洞', 26, 30);
+    ctx.font='15px sans-serif'; ctx.fillStyle='#cfe6d0';
+    ctx.fillText('标准杆 '+cur.par+'  ·  本洞 '+strokes+' 杆', 26, 50);
+    ctx.textAlign='right'; ctx.fillStyle='#fff'; ctx.font='15px sans-serif';
+    ctx.fillText('总 '+totalStrokes+' 杆', FW-114, 30);
+    ctx.fillStyle='#ffd86b';
+    ctx.fillText('最佳 '+(best||'-'), FW-114, 50);
+    // 按钮
+    ctx.fillStyle='rgba(255,255,255,0.14)';
+    roundRect(btnSound.x,btnSound.y,btnSound.w,btnSound.h,9); ctx.fill();
+    roundRect(btnReset.x,btnReset.y,btnReset.w,btnReset.h,9); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='20px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(muted?'🔇':'🔊', btnSound.x+btnSound.w/2, btnSound.y+btnSound.h/2);
+    ctx.fillText('↺', btnReset.x+btnReset.w/2, btnReset.y+btnReset.h/2);
+
+    // 底部提示
+    if(holeIndex===0 && state==='aim'){
+      ctx.fillStyle='rgba(255,255,255,0.55)'; ctx.font='15px sans-serif'; ctx.textAlign='center';
+      ctx.fillText('从球后方拖拽瞄准，松手击球', FW/2, FH-26);
+    }
+  }
+
+  function star(x,y,sz,filled){
+    ctx.beginPath();
+    for(let i=0;i<5;i++){ const a=-Math.PI/2+i*2*Math.PI/5; const a2=a+Math.PI/5;
+      ctx.lineTo(x+Math.cos(a)*sz, y+Math.sin(a)*sz); ctx.lineTo(x+Math.cos(a2)*sz*0.45, y+Math.sin(a2)*sz*0.45); }
+    ctx.closePath();
+    ctx.fillStyle = filled?'#ffd24a':'rgba(255,255,255,0.18)'; ctx.fill();
+  }
+  function drawSunk(){
+    ctx.fillStyle='rgba(0,0,0,0.4)'; ctx.fillRect(0,0,FW,FH);
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle='#fff'; ctx.font='bold 34px sans-serif';
+    ctx.fillText('进洞！', FW/2, FH/2-70);
+    ctx.font='20px sans-serif'; ctx.fillStyle='#cfe6d0';
+    const diff = strokes-cur.par;
+    const tag = diff<0?('低于标准杆 '+(-diff)+' 杆'):(diff===0?'平标准杆':'高于标准杆 '+diff+' 杆');
+    ctx.fillText('本洞 '+strokes+' 杆 · '+tag, FW/2, FH/2-30);
+    for(let i=0;i<3;i++) star(FW/2-44+i*44, FH/2+20, 18, i<lastStars);
+    ctx.fillStyle='#ffd86b'; ctx.font='15px sans-serif';
+    ctx.fillText(holeIndex<HOLES.length-1?'点击继续下一洞':'点击查看总成绩', FW/2, FH/2+70);
+  }
+  function drawSummary(){
+    ctx.fillStyle='rgba(0,0,0,0.62)'; ctx.fillRect(0,0,FW,FH);
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle='#fff'; ctx.font='bold 36px sans-serif';
+    ctx.fillText('全场结束', FW/2, FH/2-130);
+    ctx.font='22px sans-serif'; ctx.fillStyle='#cfe6d0';
+    const totalPar = HOLES.reduce((a,h)=>a+h.par,0);
+    ctx.fillText('总杆数 '+totalStrokes, FW/2, FH/2-75);
+    ctx.fillText('标准杆 '+totalPar+'  ·  '+(totalStrokes<=totalPar?'漂亮！':(totalStrokes-totalPar)+' 杆高于标准'), FW/2, FH/2-42);
+    if(best && totalStrokes<=best){ ctx.fillStyle='#ffd24a'; ctx.font='18px sans-serif'; ctx.fillText('★ 新纪录 ★', FW/2, FH/2-8); }
+    else { ctx.fillStyle='#ffd86b'; ctx.font='16px sans-serif'; ctx.fillText('最佳 '+best, FW/2, FH/2-8); }
+    ctx.fillStyle='#fff'; ctx.font='18px sans-serif';
+    ctx.fillText('点击再来一局', FW/2, FH/2+50);
+  }
+
+  // ---------- 主循环 ----------
+  function loop(t){
+    if(shake>0) shake*=0.9;
+    if(state==='roll' && ball && cur){ physicsStep(); }
+    else if(state==='sunk'){ if(performance.now()-sinkAt > 1600) nextHole(); }
+    if(ctx && cur) draw();
+    requestAnimationFrame(loop);
+  }
+
+  function resize(){
+    const rect = cv.getBoundingClientRect();
+    cssW = rect.width||600; cssH = rect.height||900;
+    dpr = window.devicePixelRatio||1;
+    cv.width = Math.round(cssW*dpr); cv.height = Math.round(cssH*dpr);
+    scale = Math.min(cssW/FW, cssH/FH);
+    offX = (cssW-FW*scale)/2; offY = (cssH-FH*scale)/2;
+  }
+  window.addEventListener('resize', resize);
+  resize(); loadHole(0);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

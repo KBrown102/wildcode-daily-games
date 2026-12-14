@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#d3bd94">
+<title>玻璃弹珠 · 立体清台 3D</title>
+<style>
+  :root{
+    --ink:#5a4232; --ink2:#7d5f45; --dim:#a8896c;
+    --cream:#fff6e8; --paper:#f7e9d2;
+    --warm:#e05a4e; --gold:#f0c25a;
+    --chalk:#fffcf0;
+    --edge:rgba(90,66,50,.16);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;
+    background:linear-gradient(180deg,#dcc9a4 0%,#d3bd94 55%,#c4ab7c 100%);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+  /* WebGL 世界层 */
+  #cv{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-action:none;z-index:1}
+  /* 2D 特效覆盖层（瞄准线/名牌/粒子/浮字/飞罐），不挡指针 */
+  #fx{position:fixed;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none;z-index:2}
+
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5;
+    padding:calc(9px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right))
+            0 calc(10px + env(safe-area-inset-left))}
+  #top{display:flex;align-items:stretch;gap:6px}
+  .chip{background:rgba(255,246,232,.78);border:1px solid var(--edge);border-radius:13px;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    box-shadow:0 7px 18px rgba(122,84,44,.14),inset 0 1px 0 rgba(255,255,255,.5);
+    display:flex;align-items:center;justify-content:center;padding:6px 10px}
+  .chip .k{font-size:8.5px;letter-spacing:1.6px;color:var(--dim);font-weight:800;line-height:1}
+  #roundChip{flex-direction:column;gap:3px;min-width:52px}
+  #roundChip b{font-size:14px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+  #oppChip{flex:1;flex-direction:column;gap:3px;align-items:stretch;min-width:0;overflow:hidden}
+  #oppChip .row{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+  #oppChip b{font-size:14px;font-weight:900;line-height:1;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;text-align:left}
+  #oppChip .vs{font-size:9.5px;color:var(--dim);font-weight:700;white-space:nowrap}
+  #jarChip{pointer-events:auto;cursor:pointer;flex-direction:column;gap:3px;min-width:52px}
+  #jarChip b{font-size:14px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+  #jarChip:active{transform:scale(.96)}
+  #btnPause,#btnMute{pointer-events:auto;cursor:pointer;min-width:40px;padding:6px 8px;color:var(--ink);font-family:inherit}
+  #btnPause svg,#btnMute svg{width:17px;height:17px;display:block}
+  #btnMute.off{color:#b3a08c}
+
+  #hint{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));z-index:5;
+    text-align:center;font-size:12.5px;font-weight:700;color:rgba(90,66,50,.88);
+    text-shadow:0 1px 0 rgba(255,246,232,.8);pointer-events:none;padding:0 24px;line-height:1.5}
+
+  /* 对手名牌（DOM 投影到 3D 坐标），z-index 高于 HUD 但低于遮罩 */
+  #nametag{position:fixed;z-index:8;pointer-events:none;transform:translate(-50%,-100%);
+    background:rgba(122,84,44,.9);color:#fff6e8;font-size:11px;font-weight:900;
+    padding:3px 9px;border-radius:7px;letter-spacing:1px;white-space:nowrap;
+    box-shadow:0 3px 10px rgba(60,40,18,.3);display:none}
+  #nametag::after{content:"";position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);
+    border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid rgba(122,84,44,.9)}
+
+  .ov{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;
+    background:rgba(74,52,28,.42);padding:22px}
+  .ov.show{display:flex}
+  html.autoshot .ov{display:none!important}
+/* auto=1 是缩略图/演示态：瞬时 toast（如「被抢走！」）与底部 #hint 局内提示会弄脏构图，正常游戏不受影响 */
+html.autoshot #toast{display:none!important}
+html.autoshot #hint{display:none!important}
+  .card{background:var(--paper);border-radius:22px;max-width:340px;width:100%;
+    padding:26px 24px calc(22px);text-align:center;
+    box-shadow:0 18px 50px rgba(60,40,18,.35),inset 0 1px 0 rgba(255,255,255,.7);
+    max-height:86vh;overflow:auto}
+  .kicker{font-size:10px;letter-spacing:2.5px;color:var(--dim);font-weight:800;margin-bottom:8px}
+  .ttl{font-size:26px;font-weight:900;letter-spacing:4px;line-height:1.25}
+  .ttl small{display:block;font-size:11px;font-weight:700;letter-spacing:1.5px;color:var(--dim);margin-top:5px}
+  .hint{font-size:12.5px;line-height:1.85;color:var(--ink2);margin:14px 0 4px;text-align:left}
+  .hint b{color:var(--warm)}
+  .rule{height:1px;background:var(--edge);margin:14px 0}
+  .btn{display:block;width:100%;margin-top:12px;padding:13px;border:0;border-radius:14px;
+    background:linear-gradient(180deg,#f2b06a,#e8944a);color:#fff;font-size:15px;font-weight:900;
+    letter-spacing:3px;cursor:pointer;font-family:inherit;
+    box-shadow:0 6px 16px rgba(180,110,40,.35),inset 0 1px 0 rgba(255,255,255,.4)}
+  .btn:active{transform:scale(.97)}
+  .btn2{display:block;width:100%;margin-top:9px;padding:10px;border:1px solid var(--edge);
+    border-radius:13px;background:rgba(255,255,255,.5);color:var(--ink2);font-size:12.5px;
+    font-weight:800;letter-spacing:2px;cursor:pointer;font-family:inherit}
+  .btn2:active{transform:scale(.97)}
+  .fine{font-size:10px;color:var(--dim);margin-top:12px;letter-spacing:.4px;line-height:1.7}
+  .stars{font-size:24px;letter-spacing:8px;margin:8px 0 2px;color:#d8c9a8}
+  .stars i{font-style:normal}
+  .stars i.on{color:var(--gold);text-shadow:0 2px 8px rgba(200,150,40,.4)}
+  .big{font-size:34px;font-weight:900;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+  .big em{font-style:normal;font-size:13px;color:var(--dim);font-weight:800;margin-left:3px}
+  .sub{font-size:12px;color:var(--ink2);margin:6px 0 10px;line-height:1.7}
+  .say{font-size:12px;color:var(--ink2);margin:8px 0 4px;line-height:1.7;font-style:italic}
+  .say b{color:var(--warm);font-style:normal}
+  #homeStats{display:flex;gap:8px;margin:14px 0 2px}
+  #homeStats .hs{flex:1;background:rgba(255,255,255,.55);border:1px solid var(--edge);
+    border-radius:13px;padding:9px 4px 7px}
+  #homeStats .hs .k{font-size:8.5px;letter-spacing:1.4px;color:var(--dim);font-weight:800;display:block}
+  #homeStats .hs b{font-size:16px;font-weight:900;font-variant-numeric:tabular-nums}
+  #btnSign{position:relative}
+  #btnSign .dot{position:absolute;right:12px;top:50%;transform:translateY(-50%);
+    width:9px;height:9px;border-radius:50%;background:var(--warm);
+    box-shadow:0 0 0 3px rgba(224,90,78,.25);display:none}
+  #btnSign.ready .dot{display:block}
+  /* 🩸 19 格 grid 会把卡片里的关闭按钮挤出视口（矮屏/竖屏必现），
+     必须给 grid 自身限高并内部滚动，否则按钮 elementFromPoint=none、面板永远关不掉。 */
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 4px;
+    max-height:52vh;overflow-y:auto;align-content:start;-webkit-overflow-scrolling:touch}
+  .jcell{background:rgba(255,255,255,.55);border:1px solid var(--edge);border-radius:13px;
+    padding:7px 4px 6px;text-align:center;position:relative;cursor:default}
+  .jcell.unknown{opacity:.7}
+  .jcell canvas{width:50px;height:50px;display:block;margin:0 auto}
+  .jcell.sel{border-color:var(--gold);background:rgba(255,240,200,.65);
+    box-shadow:0 0 0 2px rgba(240,194,90,.45)}
+  .jcell.can{cursor:pointer}
+  .jcell.can:active{transform:scale(.96)}
+  .jnm{font-size:11px;font-weight:900;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .jvl{font-size:9.5px;color:var(--dim);font-weight:700;margin-top:1px}
+  .jown{position:absolute;right:5px;top:4px;font-size:9px;font-weight:900;color:var(--warm);
+    background:rgba(255,255,255,.8);border-radius:9px;padding:1px 5px}
+  #signRow{display:flex;justify-content:center;gap:10px;margin:14px 0 4px}
+  #signRow .sg{display:flex;flex-direction:column;align-items:center;gap:3px}
+  #signRow canvas{width:56px;height:56px}
+  #signRow .nm{font-size:10px;font-weight:800;color:var(--ink2)}
+
+  /* toast 放下半屏，避开顶部对手名牌与 HUD */
+  #toast{position:fixed;left:50%;top:70%;transform:translateX(-50%) translateY(-8px);z-index:30;
+    background:rgba(90,66,50,.92);color:var(--chalk);font-size:13px;font-weight:800;
+    padding:9px 18px;border-radius:20px;opacity:0;transition:all .25s;pointer-events:none;
+    letter-spacing:1px;white-space:nowrap}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  /* 引擎/WebGL 降级：分离两类失败，绝不黑屏 */
+  #fail{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;
+    background:#2a1d10;color:#f7e9d2;padding:28px;text-align:center}
+  #fail.show{display:flex}
+  #fail .fc{max-width:380px}
+  #fail h2{font-size:20px;letter-spacing:2px;margin:0 0 12px}
+  #fail p{font-size:13px;line-height:1.9;opacity:.85;margin:0}
+  #fail code{background:rgba(255,255,255,.12);padding:1px 6px;border-radius:4px;font-size:12px}
+  html.autoshot #fail{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<canvas id="fx"></canvas>
+<div id="nametag"></div>
+
+<div id="hud"><div id="top">
+  <div class="chip" id="roundChip"><span class="k">轮次</span><b id="roundV">1/5</b></div>
+  <div class="chip" id="oppChip">
+    <div class="row"><span class="k">对手</span><span class="vs" id="oppLeft">圈内 0 颗</span></div>
+    <b id="oppName">—</b>
+  </div>
+  <div class="chip" id="jarChip" role="button" aria-label="打开弹珠图鉴"><span class="k">玻璃罐</span><b id="jarV">0</b></div>
+  <button class="chip" id="btnPause" aria-label="暂停">
+    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>
+  </button>
+  <button class="chip" id="btnMute" aria-label="静音">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M11 5 6 9H2v6h4l5 4V5z"/>
+      <path class="mWave" d="M15.5 8.5a5 5 0 0 1 0 7"/>
+      <path class="mWave" d="M18.5 5.5a9.2 9.2 0 0 1 0 13"/>
+      <line class="mLine" x1="16" y1="9" x2="22" y2="15" style="display:none"/>
+      <line class="mLine" x1="22" y1="9" x2="16" y2="15" style="display:none"/>
+    </svg>
+  </button>
+</div></div>
+
+<div id="hint"></div>
+
+<!-- 首页 -->
+<div class="ov show" id="ovHome"><div class="card">
+  <div class="kicker">MARBLE SWEEP 3D · 立体清台</div>
+  <div class="ttl">玻璃弹珠<small>真玻璃球 · 俯视粉笔圈 · 清台才结算</small></div>
+  <div id="homeStats">
+    <div class="hs"><span class="k">最佳分</span><b id="homeBest">0</b></div>
+    <div class="hs"><span class="k">图鉴</span><b id="homeColl">0/18</b></div>
+    <div class="hs"><span class="k">玻璃罐</span><b id="homeJar">0</b></div>
+  </div>
+  <div class="hint">
+    放学后的水泥地上，这一圈珠子<b>谁弹出去就归谁</b>。<br>
+    <b>拖住屏幕往后拉</b>，松手把母珠弹出去——和对手<b>轮流抢收</b>。<br>
+    珠子会真的在地面翻滚；一杆撞出多颗分数翻倍，母珠留圈内还能<b>连着弹</b>。<br>
+    <b>圈里一颗都不剩，才结算</b>这一圈——收得越多、用杆越少，星越亮。
+  </div>
+  <div class="rule"></div>
+  <button class="btn" id="btnStart">蹲 下 开 弹</button>
+  <button class="btn2" id="btnSign">今 日 签 到<span class="dot"></span></button>
+  <button class="btn2" id="btnPick">换 弹 珠</button>
+  <button class="btn2" id="btnJar2">弹 珠 图 鉴</button>
+  <div class="fine">18 种玻璃球 · 5 个对手 · 签到每天送 3 颗 · 都存在本地</div>
+</div></div>
+
+<!-- 暂停 -->
+<div class="ov" id="ovPause"><div class="card">
+  <div class="kicker">PAUSED · 歇一会儿</div>
+  <div class="ttl" style="font-size:20px;letter-spacing:3px">弹珠局暂停</div>
+  <p class="sub" id="pauseNote">粉笔圈还在，弹珠不会自己跑掉。</p>
+  <button class="btn" id="btnResume">继 续 弹</button>
+  <button class="btn2" id="btnRestart">这一圈重 弹</button>
+  <button class="btn2" id="btnHome">回 首 页</button>
+</div></div>
+
+<!-- 换弹珠 -->
+<div class="ov" id="ovPick"><div class="card">
+  <div class="kicker">换弹珠 · 选你的母珠样式</div>
+  <p class="sub" style="text-align:left;margin-top:2px">从玻璃罐里挑一颗当母珠的样子——只改外观，弹性和重量都一样。弹珠全部在场，选中不消耗。</p>
+  <div class="grid" id="pickGrid"></div>
+  <button class="btn2" id="btnPickClose">就 这 样 弹</button>
+</div></div>
+
+<!-- 签到 -->
+<div class="ov" id="ovSign"><div class="card">
+  <div class="kicker">DAILY · 今日签到</div>
+  <div class="ttl" style="font-size:20px;letter-spacing:3px">兜里又多了三颗</div>
+  <div id="signRow"></div>
+  <p class="sub" id="signNote">放学前记得来蹲一把。</p>
+  <button class="btn" id="btnSignTake">收 下</button>
+</div></div>
+
+<!-- 清台结算 -->
+<div class="ov" id="ovClear"><div class="card">
+  <div class="kicker">ROUND CLEAR · 这一圈清台了</div>
+  <div class="stars" id="clearStars"><i>★</i><i>★</i><i>★</i></div>
+  <div class="big"><span id="clearScore">0</span><em>分</em></div>
+  <p class="sub" id="clearNote">用了 0 杆</p>
+  <p class="say" id="clearSay"></p>
+  <button class="btn" id="btnNext">下 一 个 对 手</button>
+  <button class="btn2" id="btnReplay">这一圈再弹一次</button>
+</div></div>
+
+<!-- 终局 -->
+<div class="ov" id="ovEnd"><div class="card">
+  <div class="kicker">ALL CLEAR · 五个对手都清完台了</div>
+  <div class="big"><span id="endScore">0</span><em>分</em></div>
+  <div class="stars" id="endStars" style="font-size:16px;letter-spacing:4px">★ 0 / 15</div>
+  <p class="sub" id="endColl">图鉴 0 / 18</p>
+  <p class="sub" id="endNote"></p>
+  <div class="rule"></div>
+  <button class="btn" id="btnAgain">再 蹲 回 去 弹</button>
+  <button class="btn2" id="btnHome2">回 首 页</button>
+</div></div>
+
+<!-- 图鉴 -->
+<div class="ov" id="ovJar"><div class="card">
+  <div class="kicker">玻璃罐 · 抢收来的弹珠都在这儿</div>
+  <div class="grid" id="jarGrid"></div>
+  <button class="btn2" id="btnJarClose">收 好 罐 子</button>
+</div></div>
+
+<div id="toast"></div>
+
+<div id="fail"><div class="fc">
+  <h2 id="failTitle">这台设备没能启动 3D</h2>
+  <p id="failBody"></p>
+</div></div>
+
+<script src="../_lib/bgm.js"></script>
+<script src="../_lib/three.global.js"></script>
+<script src="game.js"></script>
+<script>if (window.BGM) BGM.play('bright', { volume: 0.42 });</script>
+</body>
+</html>

@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>蹦跳 · 一直向上</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0b1026;overflow:hidden;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+  'use strict';
+
+  // ---------- 逻辑常量（与屏幕分辨率无关，靠 scale 缩放保证手感一致）----------
+  var LH = 720;            // 可视逻辑高度
+  var R = 16;              // 角色半径
+  var GRAV = 1900;         // 重力 px/s^2
+  var BOUNCE = -880;       // 普通弹跳初速
+  var SPRING = -1520;      // 弹簧弹跳初速
+  var MOVE = 360;          // 水平移动速度 px/s
+  var ROCKET_VY = -720;    // 火箭上升速度
+  var ROCKET_T = 2.6;      // 火箭持续时间
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+
+  var W=0, Hc=0, scale=1, LW=400, DPR=1;
+
+  function resize(){
+    var dpr = Math.min(window.devicePixelRatio||1, 2.5);
+    W = canvas.clientWidth || window.innerWidth;
+    Hc = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.max(1, Math.round(W*dpr));
+    canvas.height = Math.max(1, Math.round(Hc*dpr));
+    scale = Hc / LH;
+    LW = W / scale;
+    DPR = dpr;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- 状态 ----------
+  var state = 'menu';  // menu | play | over
+  var player, platforms, rockets, particles, lastPX;
+  var cameraY, highestY, minY, scoreH, best, comboH;
+  var rockMode, rockTimer;
+  var muted = false;
+  var stars = [];
+
+  function loadBest(){
+    try { best = parseInt(localStorage.getItem('dj_best')||'0',10)||0; }
+    catch(e){ best = 0; }
+  }
+  loadBest();
+
+  function rand(a,b){ return a + Math.random()*(b-a); }
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+
+  function chooseType(h){
+    // h = 已爬高度（约 -y）
+    if (h < 700) return Math.random()<0.10 ? 'moving' : 'normal';
+    var r = Math.random();
+    if (r < 0.10) return 'spring';
+    if (r < 0.34) return 'moving';
+    if (r < 0.56) return 'fragile';
+    return 'normal';
+  }
+
+  function addPlatform(y){
+    var w = rand(60, 88);
+    // 水平可达性：下一平台限制在上一平台 ±150 内（一次弹跳水平行程约 330，留足余量）
+    var lo = clamp(lastPX - 150, w/2+6, LW - w/2 - 6);
+    var hi = clamp(lastPX + 150, w/2+6, LW - w/2 - 6);
+    var x = rand(lo, hi);
+    lastPX = x;
+    var h = Math.max(0, -y);
+    var type = chooseType(h);
+    var p = {
+      x:x, y:y, w:w, ph:14, type:type,
+      vx: type==='moving' ? (Math.random()<0.5?-1:1)*rand(45,95) : 0,
+      dead:false, fade:1
+    };
+    platforms.push(p);
+    if (y < highestY) highestY = y;
+    // 偶尔在平台上方挂一个火箭
+    if (h > 480 && Math.random()<0.05){
+      rockets.push({x:x, y:y-32, taken:false, bob:Math.random()*6.28});
+    }
+  }
+
+  function reset(){
+    player = { x:LW/2, y:0, vy:BOUNCE, prevY:0, squash:0, face:1 };
+    platforms = [];
+    rockets = [];
+    particles = [];
+    cameraY = player.y - 0.55*LH;
+    highestY = 0;
+    lastPX = LW/2;
+    minY = 0;
+    scoreH = 0;
+    rockMode = false;
+    rockTimer = 0;
+    // 起始落脚平台
+    platforms.push({x:LW/2, y:46, w:90, ph:14, type:'normal', vx:0, dead:false, fade:1});
+    highestY = 46;
+    // 预生成上方平台
+    while (highestY > cameraY - LH*1.3){
+      addPlatform(highestY - rand(55, 105));
+    }
+    // 星空（背景用）
+    stars = [];
+    for (var i=0;i<70;i++){
+      stars.push({x:Math.random(), y:Math.random(), s:rand(0.6,1.8)});
+    }
+  }
+
+  function start(){
+    reset();
+    state = 'play';
+    ensureAudio();
+  }
+
+  // ---------- 输入 ----------
+  var keyDir = 0, dragging = false, targetX = 0;
+
+  function clientToLogicalX(cx){ return cx / scale; }
+
+  function inMuteBtn(cx,cy){
+    return cx >= W-46 && cx <= W-12 && cy >= 12 && cy <= 46;
+  }
+
+  function onDown(cx,cy){
+    if (inMuteBtn(cx,cy)){ toggleMute(); return; }
+    if (state==='menu' || state==='over'){ start(); return; }
+    dragging = true;
+    targetX = clientToLogicalX(cx);
+  }
+  function onMove(cx){
+    if (dragging) targetX = clientToLogicalX(cx);
+  }
+  function onUp(){ dragging = false; }
+
+  canvas.addEventListener('pointerdown', function(e){
+    e.preventDefault();
+    onDown(e.clientX, e.clientY);
+  });
+  canvas.addEventListener('pointermove', function(e){
+    if (dragging){ e.preventDefault(); onMove(e.clientX); }
+  });
+  window.addEventListener('pointerup', function(e){ onUp(); });
+  window.addEventListener('pointercancel', function(e){ onUp(); });
+
+  window.addEventListener('keydown', function(e){
+    var k = e.key;
+    if (k==='ArrowLeft' || k==='a' || k==='A') keyDir = -1;
+    else if (k==='ArrowRight' || k==='d' || k==='D') keyDir = 1;
+    else if (k===' '){
+      if (state!=='play') start();
+      e.preventDefault();
+    } else if (k==='m' || k==='M'){ toggleMute(); }
+  });
+  window.addEventListener('keyup', function(e){
+    var k = e.key;
+    if ((k==='ArrowLeft'||k==='a'||k==='A') && keyDir===-1) keyDir = 0;
+    if ((k==='ArrowRight'||k==='d'||k==='D') && keyDir===1) keyDir = 0;
+  });
+
+  // ---------- 音频（五声音阶）----------
+  var actx = null;
+  function ensureAudio(){
+    if (actx) { if (actx.state==='suspended') actx.resume(); return; }
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) actx = new AC();
+    } catch(e){ actx = null; }
+  }
+  function tone(freq, dur, type, vol){
+    if (muted || !actx) return;
+    try {
+      var o = actx.createOscillator();
+      var g = actx.createGain();
+      o.type = type||'sine';
+      o.frequency.value = freq;
+      var t = actx.currentTime;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol||0.08, t+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.18));
+      o.connect(g); g.connect(actx.destination);
+      o.start(t); o.stop(t+(dur||0.18)+0.02);
+    } catch(e){}
+  }
+  var SCALE = [261.63, 293.66, 329.63, 392.0, 440.0];
+  function bounceSound(){
+    var i = Math.min(SCALE.length-1, Math.floor(scoreH/300)%SCALE.length);
+    tone(SCALE[i], 0.14, 'sine', 0.07);
+  }
+  function springSound(){ tone(523.25, 0.22, 'triangle', 0.10); tone(783.99, 0.22, 'sine', 0.06); }
+  function fragileSound(){ tone(196.0, 0.12, 'square', 0.05); }
+  function rocketSound(){ tone(330,0.3,'sawtooth',0.06); tone(440,0.3,'sine',0.05); }
+  function overSound(){
+    tone(440,0.18,'sine',0.08);
+    setTimeout(function(){ tone(349.23,0.18,'sine',0.08); }, 120);
+    setTimeout(function(){ tone(261.63,0.30,'sine',0.08); }, 260);
+  }
+  function toggleMute(){ muted = !muted; }
+
+  // ---------- 更新 ----------
+  function update(dt){
+    if (state !== 'play') return;
+
+    // 生成 / 回收平台
+    while (highestY > cameraY - LH*1.3){
+      addPlatform(highestY - rand(55, 105));
+    }
+    platforms = platforms.filter(function(p){
+      return p.y < cameraY + LH*1.6 && p.fade > 0.02;
+    });
+
+    // 火箭计时
+    if (rockMode){
+      rockTimer -= dt;
+      if (rockTimer <= 0){
+        rockMode = false;
+        player.vy = BOUNCE;
+      }
+    }
+
+    // 水平移动
+    if (rockMode){
+      player.x += 0; // 火箭时不动水平（或轻微跟随）
+    } else if (dragging){
+      var dx = targetX - player.x;
+      var step = MOVE*dt;
+      if (Math.abs(dx) <= step) player.x = targetX;
+      else player.x += (dx>0?1:-1)*step;
+    } else {
+      player.x += keyDir*MOVE*dt;
+    }
+    if (player.x < 0) player.x += LW;
+    if (player.x > LW) player.x -= LW;
+
+    // 垂直
+    player.prevY = player.y;
+    if (rockMode){
+      player.vy = ROCKET_VY;
+      player.y += player.vy*dt;
+      // 火箭尾迹粒子
+      if (Math.random()<0.8){
+        particles.push({x:player.x+rand(-6,6), y:player.y+R, vx:rand(-20,20), vy:rand(40,120), life:0.5, col:'#ffd36b', r:rand(2,4)});
+      }
+    } else {
+      player.vy += GRAV*dt;
+      player.y += player.vy*dt;
+    }
+
+    // 落地检测
+    if (!rockMode && player.vy > 0){
+      var bottom = player.y + R;
+      var prevBottom = player.prevY + R;
+      for (var i=0;i<platforms.length;i++){
+        var p = platforms[i];
+        if (p.dead) continue;
+        var halfW = p.w/2 + R*0.4;
+        if (prevBottom <= p.y + 3 && bottom >= p.y && Math.abs(player.x - p.x) <= halfW){
+          player.y = p.y - R;
+          if (p.type === 'spring'){
+            player.vy = SPRING; springSound();
+          } else if (p.type === 'fragile'){
+            player.vy = BOUNCE; p.dead = true; p.fade = 1; fragileSound();
+          } else {
+            player.vy = BOUNCE; bounceSound();
+          }
+          player.squash = 1;
+          if (p.type !== 'fragile'){
+            for (var d=0; d<5; d++){
+              particles.push({x:player.x+rand(-10,10), y:p.y, vx:rand(-60,60), vy:rand(-30,-120), life:0.4, col:'#ffffff', r:rand(1,3)});
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    // 移动平台
+    for (var j=0;j<platforms.length;j++){
+      var pp = platforms[j];
+      if (pp.type==='moving' && !pp.dead){
+        pp.x += pp.vx*dt;
+        if (pp.x < pp.w/2+4){ pp.x = pp.w/2+4; pp.vx = Math.abs(pp.vx); }
+        if (pp.x > LW-pp.w/2-4){ pp.x = LW-pp.w/2-4; pp.vx = -Math.abs(pp.vx); }
+      }
+      if (pp.dead){ pp.fade -= dt*3.2; }
+    }
+
+    // 火箭拾取
+    for (var k=0;k<rockets.length;k++){
+      var rk = rockets[k];
+      if (rk.taken) continue;
+      rk.bob += dt*4;
+      var dy = (rk.y + Math.sin(rk.bob)*4) - player.y;
+      var dx2 = rk.x - player.x;
+      if (dx2*dx2 + dy*dy < (R+16)*(R+16)){
+        rk.taken = true; rockMode = true; rockTimer = ROCKET_T; rocketSound();
+      }
+    }
+    rockets = rockets.filter(function(r){ return !r.taken; });
+
+    // 粒子
+    for (var m=particles.length-1; m>=0; m--){
+      var pt = particles[m];
+      pt.life -= dt;
+      pt.x += pt.vx*dt; pt.y += pt.vy*dt;
+      if (pt.life <= 0) particles.splice(m,1);
+    }
+
+    // 相机只升不降
+    var targetCam = player.y - 0.55*LH;
+    if (targetCam < cameraY) cameraY = targetCam;
+
+    // 高度 / 最佳
+    if (player.y < minY) minY = player.y;
+    scoreH = Math.max(0, Math.floor(-minY/10));
+    if (scoreH > best){
+      best = scoreH;
+      try { localStorage.setItem('dj_best', String(best)); } catch(e){}
+    }
+
+    // squash 缓动
+    player.squash += (0 - player.squash) * Math.min(1, dt*10);
+
+    // 失败：掉出屏幕底
+    if (!rockMode && player.y > cameraY + LH){
+      state = 'over';
+      overSound();
+    }
+  }
+
+  // ---------- 渲染 ----------
+  function lerpColor(a,b,t){
+    var ar=a[0],ag=a[1],ab=a[2], br=b[0],bg=b[1],bb=b[2];
+    return 'rgb('+Math.round(ar+(br-ar)*t)+','+Math.round(ag+(bg-ag)*t)+','+Math.round(ab+(bb-ab)*t)+')';
+  }
+  function skyColors(h){
+    // 三档：草地 -> 黄昏 -> 星空
+    var t = clamp(h/2500, 0, 1);
+    var low = [[191,233,255],[232,249,216]];   // 顶,底
+    var mid = [[255,214,165],[255,180,162]];
+    var hi  = [[11,16,38],[27,43,74]];
+    var top,bot;
+    if (t < 0.5){ var u=t/0.5; top=mix(low[0],mid[0],u); bot=mix(low[1],mid[1],u); }
+    else { var u2=(t-0.5)/0.5; top=mix(mid[0],hi[0],u2); bot=mix(mid[1],hi[1],u2); }
+    return [top,bot];
+  }
+  function mix(a,b,u){ return [a[0]+(b[0]-a[0])*u, a[1]+(b[1]-a[1])*u, a[2]+(b[2]-a[2])*u]; }
+
+  function render(){
+    // 背景（设备/CSS 像素空间）
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    var cols = skyColors(scoreH);
+    var grad = ctx.createLinearGradient(0,0,0,Hc);
+    grad.addColorStop(0, 'rgb('+Math.round(cols[0][0])+','+Math.round(cols[0][1])+','+Math.round(cols[0][2])+')');
+    grad.addColorStop(1, 'rgb('+Math.round(cols[1][0])+','+Math.round(cols[1][1])+','+Math.round(cols[1][2])+')');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,W,Hc);
+
+    // 星空（高空浮现）
+    var starA = clamp((scoreH-1000)/1500, 0, 1)*0.9;
+    if (starA > 0.01){
+      ctx.fillStyle = 'rgba(255,255,255,'+starA.toFixed(3)+')';
+      for (var s=0;s<stars.length;s++){
+        var st = stars[s];
+        ctx.beginPath();
+        ctx.arc(st.x*W, st.y*Hc, st.s, 0, 6.2832);
+        ctx.fill();
+      }
+    }
+
+    // 世界空间
+    ctx.setTransform(scale*DPR,0,0,scale*DPR,0,-cameraY*scale*DPR);
+
+    // 平台
+    for (var i=0;i<platforms.length;i++){
+      var p = platforms[i];
+      var col = p.type==='normal' ? '#5ec26a'
+              : p.type==='moving' ? '#5aa9e6'
+              : p.type==='fragile' ? '#c79a63'
+              : '#f4c542';
+      ctx.globalAlpha = clamp(p.fade,0,1);
+      roundRect(p.x-p.w/2, p.y, p.w, p.ph, 7);
+      ctx.fillStyle = col;
+      ctx.fill();
+      if (p.type==='spring'){
+        ctx.fillStyle = 'rgba(120,80,0,0.6)';
+        for (var c=0;c<3;c++){
+          ctx.fillRect(p.x-p.w/2+6+c*((p.w-12)/3), p.y+3, (p.w-12)/3-3, p.ph-6);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 火箭道具
+    for (var k=0;k<rockets.length;k++){
+      var rk = rockets[k];
+      var yy = rk.y + Math.sin(rk.bob)*4;
+      ctx.fillStyle = '#ff8a3d';
+      ctx.beginPath(); ctx.arc(rk.x, yy, 12, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#fff3d6';
+      ctx.beginPath(); ctx.arc(rk.x, yy-2, 5, 0, 6.2832); ctx.fill();
+    }
+
+    // 粒子
+    for (var m=0;m<particles.length;m++){
+      var pt = particles[m];
+      ctx.globalAlpha = clamp(pt.life*2,0,1);
+      ctx.fillStyle = pt.col;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 角色
+    drawPlayer();
+
+    // UI（屏幕空间）
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    drawHUD();
+
+    if (state === 'menu') drawMenu();
+    else if (state === 'over') drawOver();
+  }
+
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  function drawPlayer(){
+    var sq = player.squash;
+    var sx = 1 + sq*0.25;
+    var sy = 1 - sq*0.25;
+    var px = player.x, py = player.y;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(sx, sy);
+    // 身体
+    var bg = ctx.createLinearGradient(0,-R,0,R);
+    bg.addColorStop(0,'#ff9aa9'); bg.addColorStop(1,'#ff6f86');
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.arc(0,0,R,0,6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(0,R*0.35,R*0.55,0,6.2832); ctx.fill();
+    // 眼睛
+    ctx.fillStyle = '#3a2030';
+    var ex = player.face*R*0.32;
+    ctx.beginPath(); ctx.arc(ex-3,-R*0.15,2.6,0,6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex+5,-R*0.15,2.6,0,6.2832); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHUD(){
+    ctx.fillStyle = 'rgba(40,30,50,0.78)';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(scoreH + ' 米', 14, 14);
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(40,30,50,0.6)';
+    ctx.fillText('最佳 ' + best + ' 米', 14, 42);
+
+    // 静音按钮
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(W-46, 12, 34, 34);
+    ctx.fillStyle = '#3a2030';
+    if (muted){
+      ctx.font = '20px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('🔇', W-29, 30);
+      // 用文字 emoji 可能不可靠，补一个叉
+      ctx.strokeStyle = '#3a2030'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(W-38,20); ctx.lineTo(W-20,40); ctx.stroke();
+    } else {
+      ctx.font = '20px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('🔊', W-29, 30);
+    }
+    if (rockMode){
+      ctx.fillStyle = 'rgba(255,140,60,0.95)';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('火箭！', W/2, 18);
+    }
+  }
+
+  function drawMenu(){
+    ctx.fillStyle = 'rgba(20,16,40,0.45)';
+    ctx.fillRect(0,0,W,Hc);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.fillText('蹦跳 · 一直向上', W/2, Hc*0.30);
+    ctx.font = '17px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillText('左右移动 / 拖动屏幕，让小家伙一直往上蹦', W/2, Hc*0.30+58);
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.fillText('越高天色越美 · 最佳 ' + best + ' 米', W/2, Hc*0.30+86);
+    // 开始按钮
+    var bw=200, bh=54, bx=W/2-bw/2, by=Hc*0.56;
+    ctx.fillStyle = '#ff6f86';
+    roundRect(bx,by,bw,bh,16); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('开始', W/2, by+bh/2);
+    ctx.textBaseline = 'top';
+  }
+
+  function drawOver(){
+    ctx.fillStyle = 'rgba(20,16,40,0.55)';
+    ctx.fillRect(0,0,W,Hc);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 38px system-ui, sans-serif';
+    ctx.fillText('这一跳', W/2, Hc*0.30);
+    ctx.font = 'bold 30px system-ui, sans-serif';
+    ctx.fillText(scoreH + ' 米', W/2, Hc*0.30+50);
+    ctx.font = '16px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillText('最佳 ' + best + ' 米', W/2, Hc*0.30+92);
+    var bw=200, bh=54, bx=W/2-bw/2, by=Hc*0.56;
+    ctx.fillStyle = '#ff6f86';
+    roundRect(bx,by,bw,bh,16); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('再来一次', W/2, by+bh/2);
+    ctx.textBaseline = 'top';
+  }
+
+  // ---------- 主循环 ----------
+  var last = (typeof performance!=='undefined' ? performance.now() : Date.now());
+  function frame(now){
+    var t = (typeof performance!=='undefined' ? now : Date.now());
+    var dt = (t - last)/1000; last = t;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+  reset(); // 初始化菜单状态，避免第一帧读到未定义变量
+  requestAnimationFrame(frame);
+
+  // ---------- 测试钩子 ----------
+  window.__GAME = {
+    start: start,
+    reset: reset,
+    update: update,
+    render: render,
+    step: function(dt){ update(dt); render(); },
+    setKey: function(d){ keyDir = d; },
+    setTarget: function(x){ dragging = true; targetX = x; },
+    clearTarget: function(){ dragging = false; },
+    state: function(){ return state; },
+    height: function(){ return scoreH; },
+    best: function(){ return best; },
+    player: function(){ return player; },
+    platforms: function(){ return platforms; },
+    over: function(){ return state==='over'; }
+  };
+})();
+</script>
+</body>
+</html>

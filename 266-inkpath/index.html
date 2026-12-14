@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>一笔引路 · InkPath</title>
+<style>
+  :root { --glass: rgba(255,255,255,0.10); --glassborder: rgba(255,255,255,0.28); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background: #14101f; color: #eef2ff; user-select: none; -webkit-user-select: none;
+  }
+  #app { height: 100%; display: flex; flex-direction: column; align-items: center; }
+  #stage {
+    position: relative;
+    aspect-ratio: 720 / 1080;
+    height: min(100vh, calc(100vw * 1080 / 720));
+    margin: auto;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    border-radius: 18px; overflow: hidden;
+  }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  /* HUD */
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0; padding: 12px 14px;
+    display: flex; align-items: center; gap: 10px; pointer-events: none;
+  }
+  .pill {
+    background: var(--glass); border: 1px solid var(--glassborder);
+    border-radius: 14px; padding: 7px 12px; font-size: 14px; font-weight: 600;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.25);
+  }
+  #lvlName { color: #cfe6ff; }
+  #stars { color: #ffe9a0; }
+  #inkWrap { flex: 1; }
+  #inkBar { height: 9px; border-radius: 6px; background: rgba(255,255,255,0.12);
+    overflow: hidden; margin-top: 5px; border: 1px solid var(--glassborder); }
+  #inkFill { height: 100%; width: 100%; border-radius: 6px;
+    background: linear-gradient(90deg,#7fd0ff,#bfffe0); transition: width 0.08s linear; }
+  #inkLabel { font-size: 12px; opacity: 0.85; }
+  /* controls */
+  #controls {
+    position: absolute; bottom: 0; left: 0; right: 0; padding: 12px 14px 16px;
+    display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
+  }
+  button.ctl {
+    pointer-events: auto; cursor: pointer; border: 1px solid var(--glassborder);
+    background: var(--glass); color: #eef2ff; border-radius: 16px;
+    padding: 11px 16px; font-size: 15px; font-weight: 700;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.25); transition: transform .08s;
+  }
+  button.ctl:active { transform: scale(0.95); }
+  button.go { background: linear-gradient(180deg, rgba(140,255,210,0.35), rgba(120,210,255,0.30));
+    border-color: rgba(180,255,225,0.6); }
+  /* overlay */
+  #overlay {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(10,8,20,0.55); backdrop-filter: blur(3px);
+  }
+  #overlay.show { display: flex; }
+  #card {
+    width: 78%; max-width: 380px; background: rgba(30,26,52,0.82);
+    border: 1px solid var(--glassborder); border-radius: 22px; padding: 26px 22px;
+    text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.25);
+  }
+  #card h2 { margin: 0 0 6px; font-size: 24px; }
+  #card p { margin: 0 0 18px; opacity: 0.85; font-size: 14px; line-height: 1.6; }
+  #card .btns { display: flex; gap: 10px; justify-content: center; }
+  #card button {
+    cursor: pointer; border: 1px solid var(--glassborder); border-radius: 14px;
+    padding: 11px 18px; font-size: 15px; font-weight: 700; color: #eef2ff;
+    background: rgba(255,255,255,0.10);
+  }
+  #card button.primary { background: linear-gradient(180deg, rgba(140,255,210,0.4), rgba(120,210,255,0.32)); }
+  #hint {
+    position: absolute; left: 0; right: 0; top: 52px; text-align: center;
+    font-size: 13px; opacity: 0.8; pointer-events: none; padding: 0 20px;
+  }
+  #mute {
+    position: absolute; top: 12px; right: 14px; pointer-events: auto; cursor: pointer;
+    background: var(--glass); border: 1px solid var(--glassborder); border-radius: 12px;
+    padding: 6px 10px; font-size: 13px; color: #eef2ff;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="hud">
+      <div class="pill" id="lvlName">第1关</div>
+      <div class="pill" id="stars">★ 0/1</div>
+      <div class="pill" id="inkWrap">
+        <span id="inkLabel">墨水</span>
+        <div id="inkBar"><div id="inkFill"></div></div>
+      </div>
+    </div>
+    <div id="hint"></div>
+    <div id="mute">🔊</div>
+    <div id="controls">
+      <button class="ctl go" id="btnGo">出发</button>
+      <button class="ctl" id="btnUndo">撤销</button>
+      <button class="ctl" id="btnClear">清空</button>
+      <button class="ctl" id="btnReset">重置</button>
+    </div>
+    <div id="overlay">
+      <div id="card">
+        <h2 id="cardTitle"></h2>
+        <p id="cardText"></p>
+        <div class="btns" id="cardBtns"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  var W = InkPathGame.W, H = InkPathGame.H;
+  var canvas = document.getElementById('cv');
+  var ctx = canvas.getContext('2d');
+  var DPR = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  var BEST_KEY = 'inkpath_best';
+  var best = parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0;
+  if (best < 0) best = 0; if (best > InkPathGame.LEVELS.length - 1) best = InkPathGame.LEVELS.length - 1;
+
+  var game = new InkPathGame.Game({ level: Math.min(best, InkPathGame.LEVELS.length - 1) });
+
+  // ---- audio (lazy) ----
+  var actx = null, muted = false;
+  function audio() { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } return actx; }
+  function beep(freq, dur, type, vol) {
+    if (muted) return; var a = audio(); if (!a) return;
+    var o = a.createOscillator(), g = a.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    g.gain.value = vol || 0.06;
+    o.connect(g); g.connect(a.destination);
+    var t = a.currentTime; o.start(t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (dur || 0.12));
+    o.stop(t + (dur || 0.12) + 0.02);
+  }
+  var lastPhase = game.phase, lastEvent = null;
+
+  // ---- pointer mapping ----
+  function toLogical(e) {
+    var r = canvas.getBoundingClientRect();
+    var cx = (e.touches ? e.touches[0].clientX : e.clientX);
+    var cy = (e.touches ? e.touches[0].clientY : e.clientY);
+    return { x: (cx - r.left) / r.width * W, y: (cy - r.top) / r.height * H };
+  }
+  function onDown(e) {
+    if (audio() && actx.state === 'suspended') actx.resume();
+    if (game.phase !== 'ready' && game.phase !== 'play') return;
+    e.preventDefault();
+    var p = toLogical(e); game.pointerDown(p.x, p.y);
+  }
+  function onMove(e) {
+    if (!game.cur) return;
+    e.preventDefault();
+    var p = toLogical(e); game.pointerMove(p.x, p.y);
+  }
+  function onUp(e) { if (game.cur) { e.preventDefault(); game.pointerUp(); } }
+  canvas.addEventListener('mousedown', onDown);
+  canvas.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  canvas.addEventListener('touchstart', onDown, { passive: false });
+  canvas.addEventListener('touchmove', onMove, { passive: false });
+  canvas.addEventListener('touchend', onUp, { passive: false });
+
+  // ---- buttons ----
+  function refreshHud() {
+    document.getElementById('lvlName').textContent = '第' + (game.level + 1) + '关 · ' + game.name;
+    document.getElementById('stars').textContent = '★ ' + game.collected + '/' + game.totalStars;
+    var pct = game.inkBudget > 0 ? (game.inkLeft() / game.inkBudget * 100) : 0;
+    document.getElementById('inkFill').style.width = pct + '%';
+    document.getElementById('inkLabel').textContent = '墨水 ' + Math.round(game.inkLeft());
+    document.getElementById('hint').textContent = game.phase === 'ready' ? game.hint : '';
+  }
+  document.getElementById('btnGo').onclick = function () {
+    if (audio() && actx.state === 'suspended') actx.resume();
+    game.start(); beep(520, 0.1, 'sine', 0.05);
+  };
+  document.getElementById('btnUndo').onclick = function () { game.undoStroke(); };
+  document.getElementById('btnClear').onclick = function () { game.clearInk(); };
+  document.getElementById('btnReset').onclick = function () { game.reset(); hideOverlay(); };
+  document.getElementById('mute').onclick = function () {
+    muted = !muted; this.textContent = muted ? '🔇' : '🔊';
+  };
+
+  // ---- overlay ----
+  var overlay = document.getElementById('overlay');
+  function hideOverlay() { overlay.classList.remove('show'); lastPhase = game.phase; }
+  function showOverlay(title, text, buttons) {
+    document.getElementById('cardTitle').textContent = title;
+    document.getElementById('cardText').textContent = text;
+    var box = document.getElementById('cardBtns'); box.innerHTML = '';
+    buttons.forEach(function (b) {
+      var el = document.createElement('button');
+      el.textContent = b.label; if (b.primary) el.className = 'primary';
+      el.onclick = b.onClick; box.appendChild(el);
+    });
+    overlay.classList.add('show');
+  }
+
+  function onWin() {
+    beep(660, 0.12, 'sine', 0.06); setTimeout(function () { beep(880, 0.18, 'sine', 0.06); }, 110);
+    if (game.level > best) { best = game.level; localStorage.setItem(BEST_KEY, String(best)); }
+    var isLast = game.level >= InkPathGame.LEVELS.length - 1;
+    if (isLast) {
+      showOverlay('全部通关 🎉', '六关皆已过，你铺的路都通了。', [
+        { label: '重玩本关', onClick: function () { game.reset(); hideOverlay(); } },
+        { label: '回到第一关', primary: true, onClick: function () { game.loadLevel(0); hideOverlay(); } }
+      ]);
+    } else {
+      showOverlay('到达终点 ✦', '收齐 ' + game.totalStars + ' 颗星，笔路漂亮。', [
+        { label: '重玩', onClick: function () { game.reset(); hideOverlay(); } },
+        { label: '下一关', primary: true, onClick: function () { game.nextLevel(); hideOverlay(); } }
+      ]);
+    }
+  }
+  function onFail() {
+    beep(200, 0.25, 'sawtooth', 0.05);
+    showOverlay('小球掉下去了', '没关系，笔还在，重画一段接住它。', [
+      { label: '清空重画', onClick: function () { game.clearInk(); game.reset(); hideOverlay(); } },
+      { label: '重试', primary: true, onClick: function () { game.reset(); hideOverlay(); } }
+    ]);
+  }
+
+  // ---- loop ----
+  var acc = 0, last = performance.now();
+  function frame(now) {
+    var dt = now - last; last = now; if (dt > 100) dt = 100;
+    if (game.phase === 'play') {
+      acc += dt; var step = 1000 / 60;
+      var guard = 0;
+      while (acc >= step && guard < 8) { game.step(); acc -= step; guard++; }
+    }
+    if (game.phase !== lastPhase) {
+      if (game.phase === 'win') { onWin(); }
+      else if (game.phase === 'fail') { onFail(); }
+      lastPhase = game.phase;
+    }
+    if (game.lastEvent !== lastEvent) {
+      if (game.lastEvent === 'star') beep(740, 0.09, 'triangle', 0.05);
+      lastEvent = game.lastEvent;
+    }
+    InkPathRender.render(ctx, game, now);
+    refreshHud();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

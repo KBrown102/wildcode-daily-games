@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>黯 · 暗一点也好</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0c14;}
+  *{-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;cursor:ns-resize;}
+  /* 静态暗角：用 CSS 合成层，避免每帧整屏重绘 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+       background:radial-gradient(120% 100% at 50% 42%,rgba(0,0,0,0) 38%,rgba(0,0,0,.55) 100%);
+       opacity:.6;transition:opacity .9s ease;}
+  /* 终章浮层 */
+  #fin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 8vw;}
+  #fin .fin-in{color:#ffe7c4;font:300 clamp(20px,4.6vw,34px)/1.9 "Songti SC","STSong",serif;
+       letter-spacing:.14em;text-shadow:0 0 22px rgba(255,200,140,.45);white-space:pre-line;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        flex-direction:column;gap:26px;background:radial-gradient(120% 120% at 50% 40%,#10131e,#05060c);
+        transition:opacity .9s ease;z-index:5;}
+  #mask h1{margin:0;color:#f3e6d2;font:300 clamp(28px,7vw,52px)/1.3 "Songti SC","STSong",serif;
+        letter-spacing:.18em;text-shadow:0 0 30px rgba(255,200,150,.35);}
+  #mask p{margin:0;max-width:560px;color:#b9b2a8;font:300 clamp(14px,3.4vw,17px)/2 "Songti SC","STSong",serif;
+        letter-spacing:.06em;padding:0 22px;text-align:center;}
+  #bStart{margin-top:6px;padding:13px 40px;border:1px solid rgba(255,210,160,.45);border-radius:40px;
+        background:rgba(255,200,150,.08);color:#ffe7c4;font:300 16px/1 "Songti SC","STSong",serif;
+        letter-spacing:.28em;cursor:pointer;transition:.35s;}
+  #bStart:hover{background:rgba(255,200,150,.18);}
+  /* 顶部控制：仅「重新开始」，fixed 右上角 */
+  #restart{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:4;
+        padding:8px 16px;border:1px solid rgba(255,210,160,.28);border-radius:30px;
+        background:rgba(20,20,30,.35);color:#cdc6ba;font:300 13px/1 "Songti SC","STSong",serif;
+        letter-spacing:.16em;cursor:pointer;backdrop-filter:blur(4px);}
+  #restart:hover{color:#ffe7c4;border-color:rgba(255,210,160,.5);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="fin"><div class="fin-in"></div></div>
+<div id="mask">
+  <h1>黯 · 暗一点也好</h1>
+  <p>今天没什么力气，连「让自己亮起来」都觉得累。\n那就把灯调到你想亮的亮度——往下拖更暗，往上拖更亮。\n暗一点，也没关系。</p>
+  <button id="bStart">轻轻开始</button>
+</div>
+<button id="restart">重新开始</button>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 常量 ---------- */
+const REST_TIME = 20;     // 暗处静养多少秒涨满「安心」
+const NUDGE     = 0.015;  // 静止时灯自己想亮一点的轻微推力（每秒）
+const BRIGHT_TH = 0.45;   // 低于此亮度算「暗处 / 在休息」
+const DRAG_K    = 0.0022; // 每像素拖拽改变的亮度
+const MOTES_MAX = 110;
+const STARS_MAX = 90;
+const FIRE_MAX  = 14;
+const SPECK_MAX = 60;
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){t=clamp(t,0,1);return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgb(c){return 'rgb('+c[0]+','+c[1]+','+c[2]+')';}
+function rgba(c,a){return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+
+/* ---------- DOM ---------- */
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const mask = document.getElementById('mask');
+const bStart = document.getElementById('bStart');
+const fin  = document.getElementById('fin');
+const finIn= fin.querySelector('.fin-in');
+const restart = document.getElementById('restart');
+
+let W=0,H=0,DPR=1;
+let S=null;
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return {
+    started:false,
+    bright:0.55, targetBright:0.55,
+    rest:0, finT:0,
+    dragging:false, lastY:0, moved:0,
+    idleT:0,
+    lx:0, ly:0, s:1,
+    motes:[], stars:[], fires:[], specks:[],
+    fin:{show:false,t:0},
+    lastTone:0, t0:0
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零依赖） ---------- */
+let AC=null, master=null;
+function initAudio(){
+  if(AC) return;
+  try{
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if(!Ctor) return;
+    AC = new Ctor();
+    master = AC.createGain();
+    master.gain.value = 0.5;
+    master.connect(AC.destination);
+    if(AC.resume) AC.resume();
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,vol,type){
+  if(!AC) return;
+  try{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    const t=AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.18,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+function brightTone(){
+  const now=performance.now();
+  if(now-S.lastTone<80) return;
+  S.lastTone=now;
+  tone(170+S.bright*520,0.5,0.16,'sine');
+}
+
+/* ---------- 布局（resize 重算一切） ---------- */
+function layout(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.s = Math.max(0.7, Math.min(W,H)/820);
+  S.lx = W*0.5;
+  S.ly = H*0.60;
+}
+
+/* ---------- 元素生成 ---------- */
+function buildArrays(){
+  S.motes=[]; S.stars=[]; S.fires=[]; S.specks=[];
+  for(let i=0;i<MOTES_MAX;i++) S.motes.push({x:Math.random(),y:Math.random(),vx:(Math.random()-0.5)*0.01,vy:(Math.random()-0.5)*0.008,r:0.6+Math.random()*1.6,ph:Math.random()*7});
+  for(let i=0;i<STARS_MAX;i++) S.stars.push({x:Math.random(),y:Math.random(),r:0.4+Math.random()*1.3,ph:Math.random()*7});
+  for(let i=0;i<FIRE_MAX;i++) S.fires.push({a:Math.random()*7,rad:60+Math.random()*180,sp:(Math.random()<0.5?-1:1)*(0.1+Math.random()*0.2),ph:Math.random()*7});
+}
+function spawnFire(){
+  if(S.fires.length<FIRE_MAX) S.fires.push({a:Math.random()*7,rad:50+Math.random()*120,sp:0.2,ph:Math.random()*7});
+}
+function spawnSpeck(x,y){
+  if(S.specks.length>=SPECK_MAX) S.specks.shift();
+  S.specks.push({x:x,y:y,vx:(Math.random()-0.5)*30,vy:-10-Math.random()*30,r:1+Math.random()*2,life:0.6+Math.random()*0.4});
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  S.t0 += dt;
+
+  // 亮度缓动
+  S.bright += (S.targetBright - S.bright) * Math.min(1, dt*6);
+
+  // 轻微向上推力：你不动时，灯自己想亮一点（世界总想让你更精神些）
+  if(!S.dragging && S.bright < 0.7){
+    S.targetBright = Math.min(0.7, S.targetBright + NUDGE*dt);
+  }
+
+  // 安心弧线：暗处静养才涨，太亮会缓缓回落
+  if(S.bright < BRIGHT_TH){
+    S.rest = Math.min(1, S.rest + dt/REST_TIME);
+  } else {
+    S.rest = Math.max(0, S.rest - dt/(REST_TIME*0.6));
+  }
+
+  // 终章：安心满了，且仍安心地待在暗处一会儿
+  if(S.started && !S.fin.show){
+    if(S.rest>=1){
+      if(S.bright < BRIGHT_TH) S.finT += dt; else S.finT = 0;
+      if(S.finT > 3){ S.fin.show=true; S.fin.t=0; showFin(); }
+    } else S.finT = 0;
+  }
+  if(S.fin.show) S.fin.t += dt;
+
+  // 闲置彩蛋：很久没碰，灯自己轻轻暗下一格，像叹口气（离场即归零 idle）
+  S.idleT += dt;
+  if(S.started && !S.fin.show && S.idleT > 16){
+    S.idleT = 0;
+    S.targetBright = Math.max(0, S.targetBright - 0.08);
+    spawnFire();
+  }
+
+  // 浮尘漂移
+  for(const m of S.motes){
+    m.x+=m.vx*dt; m.y+=m.vy*dt;
+    if(m.x>1.02)m.x=-0.02; if(m.x<-0.02)m.x=1.02;
+    if(m.y>1.02)m.y=-0.02; if(m.y<-0.02)m.y=1.02;
+  }
+  // 流萤游走
+  for(const f of S.fires){ f.a += f.sp*dt; }
+  // 反馈光点老化
+  for(let i=S.specks.length-1;i>=0;i--){
+    const p=S.specks[i];
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=dt;
+    if(p.life<=0) S.specks.splice(i,1);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  const t=S.bright;
+
+  // 背景：暗夜 ↔ 暖室
+  const top=mix([10,12,22],[44,32,28],t);
+  const bot=mix([6,8,16],[20,15,18],t);
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, rgb(top));
+  g.addColorStop(1, rgb(bot));
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,W,H);
+
+  // 星：越暗越显
+  const sa=clamp(1 - t*1.7,0,1)*0.9;
+  if(sa>0.01){
+    ctx.fillStyle='#dfe8ff';
+    for(const st of S.stars){
+      const tw=0.5+0.5*Math.sin(S.t0*1.5+st.ph);
+      ctx.globalAlpha=sa*(0.4+0.6*tw);
+      ctx.beginPath(); ctx.arc(st.x*W, st.y*H*0.7, st.r, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+
+  // 浮尘
+  const ma=0.05+0.25*(1-t*0.5);
+  ctx.fillStyle='rgba(255,235,200,1)';
+  for(const m of S.motes){
+    const tw=0.5+0.5*Math.sin(S.t0*2+m.ph);
+    ctx.globalAlpha=ma*(0.4+0.6*tw);
+    ctx.beginPath(); ctx.arc(m.x*W, m.y*H, m.r,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  // 桌面线
+  ctx.strokeStyle='rgba(255,220,180,'+(0.05+0.12*t).toFixed(3)+')';
+  ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(0,S.ly+22*S.s); ctx.lineTo(W,S.ly+22*S.s); ctx.stroke();
+
+  // 流萤：暗处才现
+  const fa=clamp((0.5 - t)*2,0,1);
+  if(fa>0.01){
+    for(const f of S.fires){
+      const fx=S.lx+Math.cos(f.a)*f.rad*S.s;
+      const fy=S.ly+Math.sin(f.a)*f.rad*0.6*S.s;
+      const tw=0.5+0.5*Math.sin(S.t0*3+f.ph);
+      const grd=ctx.createRadialGradient(fx,fy,0,fx,fy,8*S.s);
+      grd.addColorStop(0,'rgba(190,255,170,'+(0.8*fa*tw).toFixed(3)+')');
+      grd.addColorStop(1,'rgba(190,255,170,0)');
+      ctx.fillStyle=grd; ctx.beginPath(); ctx.arc(fx,fy,8*S.s,0,7); ctx.fill();
+    }
+  }
+
+  // 灯：光晕
+  const gr=(70+240*t)*S.s;
+  const glowCol=mix([150,170,215],[255,196,128],t);
+  const glow=mix(glowCol,[255,214,150], S.rest*0.5); // 安心满时更暖金
+  const lgrd=ctx.createRadialGradient(S.lx,S.ly,0,S.lx,S.ly,gr);
+  lgrd.addColorStop(0, rgba(glow,0.95));
+  lgrd.addColorStop(0.4, rgba(glow,0.30+0.30*t));
+  lgrd.addColorStop(1, rgba(glow,0));
+  ctx.fillStyle=lgrd; ctx.beginPath(); ctx.arc(S.lx,S.ly,gr,0,7); ctx.fill();
+
+  // 灯芯
+  ctx.fillStyle=rgba(mix([210,225,255],[255,224,180],t),0.95);
+  ctx.beginPath(); ctx.arc(S.lx,S.ly,12*S.s,0,7); ctx.fill();
+
+  // 安心环
+  if(S.rest>0.01){
+    ctx.strokeStyle=rgba([255,220,160],0.5*S.rest);
+    ctx.lineWidth=2*S.s;
+    ctx.beginPath();
+    ctx.arc(S.lx,S.ly, gr*0.62, -Math.PI/2, -Math.PI/2 + S.rest*Math.PI*2);
+    ctx.stroke();
+  }
+
+  // 反馈光点
+  for(const p of S.specks){
+    ctx.globalAlpha=clamp(p.life/0.9,0,1);
+    ctx.fillStyle='rgba(255,230,180,0.9)';
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function frame(ts){
+  if(!last) last=ts;
+  let dt=(ts-last)/1000; last=ts;
+  if(dt>0.05) dt=0.05; if(dt<=0) dt=1/60;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 交互（pointer 单绑定 + 70ms 防抖） ---------- */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  const cx=(e.clientX!=null)?e.clientX:0;
+  const cy=(e.clientY!=null)?e.clientY:0;
+  return {x:cx-r.left, y:cy-r.top};
+}
+function onDown(e){
+  if(!S||!S.started) return;
+  const p=pos(e);
+  S.dragging=true; S.lastY=p.y; S.moved=0; S.idleT=0;
+  if(e.cancelable) e.preventDefault();
+}
+function onMove(e){
+  if(!S||!S.dragging) return;
+  const p=pos(e);
+  const dy=p.y-S.lastY;
+  S.moved+=Math.abs(dy);
+  S.targetBright=clamp(S.targetBright - dy*DRAG_K,0,1); // 往下拖更暗
+  S.lastY=p.y; S.idleT=0;
+  spawnSpeck(S.lx+(Math.random()-0.5)*30*S.s, S.ly+(Math.random()-0.5)*30*S.s);
+  brightTone();
+  if(e.cancelable) e.preventDefault();
+}
+function onUp(e){
+  if(!S) return;
+  if(S.dragging && S.moved<8){           // 轻点：被轻轻应了一声
+    tone(300+Math.random()*60,0.4,0.13,'sine');
+    for(let i=0;i<6;i++) spawnSpeck(S.lx+(Math.random()-0.5)*40*S.s, S.ly+(Math.random()-0.5)*40*S.s);
+  }
+  S.dragging=false;
+}
+
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointermove',onMove,{passive:false});
+window.addEventListener('pointerup',onUp,{passive:false});
+window.addEventListener('pointercancel',onUp);
+
+/* ---------- 流程 ---------- */
+function startGame(){
+  if(S.started) return;
+  S.started=true;
+  initAudio();
+}
+function showFin(){
+  finIn.innerHTML='你调到最暗，也没熄灭。\n低一点，也好。';
+  fin.style.opacity='1';
+}
+function hideFin(){
+  fin.style.transition='none';
+  fin.style.opacity='0';
+  void fin.offsetWidth;        // 强制回流，瞬间清零
+  fin.style.transition='';
+}
+function reset(){
+  const ns=freshState();
+  ns.started=true;
+  S=ns;
+  layout(); buildArrays(); hideFin();
+}
+
+bStart.addEventListener('click',()=>{
+  mask.style.opacity='0';
+  mask.style.pointerEvents='none';   // 淡出同时立即放开点击
+  startGame();
+});
+restart.addEventListener('click',()=>{ reset(); });
+
+window.addEventListener('resize',()=>{ if(S) layout(); });
+
+/* ---------- 启动 ---------- */
+S=freshState();
+layout();
+buildArrays();
+requestAnimationFrame(frame);
+
+/* ---------- 测试探针（无头冒烟用） ---------- */
+if(typeof globalThis!=='undefined'){
+  globalThis.__G={ get S(){return S;} };
+  globalThis.__api={
+    start:startGame, update, draw, reset, layout,
+    onDown, onMove, onUp,
+    setBright:(v)=>{ S.targetBright=clamp(v,0,1); }
+  };
+}
+
+})();
+</script>
+</body>
+</html>

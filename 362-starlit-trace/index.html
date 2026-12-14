@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>缀星 · Starlit Trace</title>
+<style>
+  :root{
+    --ink:#e8eef7;          /* 月白 */
+    --ink-dim:rgba(232,238,247,.55);
+    --warm:#f4a6c0;         /* 桃夭暖点 */
+    --warm2:#C4553B;        /* 朱柿唯一暖点 */
+    --glass:rgba(20,32,58,.42);
+    --glass-bd:rgba(232,238,247,.16);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:#070a14;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;}
+
+  /* ── HUD 层（不挡画布交互，按钮单独吃事件）── */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5;
+    padding:max(14px,env(safe-area-inset-top)) 16px 16px;}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;}
+  #title{font-size:clamp(15px,3.6vw,19px);font-weight:600;letter-spacing:.06em;
+    text-shadow:0 1px 8px rgba(0,0,0,.5);}
+  #title small{display:block;font-size:11px;font-weight:400;color:var(--ink-dim);
+    letter-spacing:.1em;margin-top:2px;}
+  .top-right{display:flex;gap:8px;pointer-events:auto;}
+  .btn{pointer-events:auto;cursor:pointer;border:1px solid var(--glass-bd);
+    background:var(--glass);color:var(--ink);backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);border-radius:12px;font-size:14px;
+    min-width:44px;min-height:40px;padding:0 12px;display:inline-flex;
+    align-items:center;justify-content:center;transition:transform .12s,background .2s;}
+  .btn:active{transform:scale(.94);background:rgba(40,60,100,.55);}
+  .btn .ico{font-size:17px;line-height:1;}
+
+  #hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(70px + env(safe-area-inset-bottom));
+    font-size:13px;color:var(--ink-dim);letter-spacing:.05em;text-align:center;
+    text-shadow:0 1px 6px rgba(0,0,0,.6);pointer-events:none;max-width:90vw;}
+  .bottom{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));
+    display:flex;gap:10px;pointer-events:auto;}
+  .bottom .btn{min-width:52px;}
+
+  /* ── 结果卡 ── */
+  #result{position:fixed;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;
+    background:rgba(6,10,20,.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);
+    opacity:0;pointer-events:none;transition:opacity .5s;}
+  #result.show{opacity:1;pointer-events:auto;}
+  .card{background:linear-gradient(160deg,rgba(28,42,74,.92),rgba(14,22,42,.92));
+    border:1px solid var(--glass-bd);border-radius:20px;padding:26px 30px;text-align:center;
+    max-width:84vw;box-shadow:0 20px 60px rgba(0,0,0,.5);transform:translateY(14px) scale(.96);
+    transition:transform .5s;}
+  #result.show .card{transform:translateY(0) scale(1);}
+  #rStars{font-size:30px;letter-spacing:.12em;color:var(--warm);margin-bottom:6px;
+    text-shadow:0 0 18px rgba(244,166,192,.6);}
+  #rName{font-size:24px;font-weight:700;letter-spacing:.14em;margin-bottom:10px;}
+  #rPoem{font-size:14px;color:var(--ink-dim);line-height:1.7;margin-bottom:20px;max-width:280px;}
+  .rbtns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}
+
+  /* ── 图鉴 ── */
+  #book{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;
+    background:rgba(6,10,20,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    opacity:0;pointer-events:none;transition:opacity .35s;}
+  #book.show{opacity:1;pointer-events:auto;}
+  .book-inner{width:min(560px,90vw);max-height:84vh;overflow:auto;background:rgba(14,22,42,.96);
+    border:1px solid var(--glass-bd);border-radius:18px;padding:18px;}
+  .book-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;
+    font-size:17px;font-weight:600;letter-spacing:.1em;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;}
+  .cell{border:1px solid var(--glass-bd);border-radius:12px;padding:12px 10px;text-align:center;
+    background:rgba(30,46,80,.4);cursor:pointer;transition:transform .12s,background .2s;}
+  .cell:hover{background:rgba(44,66,112,.6);}
+  .cell:active{transform:scale(.96);}
+  .cell.locked{opacity:.5;cursor:default;}
+  .cell .cn{font-size:15px;font-weight:600;letter-spacing:.08em;margin-bottom:4px;}
+  .cell .cs{font-size:13px;color:var(--warm);letter-spacing:.1em;min-height:16px;}
+  .cell .cl{font-size:11px;color:var(--ink-dim);margin-top:6px;line-height:1.4;
+    max-height:0;overflow:hidden;transition:max-height .2s;}
+  .cell.open .cl{max-height:60px;}
+
+  .hidden{display:none!important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="top">
+    <div id="title">缀星<small id="subtitle">第 1 / 12 座 · 初星</small></div>
+    <div class="top-right">
+      <button class="btn" id="btnBook"><span class="ico">✦</span></button>
+      <button class="btn" id="btnMute"><span class="ico" id="muteIco">♪</span></button>
+    </div>
+  </div>
+  <div id="hint">按住并拖出光迹，依次连亮 1 → N 颗星</div>
+  <div class="bottom">
+    <button class="btn" id="btnPrev"><span class="ico">‹</span></button>
+    <button class="btn" id="btnReset"><span class="ico">↻</span></button>
+    <button class="btn" id="btnNext"><span class="ico">›</span></button>
+  </div>
+</div>
+
+<div id="result">
+  <div class="card">
+    <div id="rStars">★★★</div>
+    <div id="rName">初星</div>
+    <div id="rPoem">第一颗星亮起，夜就醒了。</div>
+    <div class="rbtns">
+      <button class="btn" id="rReplay">再连一次</button>
+      <button class="btn" id="rBook">图鉴</button>
+      <button class="btn" id="rNext">下一座 ›</button>
+    </div>
+  </div>
+</div>
+
+<div id="book">
+  <div class="book-inner">
+    <div class="book-head"><span>星之图鉴</span><button class="btn" id="bookClose"><span class="ico">✕</span></button></div>
+    <div class="grid" id="bookGrid"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   缀星 · Starlit Trace  —  362 号每日小游戏
+   玩法：夜空散落编号星点，按住拖出暖光彗尾，依次穿过 1→N 点亮并连成线；
+        全部连完，隐藏星座柔光浮现 + 五声琶音 + 花瓣飘落。按轨迹贴合度评 1–3 星。
+   循环：充电宝(图鉴收集) + 试菜(顺滑度→星)。零失败、零时限、随时可重连。
+   技术：A 档单文件、零依赖零 CDN、离线不白屏；Canvas2D 世界 + DOM 玻璃 HUD。
+   ============================================================ */
+
+const LEVELS = [
+  {name:'初星', poem:'第一颗星亮起，夜就醒了。', pts:[[.30,.62],[.44,.46],[.58,.52],[.70,.34],[.52,.72]]},
+  {name:'北斗', poem:'舀一勺夜色，盛给赶路的人。', pts:[[.18,.40],[.34,.44],[.50,.40],[.63,.47],[.72,.30],[.60,.60],[.44,.62]]},
+  {name:'纸鸢', poem:'风把一缕光，放上了天。', pts:[[.50,.20],[.36,.40],[.50,.60],[.64,.40],[.50,.20],[.50,.82]]},
+  {name:'小鹿', poem:'林子深处，也有温柔的光。', pts:[[.22,.66],[.34,.50],[.46,.58],[.40,.40],[.54,.46],[.62,.34],[.70,.52],[.60,.66]]},
+  {name:'游鱼', poem:'星河里，游过一条不发光的鱼。', pts:[[.20,.50],[.36,.42],[.54,.50],[.72,.42],[.84,.50],[.72,.58],[.36,.58]]},
+  {name:'飞鸟', poem:'它替我们把心事，寄向远方。', pts:[[.20,.56],[.38,.40],[.52,.52],[.66,.38],[.82,.54],[.66,.56],[.52,.62],[.38,.58]]},
+  {name:'花信', poem:'一朵开在夜里的花。', pts:[[.50,.55],[.38,.42],[.50,.30],[.62,.42],[.66,.56],[.34,.56]]},
+  {name:'孤舟', poem:'月光，是它唯一的灯。', pts:[[.30,.40],[.50,.30],[.70,.40],[.22,.58],[.50,.66],[.78,.58]]},
+  {name:'山影', poem:'山不说话，星星替它讲。', pts:[[.14,.62],[.30,.44],[.44,.56],[.56,.40],[.70,.54],[.84,.42],[.40,.66],[.66,.66]]},
+  {name:'鹿鸣', poem:'听见了吗，林间的回响。', pts:[[.18,.64],[.30,.48],[.42,.58],[.36,.38],[.52,.46],[.62,.32],[.72,.50],[.64,.66],[.50,.62]]},
+  {name:'长风', poem:'风，穿过整片天空。', pts:[[.16,.30],[.28,.42],[.40,.34],[.52,.48],[.62,.36],[.72,.50],[.82,.40],[.34,.60],[.56,.64],[.74,.62]]},
+  {name:'星河', poem:'把所有碎光，连成一条河。', pts:[[.14,.70],[.22,.58],[.32,.64],[.42,.50],[.52,.56],[.60,.42],[.70,.50],[.78,.36],[.86,.46],[.30,.74],[.50,.72],[.68,.66]]},
+];
+
+/* ---------- 持久化 ---------- */
+const LS_BEST='st_best_v1', LS_UNLOCK='st_unlock_v1', LS_MUTE='st_mute_v1';
+function loadJSON(k,def){ try{const v=localStorage.getItem(k);return v?JSON.parse(v):def;}catch(e){return def;} }
+function saveJSON(k,v){ try{localStorage.setItem(k,JSON.stringify(v));}catch(e){} }
+let bestStars = loadJSON(LS_BEST,{});          // {idx:stars}
+let unlocked  = loadJSON(LS_UNLOCK,0);          // 已解锁最大序号
+let muted     = loadJSON(LS_MUTE,false);
+
+/* ---------- 画布 / 缩放 ---------- */
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+const stage={w:0,h:0,dpr:1};
+function resize(){
+  const dpr=Math.min(window.devicePixelRatio||1,2.6);
+  const cssW=window.innerWidth, cssH=window.innerHeight;
+  canvas.width=Math.max(1,Math.round(cssW*dpr));
+  canvas.height=Math.max(1,Math.round(cssH*dpr));
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  stage.w=cssW; stage.h=cssH; stage.dpr=dpr;
+  computeLayout();
+}
+function computeLayout(){
+  const topPad=72, botPad=104, sidePad=24;
+  const availW=stage.w-sidePad*2;
+  const availH=stage.h-topPad-botPad;
+  const s=Math.max(40,Math.min(availW,availH));   // 统一缩放，保形状
+  const ox=stage.w/2 - s/2;
+  const oy=topPad + (availH - s)/2;
+  state.scale=s; state.ox=ox; state.oy=oy;
+  state.hitR=Math.max(20, s*0.072);
+  // 把归一化坐标映射到屏幕
+  for(let i=0;i<state.N;i++){
+    const p=state.level.pts[i];
+    state.dots[i].x=ox+p[0]*s;
+    state.dots[i].y=oy+p[1]*s;
+  }
+}
+
+/* ---------- 游戏状态 ---------- */
+const state={
+  idx:0, level:LEVELS[0], N:0, dots:[], lit:[], litCount:0,
+  dragging:false, lastP:{x:0,y:0}, segActual:0, segs:[], prevLit:null,
+  completed:false, stars:0, trail:[], comet:{x:0,y:0,on:false},
+  scale:0, ox:0, oy:0, hitR:24, t:0, reveal:0, petals:[], motes:[]
+};
+
+function loadLevel(i){
+  i=Math.max(0,Math.min(LEVELS.length-1,i));
+  state.idx=i; state.level=LEVELS[i]; state.N=state.level.pts.length;
+  state.dots=state.level.pts.map(()=>({x:0,y:0}));
+  state.lit=new Array(state.N).fill(false);
+  state.litCount=0; state.dragging=false; state.segActual=0; state.segs=[];
+  state.prevLit=null; state.completed=false; state.stars=0; state.trail=[];
+  state.comet.on=false; state.reveal=0; state.petals=[];
+  computeLayout();
+  updateHUD();
+  hideResult();
+}
+function resetLevel(){ loadLevel(state.idx); }
+
+/* ---------- 输入 ---------- */
+function clientToCanvas(e){ return {x:e.clientX, y:e.clientY}; }
+function dist(ax,ay,bx,by){ return Math.hypot(ax-bx,ay-by); }
+function segPtDist(x0,y0,x1,y1,px,py){
+  const dx=x1-x0, dy=y1-y0; const L2=dx*dx+dy*dy;
+  if(L2===0) return Math.hypot(px-x0,py-y0);
+  let t=((px-x0)*dx+(py-y0)*dy)/L2; t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(x0+t*dx), py-(y0+t*dy));
+}
+function light(k){
+  if(state.lit[k]) return;
+  state.lit[k]=true; state.litCount++;
+  const d=state.dots[k];
+  state.segs.push({ideal: state.prevLit?dist(state.prevLit.x,state.prevLit.y,d.x,d.y):0, actual:state.segActual});
+  state.segActual=0; state.prevLit={x:d.x,y:d.y};
+  playNote(STATE_NOTE);
+  if(state.litCount>=state.N) complete();
+}
+function tryLightPt(x,y){
+  if(state.litCount>=state.N) return;
+  const k=state.litCount, d=state.dots[k];
+  if(dist(x,y,d.x,d.y)<=state.hitR) light(k);
+}
+function tryLightSeg(x0,y0,x1,y1){
+  if(state.litCount>=state.N) return;
+  const k=state.litCount, d=state.dots[k];
+  if(segPtDist(x0,y0,x1,y1,d.x,d.y)<=state.hitR) light(k);
+}
+function onDown(x,y){
+  if(state.completed) return;
+  ensureAudio();
+  state.dragging=true; state.lastP={x,y}; state.segActual=0;
+  state.comet.on=true; state.comet.x=x; state.comet.y=y;
+  state.trail.push({x,y});
+  tryLightPt(x,y);
+}
+function onMove(x,y){
+  if(!state.dragging||state.completed) return;
+  const lx=state.lastP.x, ly=state.lastP.y;
+  state.segActual+=dist(lx,ly,x,y);
+  tryLightSeg(lx,ly,x,y);
+  state.lastP={x,y};
+  state.comet.x=x; state.comet.y=y;
+  state.trail.push({x,y});
+  if(state.trail.length>240) state.trail.shift();
+}
+function onUp(){
+  state.dragging=false; state.comet.on=false;
+  // 多笔可续连：保留已点亮进度，松开不惩罚
+}
+
+/* 暴露给无头测试 / 直接驱动 */
+function handlePointer(type,x,y){
+  if(type==='down') onDown(x,y);
+  else if(type==='move') onMove(x,y);
+  else if(type==='up') onUp();
+}
+
+/* ---------- 完成 / 评分 ---------- */
+function computeStars(){
+  let sum=0,n=0;
+  for(const s of state.segs){ if(s.ideal>1){ sum+=s.actual/s.ideal; n++; } }
+  const r = n? sum/n : 1;
+  if(r<=1.22) return 3;
+  if(r<=1.55) return 2;
+  return 1;
+}
+function complete(){
+  state.completed=true; state.stars=computeStars(); state.reveal=0;
+  bestStars[state.idx]=Math.max(bestStars[state.idx]||0, state.stars);
+  unlocked=Math.max(unlocked, Math.min(state.idx+1, LEVELS.length-1));
+  saveJSON(LS_BEST,bestStars); saveJSON(LS_UNLOCK,unlocked);
+  spawnPetals(46);
+  playArpeggio();
+  setTimeout(showResult, 650);
+}
+
+/* ---------- 粒子（花瓣 / 光尘）---------- */
+function spawnPetals(n){
+  for(let i=0;i<n;i++){
+    state.petals.push({
+      x:state.ox+Math.random()*state.scale, y:state.oy-10-Math.random()*40,
+      vx:(Math.random()-.5)*14, vy:18+Math.random()*26,
+      r:4+Math.random()*5, rot:Math.random()*6.28, vr:(Math.random()-.5)*1.6,
+      life:1, a:0.5+Math.random()*0.4
+    });
+  }
+}
+function initMotes(){
+  state.motes=[];
+  for(let i=0;i<26;i++){
+    state.motes.push({x:Math.random()*stage.w, y:Math.random()*stage.h,
+      r:0.6+Math.random()*1.6, s:0.2+Math.random()*0.5, p:Math.random()*6.28});
+  }
+}
+
+/* ---------- 渲染 ---------- */
+function render(){
+  const w=stage.w, h=stage.h, t=state.t;
+  // 背景：玄→群青 竖向渐变
+  const g=ctx.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,'#070a14'); g.addColorStop(.55,'#101a32'); g.addColorStop(1,'#16233f');
+  ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+
+  // 月（右上柔光）
+  const mx=w*0.82, my=h*0.16, mr=Math.min(w,h)*0.06;
+  const mg=ctx.createRadialGradient(mx,my,0,mx,my,mr*4);
+  mg.addColorStop(0,'rgba(232,238,247,.30)'); mg.addColorStop(.4,'rgba(232,238,247,.08)');
+  mg.addColorStop(1,'rgba(232,238,247,0)');
+  ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(mx,my,mr*4,0,6.2832); ctx.fill();
+  ctx.fillStyle='rgba(232,238,247,.9)'; ctx.beginPath(); ctx.arc(mx,my,mr,0,6.2832); ctx.fill();
+
+  // 远山 / 草影 两层剪影
+  drawHills(w,h);
+
+  // 漂浮光尘
+  for(const m of state.motes){
+    const yy=(m.y + Math.sin(t*0.0006+m.p)*8 - t*0.004*m.s) ;
+    const xx=m.x + Math.cos(t*0.0005+m.p)*6;
+    ctx.globalAlpha=0.18+0.12*Math.sin(t*0.002+m.p);
+    ctx.fillStyle='#cfe0ff';
+    ctx.beginPath(); ctx.arc(((xx%w)+w)%w, ((yy%h)+h)%h, m.r,0,6.2832); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  // 已连成的暖光线
+  const litDots=state.dots.filter((_,i)=>state.lit[i]);
+  if(litDots.length>1){
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.shadowColor='rgba(244,166,192,.9)'; ctx.shadowBlur=16;
+    ctx.strokeStyle= state.reveal>0 ? `rgba(244,166,192,${0.55+0.4*state.reveal})` : 'rgba(244,166,192,.55)';
+    ctx.lineWidth=3.2;
+    ctx.beginPath();
+    let first=true;
+    for(let i=0;i<state.N;i++){ if(!state.lit[i])continue; const d=state.dots[i];
+      if(first){ctx.moveTo(d.x,d.y);first=false;} else ctx.lineTo(d.x,d.y); }
+    ctx.stroke();
+    ctx.shadowBlur=0;
+  }
+
+  // 当前拖迹（淡）
+  if(state.trail.length>1){
+    ctx.lineCap='round';
+    ctx.strokeStyle='rgba(244,166,192,.18)'; ctx.lineWidth=2;
+    ctx.beginPath();
+    for(let i=0;i<state.trail.length;i++){const p=state.trail[i];
+      if(i===0)ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y);}
+    ctx.stroke();
+  }
+  // 彗头
+  if(state.comet.on){
+    const cg=ctx.createRadialGradient(state.comet.x,state.comet.y,0,state.comet.x,state.comet.y,18);
+    cg.addColorStop(0,'rgba(255,240,220,.9)'); cg.addColorStop(1,'rgba(244,166,192,0)');
+    ctx.fillStyle=cg; ctx.beginPath(); ctx.arc(state.comet.x,state.comet.y,18,0,6.2832); ctx.fill();
+  }
+
+  // 星点
+  for(let i=0;i<state.N;i++){
+    const d=state.dots[i], lit=state.lit[i];
+    if(lit){
+      const rg=ctx.createRadialGradient(d.x,d.y,0,d.x,d.y,16);
+      rg.addColorStop(0,'rgba(255,238,214,.95)'); rg.addColorStop(.5,'rgba(244,166,192,.45)');
+      rg.addColorStop(1,'rgba(244,166,192,0)');
+      ctx.fillStyle=rg; ctx.beginPath(); ctx.arc(d.x,d.y,16,0,6.2832); ctx.fill();
+      ctx.fillStyle='#fff3e6'; ctx.beginPath(); ctx.arc(d.x,d.y,4.2,0,6.2832); ctx.fill();
+    } else {
+      ctx.fillStyle='rgba(207,224,255,.85)';
+      ctx.beginPath(); ctx.arc(d.x,d.y,3.4,0,6.2832); ctx.fill();
+      // 编号
+      ctx.fillStyle='rgba(207,224,255,.5)'; ctx.font='12px system-ui'; ctx.textAlign='center';
+      ctx.fillText((i+1), d.x, d.y-10);
+    }
+  }
+
+  // 完成：星座名浮现 + 花瓣
+  if(state.completed){
+    state.reveal=Math.min(1,state.reveal+0.02);
+    ctx.globalAlpha=state.reveal;
+    ctx.fillStyle='rgba(255,243,230,.9)'; ctx.textAlign='center';
+    ctx.font='600 22px system-ui'; ctx.shadowColor='rgba(0,0,0,.5)'; ctx.shadowBlur=8;
+    ctx.fillText(state.level.name, w/2, state.oy+state.scale+34);
+    ctx.shadowBlur=0; ctx.globalAlpha=1;
+  }
+
+  // 花瓣下落
+  for(let i=state.petals.length-1;i>=0;i--){
+    const p=state.petals[i];
+    p.x+=p.vx*0.016; p.y+=p.vy*0.016; p.rot+=p.vr*0.016; p.life-=0.0035;
+    if(p.life<=0||p.y>h+20){ state.petals.splice(i,1); continue; }
+    ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot); ctx.globalAlpha=p.a*p.life;
+    ctx.fillStyle='#f4a6c0';
+    ctx.beginPath(); ctx.ellipse(0,0,p.r,p.r*0.55,0,0,6.2832); ctx.fill();
+    ctx.restore();
+  }
+  ctx.globalAlpha=1;
+}
+function drawHills(w,h){
+  const base=h*0.92;
+  ctx.fillStyle='rgba(8,14,28,.9)';
+  ctx.beginPath(); ctx.moveTo(0,base);
+  ctx.bezierCurveTo(w*0.2,base-30, w*0.35,base-10, w*0.5,base-22);
+  ctx.bezierCurveTo(w*0.7,base-40, w*0.85,base-8, w,base-26);
+  ctx.lineTo(w,h); ctx.lineTo(0,h); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='rgba(6,10,20,.95)';
+  ctx.beginPath(); ctx.moveTo(0,base+18);
+  ctx.bezierCurveTo(w*0.25,base-6, w*0.5,base+14, w*0.7,base-2);
+  ctx.bezierCurveTo(w*0.85,base-14, w*0.95,base+8, w,base);
+  ctx.lineTo(w,h); ctx.lineTo(0,h); ctx.closePath(); ctx.fill();
+}
+
+/* ---------- 循环 ---------- */
+let lastT=0;
+function frame(ts){
+  state.t=ts||performance.now();
+  render();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 音频（五声音阶）---------- */
+let actx=null, audioOK=false;
+const PENTA=[523.25,587.33,659.25,783.99,880.00]; // C D E G A
+const STATE_NOTE={i:0};
+function ensureAudio(){
+  if(audioOK||muted) return;
+  try{ const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return; actx=new AC(); audioOK=true; }catch(e){ audioOK=false; }
+}
+function playNote(ref){
+  if(!audioOK||muted||!actx) return;
+  try{
+    const f=PENTA[ref.i%PENTA.length]; ref.i++;
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.value=f;
+    const t0=actx.currentTime;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(0.18,t0+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+0.5);
+    o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0+0.55);
+  }catch(e){}
+}
+function playArpeggio(){
+  if(!audioOK||muted||!actx) return;
+  try{
+    PENTA.forEach((f,k)=>{
+      const o=actx.createOscillator(), g=actx.createGain();
+      o.type='sine'; o.frequency.value=f*(state.stars>=3?2:1);
+      const t0=actx.currentTime+k*0.09;
+      g.gain.setValueAtTime(0.0001,t0);
+      g.gain.exponentialRampToValueAtTime(0.16,t0+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,t0+0.6);
+      o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0+0.65);
+    });
+  }catch(e){}
+}
+
+/* ---------- HUD / DOM ---------- */
+const el=id=>document.getElementById(id);
+function updateHUD(){
+  el('subtitle').textContent=`第 ${state.idx+1} / ${LEVELS.length} 座 · ${state.level.name}`;
+  el('hint').textContent = state.completed
+    ? '已点亮 — 可重连冲更高星，或翻看下一座'
+    : '按住并拖出光迹，依次连亮 1 → N 颗星';
+}
+function showResult(){
+  el('rStars').textContent = '★'.repeat(state.stars)+'☆'.repeat(3-state.stars);
+  el('rName').textContent=state.level.name;
+  el('rPoem').textContent=state.level.poem;
+  el('rNext').style.display = state.idx<LEVELS.length-1 ? '' : 'none';
+  el('result').classList.add('show');
+}
+function hideResult(){ el('result').classList.remove('show'); }
+
+function buildBook(){
+  const grid=el('bookGrid'); grid.innerHTML='';
+  LEVELS.forEach((lv,i)=>{
+    const open=i<=unlocked;
+    const cell=document.createElement('div');
+    cell.className='cell'+(open?'':' locked');
+    const bs=bestStars[i]||0;
+    cell.innerHTML=`<div class="cn">${open?lv.name:'？'}</div>
+      <div class="cs">${open?('★'.repeat(bs)+'☆'.repeat(3-bs)):'·'}</div>
+      <div class="cl">${open?lv.poem:'尚未点亮'}</div>`;
+    if(open){
+      cell.addEventListener('click',()=>{ el('book').classList.remove('show'); loadLevel(i); });
+      cell.addEventListener('mouseenter',()=>cell.classList.add('open'));
+      cell.addEventListener('mouseleave',()=>cell.classList.remove('open'));
+    }
+    grid.appendChild(cell);
+  });
+}
+function openBook(){ buildBook(); el('book').classList.add('show'); }
+
+/* 按钮事件 */
+el('btnBook').onclick=openBook;
+el('bookClose').onclick=()=>el('book').classList.remove('show');
+el('btnReset').onclick=resetLevel;
+el('btnPrev').onclick=()=>{ if(state.idx>0) loadLevel(state.idx-1); };
+el('btnNext').onclick=()=>{ if(state.idx<LEVELS.length-1) loadLevel(state.idx+1); };
+el('rReplay').onclick=resetLevel;
+el('rBook').onclick=openBook;
+el('rNext').onclick=()=>{ if(state.idx<LEVELS.length-1) loadLevel(state.idx+1); };
+el('btnMute').onclick=()=>{
+  muted=!muted; saveJSON(LS_MUTE,muted);
+  el('muteIco').textContent=muted?'🔇':'♪';
+  if(!muted) ensureAudio();
+};
+el('muteIco').textContent=muted?'🔇':'♪';
+
+/* 指针事件（鼠标 + 触摸统一） */
+canvas.addEventListener('pointerdown',e=>{ e.preventDefault(); const p=clientToCanvas(e); onDown(p.x,p.y); });
+canvas.addEventListener('pointermove',e=>{ const p=clientToCanvas(e); onMove(p.x,p.y); });
+window.addEventListener('pointerup',()=>onUp());
+window.addEventListener('pointercancel',()=>onUp());
+
+window.addEventListener('resize',resize);
+
+/* ---------- 启动 ---------- */
+resize(); initMotes(); loadLevel(0);
+requestAnimationFrame(frame);
+
+/* 暴露给无头测试 */
+globalThis.GAME={
+  state, LEVELS, loadLevel, resetLevel, handlePointer, computeStars,
+  screenOf:i=>({x:state.dots[i].x,y:state.dots[i].y}),
+  setMuted:v=>{muted=v;},
+};
+</script>
+</body>
+</html>

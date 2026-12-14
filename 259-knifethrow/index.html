@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>飞刀 · 稳准狠</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #0e0f13; color: #f2efe9;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game"></canvas></div>
+<script src="game.js"></script>
+<script>
+(function () {
+  'use strict';
+  var G = window.KnifeGame;
+  var cvs = document.getElementById('game');
+  var ctx = cvs.getContext('2d');
+
+  // 飞行中的飞刀（渲染层动画，落地才真正提交逻辑层）
+  var flying = null; // { t:已飞行秒, dur:总时长 }
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  // ---- 逻辑尺寸 ----
+  var W = 480, H = 800;
+  var CX = 240, CY = 312, R = 138;
+
+  // ---- 适配 ----
+  var dpr = 1, scaleCss = 1, oxCss = 0, oyCss = 0;
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    var cssW = cvs.parentElement.clientWidth || window.innerWidth;
+    var cssH = cvs.parentElement.clientHeight || window.innerHeight;
+    cvs.style.width = cssW + 'px';
+    cvs.style.height = cssH + 'px';
+    cvs.width = Math.round(cssW * dpr);
+    cvs.height = Math.round(cssH * dpr);
+    scaleCss = Math.min(cssW / W, cssH / H);
+    oxCss = (cssW - W * scaleCss) / 2;
+    oyCss = (cssH - H * scaleCss) / 2;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- 配色（随关卡轮换）----
+  var PALETTES = [
+    { dark: '#0e0f13', top: '#22304a', bot: '#0c1320', wood: '#caa46a', ring: '#b07f3f', hub: '#8a5a25', accent: '#ffd36b' },
+    { dark: '#120e14', top: '#3a2140', bot: '#160a1c', wood: '#d49a86', ring: '#b46a55', hub: '#7e3b30', accent: '#ff9bb0' },
+    { dark: '#0d1410', top: '#1d3a2c', bot: '#0a160f', wood: '#bfae6e', ring: '#94823f', hub: '#5f7a35', accent: '#a8f0a0' },
+    { dark: '#0e1216', top: '#1f3550', bot: '#0a1320', wood: '#c9b48a', ring: '#9c8252', hub: '#3f5f8a', accent: '#8fd0ff' },
+    { dark: '#141014', top: '#3c2a4a', bot: '#170d20', wood: '#caa07a', ring: '#9c6b48', hub: '#6a3f6a', accent: '#e0a0ff' }
+  ];
+  function pal() { return PALETTES[((G.getState().level - 1) % PALETTES.length + PALETTES.length) % PALETTES.length]; }
+
+  // ---- 音频 ----
+  var actx = null;
+  function ensureAudio() {
+    if (actx) return;
+    try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; }
+  }
+  function tone(freq, dur, type, vol, slideTo) {
+    if (!actx || G.getState().muted) return;
+    var t = actx.currentTime;
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol || 0.2, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function noise(dur, vol, freq) {
+    if (!actx || G.getState().muted) return;
+    var t = actx.currentTime, n = Math.floor(actx.sampleRate * dur);
+    var buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = actx.createBufferSource(); src.buffer = buf;
+    var bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq || 1200; bp.Q.value = 0.8;
+    var g = actx.createGain(); g.gain.value = vol || 0.2;
+    src.connect(bp); bp.connect(g); g.connect(actx.destination); src.start(t);
+  }
+  function playSound(name) {
+    if (!actx) return;
+    if (name === 'throw') { noise(0.10, 0.10, 1800); }
+    else if (name === 'stick') { var c = Math.min(G.getState().combo, 9); tone(300 + c * 38, 0.09, 'triangle', 0.22); }
+    else if (name === 'apple') { tone(880, 0.18, 'sine', 0.25); tone(1320, 0.22, 'sine', 0.16); }
+    else if (name === 'crack') { noise(0.18, 0.30, 500); tone(90, 0.22, 'square', 0.25, 50); }
+    else if (name === 'level') { tone(523, 0.12, 'sine', 0.2); setTimeout(function(){ tone(659, 0.12, 'sine', 0.2); }, 90); setTimeout(function(){ tone(784, 0.16, 'sine', 0.2); }, 180); }
+  }
+  G.setSoundHandler(playSound);
+
+  // ---- 输入 ----
+  function toLogical(clientX, clientY) {
+    var r = cvs.getBoundingClientRect();
+    return { x: (clientX - r.left - oxCss) / scaleCss, y: (clientY - r.top - oyCss) / scaleCss };
+  }
+  function inMuteBtn(x, y) { return x >= W - 56 && x <= W - 14 && y >= 14 && y <= 56; }
+  function act() {
+    ensureAudio();
+    if (actx && actx.state === 'suspended') actx.resume();
+    var st = G.getState();
+    if (st.mode === 'playing') {
+      if (flying) return;          // 飞行中：忽略连点，等落地
+      flying = { t: 0, dur: 0.13 }; // 启动飞行，落地才提交
+      playSound('throw');
+    } else { G.start(); }
+  }
+  cvs.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    var p = toLogical(e.clientX, e.clientY);
+    if (inMuteBtn(p.x, p.y)) { ensureAudio(); G.toggleMute(); return; }
+    act();
+  });
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); act(); }
+    else if (e.key === 'm' || e.key === 'M') { ensureAudio(); G.toggleMute(); }
+  });
+
+  // ---- 绘制 ----
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function textC(t, x, y, size, color, weight) {
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = (weight || '600') + ' ' + size + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillText(t, x, y);
+  }
+
+  function drawBackground(p) {
+    ctx.fillStyle = p.dark; ctx.fillRect(0, 0, W, H);
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, p.top); g.addColorStop(1, p.bot);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawTarget(p) {
+    var st = G.getState();
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate(st.targetAngle); // ← 关键：让整张靶（含已扎刀/苹果）真正旋转
+
+    // 靶身
+    var g = ctx.createRadialGradient(-R * 0.3, -R * 0.3, R * 0.2, 0, 0, R);
+    g.addColorStop(0, p.wood); g.addColorStop(1, p.ring);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+    // 木纹环
+    ctx.strokeStyle = 'rgba(0,0,0,0.12)'; ctx.lineWidth = 3;
+    for (var k = 1; k <= 4; k++) { ctx.beginPath(); ctx.arc(0, 0, R * k / 5, 0, Math.PI * 2); ctx.stroke(); }
+    // 轮毂
+    ctx.fillStyle = p.hub; ctx.beginPath(); ctx.arc(0, 0, R * 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.beginPath(); ctx.arc(0, 0, R * 0.10, 0, Math.PI * 2); ctx.fill();
+
+    // 随转的木节标记：让旋转一眼可见（即使还没扎刀）
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.arc(0, -R * 0.55, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -R * 0.78); ctx.stroke();
+
+    // 已扎的刀 + 苹果（均在靶本地坐标系，随旋转一起转）
+    var snap = (G._snap && G._snap()) || { knives: [], apples: [] };
+    // 苹果
+    for (var a = 0; a < snap.apples.length; a++) {
+      var ap = snap.apples[a]; if (ap.taken) continue;
+      var ax = Math.cos(ap.a) * (R + 16), ay = Math.sin(ap.a) * (R + 16);
+      ctx.fillStyle = '#e8483f'; ctx.beginPath(); ctx.arc(ax, ay, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3f7a35'; ctx.beginPath(); ctx.ellipse(ax + 4, ay - 10, 5, 3, -0.6, 0, Math.PI * 2); ctx.fill();
+    }
+    // 刀
+    for (var i = 0; i < snap.knives.length; i++) {
+      drawKnife(snap.knives[i], p);
+    }
+    ctx.restore();
+  }
+
+  function drawKnife(a, p) {
+    var bx = Math.cos(a), by = Math.sin(a);          // 径向单位向量
+    var px = -by, py = bx;                            // 切向
+    var inner = R - 2, outer = R + 42;
+    var x0 = bx * inner, y0 = by * inner;
+    var x1 = bx * outer, y1 = by * outer;
+    // 刀身
+    ctx.strokeStyle = '#e9eef2'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    // 刀尖
+    ctx.fillStyle = '#e9eef2';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - px * 5 - bx * 8, y1 - py * 5 - by * 8);
+    ctx.lineTo(x1 + px * 5 - bx * 8, y1 + py * 5 - by * 8);
+    ctx.closePath(); ctx.fill();
+    // 刀柄
+    ctx.strokeStyle = p.hub; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 - bx * 10, y0 - by * 10); ctx.stroke();
+  }
+
+  function drawThrower(p) {
+    // 底部待发飞刀（飞行中时保留为“下一把”待发状态）
+    var x = CX, y = H - 96;
+    ctx.save();
+    ctx.translate(x, y);
+    // 把手
+    ctx.fillStyle = p.hub; ctx.fillRect(-5, 8, 10, 26);
+    // 刀身向上
+    ctx.fillStyle = '#e9eef2';
+    ctx.beginPath();
+    ctx.moveTo(0, -44); ctx.lineTo(-7, 4); ctx.lineTo(7, 4); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -40); ctx.lineTo(0, 0); ctx.stroke();
+    ctx.restore();
+    // 本关进度
+    var st = G.getState();
+    textC('本关还需 ' + Math.max(0, st.req - st.stuck) + ' 把', CX, H - 44, 18, 'rgba(242,239,233,0.85)');
+  }
+
+  // 飞行中的飞刀：从底部待发点射向靶缘底部，落地（t 满）才真正扎入
+  function drawFlyingKnife(p) {
+    if (!flying) return;
+    var t = clamp(flying.t / flying.dur, 0, 1);
+    var e = 1 - Math.pow(1 - t, 3); // ease-out
+    var x0 = CX, y0 = H - 96, x1 = CX, y1 = CY + R - 6;
+    var x = x0 + (x1 - x0) * e;
+    var y = y0 + (y1 - y0) * e;
+    // 运动拖尾
+    for (var i = 1; i <= 4; i++) {
+      var tt = clamp(t - i * 0.10, 0, 1);
+      var ee = 1 - Math.pow(1 - tt, 3);
+      var ty = y0 + (y1 - y0) * ee;
+      ctx.globalAlpha = 0.12 * (5 - i);
+      ctx.strokeStyle = '#e9eef2'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(CX - 5, ty + 4); ctx.lineTo(CX + 5, ty + 4); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // 刀本体（刀尖朝上、射向靶）
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = p.hub; ctx.fillRect(-5, 8, 10, 26);
+    ctx.fillStyle = '#e9eef2';
+    ctx.beginPath();
+    ctx.moveTo(0, -44); ctx.lineTo(-7, 4); ctx.lineTo(7, 4); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -40); ctx.lineTo(0, 0); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHUD(p) {
+    var st = G.getState();
+    textC('分 ' + st.score, 16, 34, 22, '#f2efe9', '700'); ctx.textAlign = 'left';
+    textC('第 ' + st.level + ' 关', CX, 34, 20, p.accent, '700');
+    textC('最佳 ' + st.best, W - 64, 34, 18, 'rgba(242,239,233,0.8)');
+    // 静音按钮
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    roundRect(W - 56, 14, 42, 42, 10); ctx.fill();
+    textC(st.muted ? '默' : '声', W - 35, 35, 18, st.muted ? '#9aa0a6' : p.accent, '700');
+  }
+
+  function drawOverlay(p) {
+    var st = G.getState();
+    if (st.mode === 'menu') {
+      ctx.fillStyle = 'rgba(8,9,12,0.55)'; ctx.fillRect(0, 0, W, H);
+      textC('飞刀 · 稳准狠', CX, CY - 30, 40, '#f2efe9', '800');
+      textC('看准空档，把刀稳稳扎进去', CX, CY + 24, 18, 'rgba(242,239,233,0.8)');
+      textC('点击 / 空格 开始', CX, CY + 78, 22, p.accent, '700');
+    } else if (st.mode === 'over') {
+      ctx.fillStyle = 'rgba(8,9,12,0.6)'; ctx.fillRect(0, 0, W, H);
+      textC('扎了 ' + st.score + ' 把', CX, CY - 24, 40, '#f2efe9', '800');
+      textC('最佳 ' + st.best + ' 把', CX, CY + 26, 22, p.accent, '700');
+      textC('点击 / 空格 再来一局', CX, CY + 80, 20, 'rgba(242,239,233,0.85)');
+    }
+    if (st.flash > 0) {
+      ctx.globalAlpha = Math.min(1, st.flash);
+      textC('第 ' + st.level + ' 关 达成', CX, CY + R + 70, 26, p.accent, '800');
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---- 主循环 ----
+  var last = 0;
+  function frame(ts) {
+    if (!last) last = ts;
+    var dt = Math.min(0.05, (ts - last) / 1000); last = ts;
+    G.step(dt);
+
+    // 飞行中的飞刀：推进动画，落地才真正扎入（提交逻辑层）
+    if (flying) {
+      flying.t += dt;
+      if (flying.t >= flying.dur) {
+        G.throwKnife(); // 此时靶角度即落地瞬间角度，刀稳稳扎在靶缘底部
+        flying = null;
+      }
+    }
+
+    var p = pal();
+    var st = G.getState();
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    // 屏幕震动
+    var sx = 0, sy = 0;
+    if (st.shake > 0) { sx = (Math.random() - 0.5) * st.shake * 16; sy = (Math.random() - 0.5) * st.shake * 16; }
+    ctx.setTransform(dpr * scaleCss, 0, 0, dpr * scaleCss, dpr * (oxCss + sx), dpr * (oyCss + sy));
+
+    drawBackground(p);
+    drawTarget(p);
+    drawFlyingKnife(p);
+    drawThrower(p);
+    drawHUD(p);
+    drawOverlay(p);
+
+    requestAnimationFrame(frame);
+  }
+
+  G.boot();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

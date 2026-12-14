@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>澄色 · 一器归 — 颜色归位</title>
+<style>
+  :root{
+    --paper:#f3ede3; --paper2:#ece3d5; --ink:#4a4036; --ink-soft:#8a7d6c;
+    --accent:#c4553b; --line:#d8cdba; --glass:#fbf7f0;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; background:var(--paper); color:var(--ink);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    overflow:hidden; -webkit-user-select:none; user-select:none; }
+  #wrap{ position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
+    background:radial-gradient(120% 80% at 50% 0%, #f7f1e8 0%, var(--paper) 55%, var(--paper2) 100%); }
+  #hud{ width:100%; max-width:560px; padding:14px 18px 6px; display:flex; align-items:center;
+    justify-content:space-between; gap:10px; }
+  #hud .ttl{ font-size:18px; font-weight:700; letter-spacing:2px; }
+  #hud .ttl small{ display:block; font-size:10px; font-weight:400; letter-spacing:3px; color:var(--ink-soft); margin-top:2px;}
+  .stats{ display:flex; gap:14px; text-align:center; }
+  .stats .s b{ display:block; font-size:18px; font-weight:700; }
+  .stats .s span{ font-size:10px; color:var(--ink-soft); letter-spacing:1px; }
+  #btns{ display:flex; gap:8px; width:100%; max-width:560px; padding:6px 18px 10px; justify-content:center; flex-wrap:wrap;}
+  .btn{ border:1px solid var(--line); background:var(--glass); color:var(--ink);
+    border-radius:12px; padding:9px 16px; font-size:14px; cursor:pointer; min-height:40px;
+    transition:transform .08s ease, background .15s ease; letter-spacing:1px;}
+  .btn:active{ transform:scale(.95); }
+  .btn.primary{ background:var(--accent); color:#fff; border-color:var(--accent); }
+  #stageWrap{ position:relative; width:100%; flex:1; display:flex; align-items:center; justify-content:center; }
+  canvas{ display:block; touch-action:none; }
+  .overlay{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    background:rgba(243,237,227,.82); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+    opacity:0; pointer-events:none; transition:opacity .35s ease; z-index:20; }
+  .overlay.show{ opacity:1; pointer-events:auto; }
+  .card{ background:var(--glass); border:1px solid var(--line); border-radius:20px;
+    padding:26px 30px; text-align:center; max-width:90%; box-shadow:0 18px 50px rgba(120,100,70,.18); }
+  .card h2{ margin:0 0 6px; font-size:24px; letter-spacing:3px; }
+  .card p{ margin:6px 0; color:var(--ink-soft); font-size:13px; line-height:1.7; }
+  .stars{ font-size:34px; letter-spacing:6px; margin:10px 0 4px; }
+  .star-on{ color:#e0a93b; } .star-off{ color:#d8cdba; }
+  .grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:8px; }
+  .lvcell{ border:1px solid var(--line); border-radius:14px; padding:12px 0; cursor:pointer;
+    background:var(--glass); transition:transform .08s; }
+  .lvcell:active{ transform:scale(.94); }
+  .lvcell .n{ font-size:18px; font-weight:700; }
+  .lvcell .ss{ font-size:12px; color:#e0a93b; height:14px; }
+  .row{ display:flex; gap:10px; justify-content:center; margin-top:14px; flex-wrap:wrap; }
+  .hint{ position:absolute; bottom:14px; left:0; right:0; text-align:center; font-size:12px;
+    color:var(--ink-soft); letter-spacing:1px; z-index:5; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div class="ttl">澄色 · 一器归<small>COLOR SETTLE</small></div>
+    <div class="stats">
+      <div class="s"><b id="stLevel">1</b><span>关卡</span></div>
+      <div class="s"><b id="stMoves">0</b><span>步数</span></div>
+      <div class="s"><b id="stBest">—</b><span>最佳</span></div>
+    </div>
+  </div>
+  <div id="btns">
+    <button class="btn" id="bUndo">撤销</button>
+    <button class="btn" id="bRestart">重来</button>
+    <button class="btn" id="bLevels">选关</button>
+    <button class="btn" id="bMute">♪ 开</button>
+  </div>
+  <div id="stageWrap">
+    <canvas id="game"></canvas>
+    <div class="hint" id="hint">点一根试管选中，再点另一根把顶部同色倒过去 · 同色归拢即过关</div>
+    <div class="overlay" id="winOv">
+      <div class="card">
+        <h2 id="winTitle">归位完成</h2>
+        <div class="stars" id="winStars"></div>
+        <p id="winInfo"></p>
+        <p id="winNote" style="color:var(--accent);"></p>
+        <div class="row">
+          <button class="btn" id="bReplay">再玩</button>
+          <button class="btn primary" id="bNext">下一关</button>
+        </div>
+      </div>
+    </div>
+    <div class="overlay" id="lvOv">
+      <div class="card">
+        <h2>选关</h2>
+        <div class="grid" id="lvGrid"></div>
+        <div class="row"><button class="btn" id="bLvClose">返回</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  /* ============================ 纯逻辑核心 ============================ */
+  var CAP = 4;
+  // 调色板：清晰可分辨的 9 色（朱柿为唯一暖点，其余偏冷/中性）
+  var PALETTE = ["#c4553b","#e0a93b","#4c9a78","#3e7cb1","#7b6cb0",
+                 "#d77a8a","#8c9b57","#5c6b8a","#b5703c"];
+
+  function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; var t=Math.imul(a^a>>>15,1|a);
+    t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+
+  function topBlock(t){ if(!t.length) return null; var c=t[t.length-1], n=1;
+    for(var i=t.length-2;i>=0 && t[i]===c;i--) n++; return {color:c,count:n}; }
+  function isWin(tubes){ for(var i=0;i<tubes.length;i++){ var t=tubes[i];
+    if(t.length===0) continue; for(var k=1;k<t.length;k++) if(t[k]!==t[0]) return false; }
+    return true; }
+  function clone(tubes){ return tubes.map(function(t){ return t.slice(); }); }
+  function canonical(tubes){ return tubes.map(function(t){ return t.join(','); }).sort().join('|'); }
+
+  // 求解器：DFS + 剪枝 + visited，返回找到的解长度（par 上限），无解返回 -1
+  function solve(tubes, nodeCap){
+    nodeCap = nodeCap || 400000;
+    var start = clone(tubes); var visited = {}; var nodes=0; var found=-1;
+    function dfs(state, depth){
+      if(nodes++ > nodeCap) return false;
+      if(isWin(state)){ if(found<0||depth<found) found=depth; return true; }
+      var key = canonical(state); if(visited[key]) return false; visited[key]=1;
+      var T=state.length;
+      for(var i=0;i<T;i++){
+        var ti=topBlock(state[i]); if(!ti) continue;
+        var si=state[i].length;
+        // 剪枝：源管已是整管单色，且把所有同色都倒到空管=无进展
+        var srcUniform = (ti.count===si);
+        for(var j=0;j<T;j++){
+          if(i===j) continue;
+          var tj=state[j]; var free=CAP - tj.length; if(free<=0) continue;
+          if(tj.length>0 && tj[tj.length-1]!==ti.color) continue;
+          if(tj.length===0 && srcUniform) continue; // 整管同色→空管 无意义
+          var amt=Math.min(ti.count, free);
+          if(amt<=0) continue;
+          var ns=clone(state);
+          for(var k=0;k<amt;k++){ ns[i].pop(); ns[j].push(ti.color); }
+          if(dfs(ns, depth+1)) return true;
+        }
+      }
+      return false;
+    }
+    dfs(start,0);
+    return found;
+  }
+
+  // 生成关卡：把 C 种颜色各 CAP 片打乱分进前 C 管，留 E 空管；保证可解且不平凡
+  function genLevel(idx){
+    var colors = Math.min(3 + Math.floor(idx/1.2), 9); // 3..9
+    colors = Math.max(3, Math.min(9, colors));
+    var empties = (colors<=4)?2:2;
+    var tubesN = colors + empties;
+    var attempts = 0, seedBase = 9000 + idx*131;
+    while(attempts < 400){
+      attempts++;
+      var rnd = mulberry32(seedBase + attempts*7);
+      var bag = [];
+      for(var c=0;c<colors;c++) for(var s=0;s<CAP;s++) bag.push(c);
+      // Fisher-Yates
+      for(var i=bag.length-1;i>0;i--){ var j=Math.floor(rnd()*(i+1)); var tmp=bag[i]; bag[i]=bag[j]; bag[j]=tmp; }
+      var tubes=[]; var p=0;
+      for(var t=0;t<tubesN;t++){ tubes.push([]); }
+      for(var t2=0;t2<colors;t2++){ for(var s2=0;s2<CAP;s2++){ tubes[t2].push(bag[p++]); } }
+      if(isWin(tubes)) continue; // 已解
+      var len = solve(tubes);
+      if(len<0) continue;
+      if(len < colors) continue; // 太简单
+      return { idx:idx, colors:colors, tubesN:tubesN, empties:empties,
+               layout: tubes, par: len };
+    }
+    // 兜底：标准满管（几乎不可能走到这里）
+    var fb=[]; for(var f=0;f<colors;f++){ fb.push([]); for(var q=0;q<CAP;q++) fb[f].push(f); }
+    for(var e=0;e<empties;e++) fb.push([]);
+    return { idx:idx, colors:colors, tubesN:tubesN, empties:empties, layout:fb, par:colors };
+  }
+
+  /* ---------------------- Game 类（状态机） ---------------------- */
+  function Game(levelIdx){
+    this.levelIdx = levelIdx;
+    this.load(levelIdx);
+  }
+  Game.prototype.load = function(idx){
+    var L = genLevel(idx);
+    this.level = L;
+    this.tubes = clone(L.layout);
+    this.init = clone(L.layout);
+    this.moves = 0;
+    this.history = [];
+    this.selected = -1;
+    this.status = "play"; // play | won
+  };
+  Game.prototype.topBlock = topBlock;
+  Game.prototype.isWin = function(){ return isWin(this.tubes); };
+  Game.prototype.canPour = function(s,d){
+    if(s===d) return false; if(s<0||d<0) return false;
+    var ts=this.tubes[s], td=this.tubes[d];
+    if(!ts.length) return false;
+    var free=CAP - td.length; if(free<=0) return false;
+    if(td.length>0 && td[td.length-1] !== ts[ts.length-1]) return false;
+    return true;
+  };
+  Game.prototype.pour = function(s,d){
+    if(this.status!=="play") return false;
+    if(!this.canPour(s,d)) return false;
+    var ts=this.tubes[s], td=this.tubes[d];
+    var tb=topBlock(ts); var free=CAP-td.length; var amt=Math.min(tb.count, free);
+    // 记录历史（深拷贝）
+    this.history.push({ tubes: clone(this.tubes), moves:this.moves, selected:this.selected });
+    for(var k=0;k<amt;k++){ td.push(ts.pop()); }
+    this.moves++;
+    this.selected=-1;
+    if(this.isWin()) this.status="won";
+    return { color:tb.color, amt:amt };
+  };
+  Game.prototype.undo = function(){
+    if(!this.history.length) return false;
+    var h=this.history.pop();
+    this.tubes = h.tubes; this.moves=h.moves; this.selected=h.selected;
+    this.status="play";
+    return true;
+  };
+  Game.prototype.restart = function(){ this.tubes=clone(this.init); this.moves=0;
+    this.history=[]; this.selected=-1; this.status="play"; };
+
+  // 暴露核心给测试探针
+  window.__COLORS = {
+    CAP:CAP, PALETTE:PALETTE, genLevel:genLevel, solve:solve, isWin:isWin,
+    topBlock:topBlock, Game:Game, LEVELS:12
+  };
+
+  /* ============================ 以下为渲染/UI（仅在浏览器执行） ============================ */
+  if(typeof document === "undefined") return;
+
+  var cv = document.getElementById("game");
+  var ctx = cv.getContext("2d");
+  var W=540, H=860;
+  var dpr = Math.min((window.devicePixelRatio||1), 2.6);
+  var sc = 1, rectW=W, rectH=H;
+  function resize(){
+    var wrap = document.getElementById("stageWrap");
+    var availW = wrap.clientWidth - 8, availH = wrap.clientHeight - 8;
+    sc = Math.min(availW / W, availH / H);
+    if(sc<=0||!isFinite(sc)) sc=1;
+    cv.style.width = (W*sc)+"px"; cv.style.height=(H*sc)+"px";
+    cv.width = Math.round(W*sc*dpr); cv.height = Math.round(H*sc*dpr);
+    ctx.setTransform(sc*dpr,0,0,sc*dpr,0,0);
+  }
+  window.addEventListener("resize", resize);
+
+  // 几何布局
+  var tubeW=54, segH=42, gapX=18, gapY=64, topMargin=150, labelH=26;
+  var tubeRects = [];
+  function layout(){
+    var T = game.tubes.length;
+    var rows = (T<=6)?1:2;
+    var cols = Math.ceil(T/rows);
+    var blockW = cols*tubeW + (cols-1)*gapX;
+    var startX = (W - blockW)/2;
+    var blockH = rows*(CAP*segH) + (rows-1)*gapY + labelH;
+    var startY = topMargin + Math.max(0,( (H-topMargin-40) - blockH)/2);
+    tubeRects = [];
+    for(var i=0;i<T;i++){
+      var r=Math.floor(i/cols), c=i%cols;
+      var x = startX + c*(tubeW+gapX);
+      var y = startY + r*(CAP*segH + gapY + labelH);
+      tubeRects.push({ x:x, y:y+labelH, w:tubeW, h:CAP*segH, idx:i, labelY:y });
+    }
+  }
+  function tubeAt(px,py){
+    for(var i=0;i<tubeRects.length;i++){ var r=tubeRects[i];
+      if(px>=r.x-6 && px<=r.x+r.w+6 && py>=r.y-6 && py<=r.y+r.h+6) return r.idx; }
+    return -1;
+  }
+
+  // 渲染状态：显示高度缓动 + 倒液流光
+  var disp = []; // 每管显示填充段数（浮点）
+  var pourAnim = null; // {src,dst,color,total,elapsed,dur,fromSrc,fromDst}
+  var wobble = []; // 每管顶部轻微波动相位
+  function syncDisp(){
+    if(disp.length!==game.tubes.length){ disp=game.tubes.map(function(t){return t.length;}); }
+    if(wobble.length!==game.tubes.length){ for(var i=0;i<game.tubes.length;i++) wobble[i]=Math.random()*6.28; }
+  }
+
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+
+  function drawTube(r, idx){
+    var x=r.x, y=r.y, w=r.w, h=r.h;
+    var sel = (game.selected===idx);
+    // 玻璃管底
+    ctx.save();
+    // 选中光环
+    if(sel){
+      ctx.shadowColor="rgba(196,85,59,.55)"; ctx.shadowBlur=22;
+      ctx.fillStyle="rgba(196,85,59,.10)";
+      roundRect(x-7,y-7,w+14,h+14,18); ctx.fill();
+      ctx.shadowBlur=0;
+    }
+    // 玻璃背景
+    ctx.fillStyle="rgba(255,255,255,.55)";
+    roundRect(x,y,w,h,16); ctx.fill();
+    // 裁剪进管内画液体
+    ctx.save();
+    roundRect(x,y,w,h,16); ctx.clip();
+    var t = game.tubes[idx];
+    var dn = disp[idx]!=null?disp[idx]:t.length;
+    var filledH = Math.min(dn, CAP)*segH;
+    var liqTop = y + h - filledH;
+    for(var s=0;s<t.length;s++){
+      var col = PALETTE[t[s]];
+      var segTop = y + h - (s+1)*segH;
+      var segBot = y + h - s*segH;
+      var g = ctx.createLinearGradient(x, segTop, x, segBot);
+      g.addColorStop(0, shade(col, 8));
+      g.addColorStop(1, shade(col, -10));
+      ctx.fillStyle=g;
+      ctx.fillRect(x, segTop, w, segBot-segTop+0.5);
+    }
+    // 顶部液面高光（波动）
+    if(t.length>0){
+      var ph=wobble[idx]||0;
+      var surf = y+h - Math.min(dn,CAP)*segH;
+      ctx.fillStyle="rgba(255,255,255,.30)";
+      ctx.beginPath();
+      ctx.moveTo(x, surf);
+      for(var xx=0;xx<=w;xx+=6){ ctx.lineTo(x+xx, surf + Math.sin(xx*0.12+ph)*1.4); }
+      ctx.lineTo(x+w, surf+6); ctx.lineTo(x, surf+6); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    // 玻璃描边
+    ctx.lineWidth=2; ctx.strokeStyle= sel?"rgba(196,85,59,.9)":"rgba(180,165,140,.9)";
+    roundRect(x,y,w,h,16); ctx.stroke();
+    // 高光条
+    ctx.fillStyle="rgba(255,255,255,.35)";
+    roundRect(x+6,y+8,7,h-16,4); ctx.fill();
+    ctx.restore();
+    // 标签（试管编号）
+    ctx.fillStyle="rgba(138,125,108,.8)"; ctx.font="12px sans-serif"; ctx.textAlign="center";
+    ctx.fillText(String(idx+1), x+w/2, r.labelY+labelH-8);
+  }
+
+  function shade(hex, amt){
+    var n=parseInt(hex.slice(1),16);
+    var r=(n>>16)&255, g=(n>>8)&255, b=n&255;
+    r=Math.max(0,Math.min(255,r+amt)); g=Math.max(0,Math.min(255,g+amt)); b=Math.max(0,Math.min(255,b+amt));
+    return "rgb("+r+","+g+","+b+")";
+  }
+
+  function drawPourStream(){
+    if(!pourAnim) return;
+    var a=pourAnim; var rs=tubeRects[a.src], rd=tubeRects[a.dst];
+    if(!rs||!rd) return;
+    var prog=Math.min(1, a.elapsed/a.dur);
+    if(prog>0.85) return;
+    var x1=rs.x+rs.w/2, y1=rs.y+rs.h - Math.min(disp[a.src],CAP)*segH;
+    var x2=rd.x+rd.w/2, y2=rd.y+rd.h - Math.min(disp[a.dst],CAP)*segH;
+    ctx.strokeStyle=PALETTE[a.color]; ctx.globalAlpha=0.85;
+    ctx.lineWidth=7; ctx.lineCap="round";
+    ctx.beginPath(); ctx.moveTo(x1,y1);
+    ctx.quadraticCurveTo((x1+x2)/2, Math.min(y1,y2)-40, x2, y2);
+    ctx.stroke(); ctx.globalAlpha=1;
+  }
+
+  function render(){
+    ctx.clearRect(0,0,W,H);
+    // 顶部装饰：淡淡的秩序线
+    ctx.strokeStyle="rgba(216,205,186,.5)"; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(40,120); ctx.lineTo(W-40,120); ctx.stroke();
+    for(var i=0;i<tubeRects.length;i++) drawTube(tubeRects[i], i);
+    drawPourStream();
+  }
+
+  /* ---------------------- 主循环 ---------------------- */
+  var last=0;
+  function frame(t){
+    if(!last) last=t; var dt=Math.min(0.05,(t-last)/1000); last=t;
+    syncDisp();
+    // 缓动显示高度
+    var settle=true;
+    for(var i=0;i<game.tubes.length;i++){
+      var target=game.tubes[i].length;
+      var d=disp[i];
+      if(Math.abs(d-target)>0.01){ disp[i]= d + (target-d)*Math.min(1, dt*14); settle=false; }
+      else disp[i]=target;
+    }
+    // wobble
+    for(var w=0;w<game.tubes.length;w++){ wobble[w]+=dt*2.2; }
+    if(pourAnim){ pourAnim.elapsed+=dt*1000;
+      if(pourAnim.elapsed>=pourAnim.dur) pourAnim=null; }
+    // 赢得结算延迟
+    if(game.status==="won" && !winShown && !pourAnim && settle){
+      winShown=true; setTimeout(showWin, 260);
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------------------- 输入 ---------------------- */
+  function toLogical(ev){
+    var rect=cv.getBoundingClientRect();
+    var cx = (ev.touches? ev.touches[0].clientX : ev.clientX);
+    var cy = (ev.touches? ev.touches[0].clientY : ev.clientY);
+    return { x:(cx-rect.left)/rect.width*W, y:(cy-rect.top)/rect.height*H };
+  }
+  function onPoint(ev){
+    if(game.status!=="play") return;
+    var p=toLogical(ev); var idx=tubeAt(p.x,p.y); if(idx<0) return;
+    ensureAudio();
+    if(game.selected<0){
+      if(game.tubes[idx].length>0){ game.selected=idx; blip(520); }
+    } else if(game.selected===idx){
+      game.selected=-1; // 取消
+    } else {
+      if(game.canPour(game.selected, idx)){
+        var res=game.pour(game.selected, idx);
+        if(res){ pourAnim={ src:game.selected, dst:idx, color:res.color, total:res.amt,
+          elapsed:0, dur:300 }; pluck(res.color); updateHUD(); }
+      } else {
+        // 非法：若目标非空且可成为新选中则切换，否则提示
+        if(game.tubes[idx].length>0){ game.selected=idx; blip(440); }
+        else { game.selected=-1; }
+      }
+    }
+  }
+  cv.addEventListener("mousedown", onPoint);
+  cv.addEventListener("touchstart", function(e){ e.preventDefault(); onPoint(e); }, {passive:false});
+
+  /* ---------------------- HUD / 覆盖层 ---------------------- */
+  var $ = function(id){ return document.getElementById(id); };
+  var winShown=false;
+  function updateHUD(){
+    $("stLevel").textContent = (game.levelIdx+1);
+    $("stMoves").textContent = game.moves;
+    var best = bestMoves(game.levelIdx);
+    $("stBest").textContent = best<0? "—" : best;
+  }
+  function showWin(){
+    var stars = starRating(game.levelIdx, game.moves);
+    var sHtml="";
+    for(var i=0;i<3;i++) sHtml += '<span class="'+(i<stars?"star-on":"star-off")+'">★</span>';
+    $("winStars").innerHTML=sHtml;
+    var best=saveBest(game.levelIdx, game.moves, stars);
+    $("winInfo").textContent = "用了 "+game.moves+" 步（最优参考 "+game.level.par+" 步） · 最佳 "+best+" 步";
+    $("winNote").textContent = "把混在一起的颜色，一根一根归回各自的地方——心里的乱，也是这样慢慢理顺的。";
+    $("winOv").classList.add("show");
+    arp();
+  }
+
+  /* ---------------------- 存档 ---------------------- */
+  function keyBest(i){ return "colorsettle_best_"+i; }
+  function keyStar(i){ return "colorsettle_star_"+i; }
+  function bestMoves(i){ var v=localStorage.getItem(keyBest(i)); return v==null?-1:parseInt(v); }
+  function bestStars(i){ var v=localStorage.getItem(keyStar(i)); return v==null?0:parseInt(v); }
+  function saveBest(i,moves,stars){
+    var b=bestMoves(i); if(b<0||moves<b) localStorage.setItem(keyBest(i), String(moves));
+    var s=bestStars(i); if(stars>s) localStorage.setItem(keyStar(i), String(stars));
+    return bestMoves(i);
+  }
+  function starRating(i,moves){
+    var par=game.level.par;
+    if(moves<=par) return 3;
+    if(moves<=Math.ceil(par*1.8)) return 2;
+    return 1;
+  }
+
+  /* ---------------------- 选关 ---------------------- */
+  function openLevels(){
+    var grid=$("lvGrid"); grid.innerHTML="";
+    for(var i=0;i<window.__COLORS.LEVELS;i++){
+      var cell=document.createElement("div"); cell.className="lvcell";
+      var st=bestStars(i); var s=""; for(var k=0;k<st;k++) s+="★"; for(var k2=st;k2<3;k2++) s+="☆";
+      cell.innerHTML='<div class="n">'+(i+1)+'</div><div class="ss">'+s+'</div>';
+      (function(idx){ cell.addEventListener("click", function(){ closeLevels(); startLevel(idx); }); })(i);
+      grid.appendChild(cell);
+    }
+    $("lvOv").classList.add("show");
+  }
+  function closeLevels(){ $("lvOv").classList.remove("show"); }
+
+  /* ---------------------- 音频（五声音阶） ---------------------- */
+  var actx=null, muted=false;
+  function ensureAudio(){ if(actx) return; try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+  function tone(freq, dur, type, vol){
+    if(muted||!actx) return;
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type=type||"sine"; o.frequency.value=freq;
+    g.gain.value=0.0001; o.connect(g); g.connect(actx.destination);
+    var t=actx.currentTime;
+    g.gain.exponentialRampToValueAtTime(vol||0.18, t+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.25));
+    o.start(t); o.stop(t+(dur||0.25)+0.02);
+  }
+  var PENTA=[523.25,587.33,659.25,783.99,880.0]; // C D E G A
+  function blip(f){ tone(f,0.12,"triangle",0.12); }
+  function pluck(colorIdx){ var f=PENTA[colorIdx%PENTA.length]; tone(f,0.22,"sine",0.16); }
+  function arp(){ if(muted||!actx) return; [0,2,4,2].forEach(function(i,k){ setTimeout(function(){ tone(PENTA[i],0.3,"sine",0.16); }, k*110); }); }
+
+  /* ---------------------- 关卡控制 ---------------------- */
+  var game = new Game(0);
+  function startLevel(idx){
+    game.load(idx); disp=game.tubes.map(function(t){return t.length;});
+    winShown=false; pourAnim=null; $("winOv").classList.remove("show");
+    layout(); updateHUD();
+  }
+  function nextLevel(){
+    var nxt=(game.levelIdx+1) % window.__COLORS.LEVELS;
+    startLevel(nxt);
+  }
+
+  $("bUndo").addEventListener("click", function(){ if(game.undo()){ updateHUD(); } });
+  $("bRestart").addEventListener("click", function(){ game.restart(); updateHUD(); });
+  $("bLevels").addEventListener("click", openLevels);
+  $("bLvClose").addEventListener("click", closeLevels);
+  $("bReplay").addEventListener("click", function(){ startLevel(game.levelIdx); });
+  $("bNext").addEventListener("click", nextLevel);
+  $("bMute").addEventListener("click", function(){
+    muted=!muted; this.textContent= muted? "♪ 关":"♪ 开";
+    try{ localStorage.setItem("colorsettle_mute", muted?"1":"0"); }catch(e){}
+  });
+  try{ if(localStorage.getItem("colorsettle_mute")==="1"){ muted=true; $("bMute").textContent="♪ 关"; } }catch(e){}
+
+  // 探针钩子（供自动化 harness 驱动，不影响正常游玩）
+  window.__CS = {
+    get game(){ return game; },
+    tubeRects: function(){ return tubeRects; },
+    layout: layout,
+    startLevel: startLevel,
+    onPoint: onPoint,
+    frame: frame,
+    isWinShown: function(){ return winShown; },
+    debug: function(){ var st=true; for(var i=0;i<disp.length;i++){ if(Math.abs(disp[i]-game.tubes[i].length)>0.01){ st=false; break; } }
+      return { status:game.status, winShown:winShown, pour:!!pourAnim, settled:st, moves:game.moves }; }
+  };
+
+  // 启动
+  resize(); layout(); updateHUD();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

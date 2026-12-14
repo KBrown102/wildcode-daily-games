@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>织 · 一线一线</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#efe6d8;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;}
+  #stage{position:fixed;inset:0;touch-action:none;}
+  canvas{display:block;width:100%;height:100%;}
+  .hud{position:fixed;left:50%;top:22px;transform:translateX(-50%);
+    color:#8a6f52;font-size:14px;letter-spacing:.12em;text-align:center;
+    pointer-events:none;user-select:none;text-shadow:0 1px 2px rgba(255,250,242,.6);}
+  .poem{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);
+    color:#7a5f44;font-size:15px;letter-spacing:.16em;text-align:center;width:88%;
+    opacity:0;transition:opacity 3s ease;pointer-events:none;user-select:none;
+    text-shadow:0 1px 3px rgba(255,250,242,.7);}
+  .yarns{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);
+    display:flex;gap:14px;z-index:5;}
+  .yarn{width:30px;height:30px;border-radius:50%;cursor:pointer;
+    box-shadow:0 2px 6px rgba(120,90,60,.28),inset 0 -3px 6px rgba(0,0,0,.12);
+    transition:transform .2s ease;position:relative;}
+  .yarn.sel{transform:scale(1.28);}
+  .yarn.sel::after{content:"";position:absolute;inset:-5px;border-radius:50%;
+    border:2px solid rgba(160,120,80,.55);}
+  .snd{position:fixed;right:16px;top:16px;width:38px;height:38px;border-radius:50%;
+    background:rgba(255,250,242,.55);border:1px solid rgba(150,120,86,.3);
+    color:#8a6f52;font-size:16px;line-height:38px;text-align:center;cursor:pointer;
+    user-select:none;z-index:5;}
+  .hint{position:fixed;left:50%;top:52px;transform:translateX(-50%);
+    color:#a88a68;font-size:12.5px;letter-spacing:.1em;text-align:center;
+    pointer-events:none;user-select:none;opacity:.9;transition:opacity 1.4s ease;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+</div>
+<div class="hud" id="hud">今天织的针脚 · 0</div>
+<div class="hint" id="hint">在毛线上轻点或按住慢慢划 —— 一针，一针</div>
+<div class="poem" id="poem">一针一线，慢慢来；日子会替你，织成温暖的样子。</div>
+<div class="yarns" id="yarns"></div>
+<div class="snd" id="snd">♪</div>
+
+<script>
+(function(){
+  "use strict";
+  var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  var hud=document.getElementById('hud'), poemEl=document.getElementById('poem'), hintEl=document.getElementById('hint');
+  var W=0,H=0,DPR=1;
+
+  function rgba(r,g,b,a){return 'rgba('+ (r|0) +',' + (g|0) + ',' + (b|0) + ',' + a + ')';}
+
+  // 毛线色板（柔和低饱和）
+  var YARNS=[
+    {name:'奶白', c:[238,224,201]},
+    {name:'浅棕', c:[196,160,120]},
+    {name:'雾蓝', c:[150,170,182]},
+    {name:'藕粉', c:[214,170,168]},
+    {name:'浅绿', c:[168,184,150]},
+    {name:'暖橘', c:[220,168,120]}
+  ];
+  var curYarn=0;
+
+  // 围巾：网格针脚，cols 固定，逐行向下累积
+  var COLS=13;
+  var stitches=[];      // {row,col,color:[r,g,b],born}
+  var curRow=0, curCol=0;
+  var totalStitches=0;
+
+  // 每日累计
+  var todayKey='knit-'+new Date().toISOString().slice(0,10);
+  try{ var saved=parseInt(localStorage.getItem(todayKey)||'0',10); if(saved>0){ totalStitches=saved; } }catch(e){}
+
+  var calm=0;           // 缓慢变化弧线 0→1
+  var sway=0;           // 织物摆动相位
+  var t0=performance.now(), lastT=t0;
+
+  // 飞线动画（毛线从线团划向新针脚）
+  var flys=[];
+  var ripples=[];
+  var dust=[];          // 暖尘上浮
+  var kitten={x:0,y:0,here:false,appear:0,breathe:0}; // 陪伴：毛线球/小猫
+
+  // ---- 音频（懒加载，默认静音）----
+  var actx=null, muted=true, master=null;
+  function initAudio(){
+    if(actx) return;
+    try{
+      actx=new (window.AudioContext||window.webkitAudioContext)();
+      master=actx.createGain(); master.gain.value=0.0; master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  var PENTA=[523.25,587.33,659.25,783.99,880.0];
+  function ding(){
+    if(!actx||muted) return;
+    var now=actx.currentTime;
+    var o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine';
+    o.frequency.value=PENTA[(Math.random()*PENTA.length)|0]*(Math.random()<0.5?1:0.5);
+    var lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1400;
+    g.gain.setValueAtTime(0.0001,now);
+    g.gain.exponentialRampToValueAtTime(0.10,now+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,now+0.5);
+    o.connect(lp); lp.connect(g); g.connect(master);
+    o.start(now); o.stop(now+0.55);
+  }
+  var amb=null;
+  function ambient(on){
+    if(!actx) return;
+    if(on&&!amb){
+      // 极轻的暖白噪（像午后的静）
+      var buf=actx.createBuffer(1, actx.sampleRate*2, actx.sampleRate);
+      var d=buf.getChannelData(0);
+      for(var i=0;i<d.length;i++){ d[i]=(Math.random()*2-1)*0.5; }
+      var src=actx.createBufferSource(); src.buffer=buf; src.loop=true;
+      var bp=actx.createBiquadFilter(); bp.type='lowpass'; bp.frequency.value=520;
+      var g=actx.createGain(); g.gain.value=0.03;
+      src.connect(bp); bp.connect(g); g.connect(master);
+      src.start(); amb={src:src,g:g};
+    }
+  }
+  var sndBtn=document.getElementById('snd');
+  sndBtn.addEventListener('click', function(){
+    initAudio(); muted=!muted;
+    if(!muted){ if(actx&&actx.state==='suspended'){actx.resume();} ambient(true);
+      if(master) master.gain.setTargetAtTime(1.0, actx.currentTime, 0.2);
+      sndBtn.textContent='♫'; sndBtn.style.color='#c08a4a';
+    } else {
+      if(master) master.gain.setTargetAtTime(0.0, actx.currentTime, 0.2);
+      sndBtn.textContent='♪'; sndBtn.style.color='#8a6f52';
+    }
+  });
+
+  // ---- 色板 UI ----
+  var yarnsBox=document.getElementById('yarns');
+  YARNS.forEach(function(y,i){
+    var el=document.createElement('div');
+    el.className='yarn'+(i===0?' sel':'');
+    el.style.background='radial-gradient(circle at 34% 30%, '+rgba(y.c[0]+18,y.c[1]+18,y.c[2]+18,1)+', '+rgba(y.c[0]-24,y.c[1]-24,y.c[2]-24,1)+')';
+    el.setAttribute('data-i', i);
+    el.addEventListener('click', function(){
+      curYarn=i;
+      Array.prototype.forEach.call(yarnsBox.children, function(ch){ ch.classList.remove('sel'); });
+      el.classList.add('sel');
+    });
+    yarnsBox.appendChild(el);
+  });
+
+  // ---- 尺寸 ----
+  function resize(){
+    DPR=Math.min(window.devicePixelRatio||1, 2);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=W*DPR; cv.height=H*DPR;
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- 围巾几何 ----
+  function fabricMetrics(){
+    var w=Math.min(W*0.5, 300);
+    var sw=w/COLS;                 // 针脚宽
+    var sh=sw*1.14;                // 针脚高
+    var x0=W/2 - w/2;
+    var y0=H*0.26;                 // 织针下缘（围巾顶）
+    return {w:w,sw:sw,sh:sh,x0:x0,y0:y0};
+  }
+
+  // ---- 加一针 ----
+  function knitOne(px,py){
+    var m=fabricMetrics();
+    stitches.push({row:curRow,col:curCol,color:YARNS[curYarn].c.slice(),born:performance.now()});
+    // 新针脚位置（供飞线目标）
+    var tx=m.x0 + curCol*m.sw + m.sw/2;
+    var ty=m.y0 + curRow*m.sh + m.sh/2;
+    flys.push({x0:(px!=null?px:tx), y0:(py!=null?py:m.y0-30), x1:tx, y1:ty, t:0, color:YARNS[curYarn].c.slice()});
+    curCol++;
+    if(curCol>=COLS){ curCol=0; curRow++; }
+    totalStitches++;
+    try{ localStorage.setItem(todayKey, String(totalStitches)); }catch(e){}
+    hud.textContent='今天织的针脚 · '+totalStitches;
+    ripples.push({x:tx,y:ty,r:2,max:m.sw*1.6,a:0.5});
+    ding();
+    if(hintEl.style.opacity!=='0'){ hintEl.style.opacity='0'; }
+  }
+
+  // ---- 交互 ----
+  var pressing=false, lastKnit=0, lastX=0,lastY=0, moveAcc=0;
+  function pos(e){
+    var r=cv.getBoundingClientRect();
+    var cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+    var cy=(e.touches?e.touches[0].clientY:e.clientY)-r.top;
+    return {x:cx,y:cy};
+  }
+  var stage=document.getElementById('stage');
+  stage.addEventListener('pointerdown', function(e){
+    initAudio(); if(actx&&actx.state==='suspended'){actx.resume();}
+    pressing=true;
+    var p=pos(e); lastX=p.x; lastY=p.y;
+    var now=performance.now();
+    if(now-lastKnit>120){ knitOne(p.x,p.y); lastKnit=now; }
+  });
+  stage.addEventListener('pointermove', function(e){
+    if(!pressing) return;
+    var p=pos(e);
+    var dx=p.x-lastX, dy=p.y-lastY;
+    moveAcc+=Math.sqrt(dx*dx+dy*dy);
+    lastX=p.x; lastY=p.y;
+    var now=performance.now();
+    if(moveAcc>16 && now-lastKnit>90){ knitOne(p.x,p.y); moveAcc=0; lastKnit=now; }
+  });
+  window.addEventListener('pointerup', function(){ pressing=false; moveAcc=0; });
+  window.addEventListener('pointercancel', function(){ pressing=false; moveAcc=0; });
+
+  // ---- 背景（随 calm 由清晨转暖午后）----
+  function drawBG(){
+    var top=[
+      [232,220,200],[244,232,208]   // morning → warm
+    ];
+    var bot=[
+      [214,196,168],[236,214,180]
+    ];
+    var g=ctx.createLinearGradient(0,0,0,H);
+    var k=calm;
+    g.addColorStop(0, rgba(top[0][0]+(top[1][0]-top[0][0])*k, top[0][1]+(top[1][1]-top[0][1])*k, top[0][2]+(top[1][2]-top[0][2])*k, 1));
+    g.addColorStop(1, rgba(bot[0][0]+(bot[1][0]-bot[0][0])*k, bot[0][1]+(bot[1][1]-bot[0][1])*k, bot[0][2]+(bot[1][2]-bot[0][2])*k, 1));
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // 窗光暖池（右上斜射，随 calm 增强）
+    var lx=W*0.72, ly=H*0.14, lr=Math.max(W,H)*0.62;
+    var rg=ctx.createRadialGradient(lx,ly,10, lx,ly,lr);
+    rg.addColorStop(0, rgba(255,244,214, 0.20+0.20*calm));
+    rg.addColorStop(1, rgba(255,244,214, 0));
+    ctx.fillStyle=rg; ctx.fillRect(0,0,W,H);
+
+    // 底部柔和木色桌面暗角
+    var bg=ctx.createLinearGradient(0,H*0.7,0,H);
+    bg.addColorStop(0, rgba(160,128,92,0));
+    bg.addColorStop(1, rgba(150,116,80,0.18));
+    ctx.fillStyle=bg; ctx.fillRect(0,H*0.7,W,H*0.3);
+  }
+
+  // ---- 织针 ----
+  function drawNeedles(m){
+    var y=m.y0-4;
+    var x1=m.x0-16, x2=m.x0+m.w+16;
+    ctx.lineCap='round';
+    // 两根竹针横穿围巾顶部
+    ctx.strokeStyle=rgba(150,116,78,0.9); ctx.lineWidth=6;
+    ctx.beginPath(); ctx.moveTo(x1,y); ctx.lineTo(x2,y); ctx.stroke();
+    ctx.strokeStyle=rgba(120,90,58,0.35); ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(x1,y+2.4); ctx.lineTo(x2,y+2.4); ctx.stroke();
+    // 针头珠
+    [ [x1,y],[x2,y] ].forEach(function(p){
+      var g=ctx.createRadialGradient(p[0]-2,p[1]-2,1,p[0],p[1],7);
+      g.addColorStop(0, rgba(210,178,130,1)); g.addColorStop(1, rgba(150,110,70,1));
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(p[0],p[1],6.5,0,Math.PI*2); ctx.fill();
+    });
+  }
+
+  // ---- 单个针脚（V 形交叠环）----
+  function drawStitch(cx,cy,sw,sh,col,alpha){
+    var r=col[0], g=col[1], b=col[2];
+    var hw=sw*0.5, hh=sh*0.5;
+    ctx.save();
+    ctx.globalAlpha=alpha;
+    // 底色块（略暗，营造针脚间隙）
+    ctx.fillStyle=rgba(r*0.86,g*0.86,b*0.86,1);
+    ctx.beginPath();
+    rr(ctx, cx-hw, cy-hh, sw, sh, sw*0.28); ctx.fill();
+    // V 形两股线（左股 + 右股），带高光
+    ctx.lineCap='round';
+    ctx.lineWidth=sw*0.34;
+    // 左股
+    ctx.strokeStyle=rgba(r,g,b,1);
+    ctx.beginPath();
+    ctx.moveTo(cx-hw*0.62, cy-hh*0.72);
+    ctx.quadraticCurveTo(cx-hw*0.1, cy+hh*0.1, cx, cy+hh*0.66);
+    ctx.stroke();
+    // 右股
+    ctx.beginPath();
+    ctx.moveTo(cx+hw*0.62, cy-hh*0.72);
+    ctx.quadraticCurveTo(cx+hw*0.1, cy+hh*0.1, cx, cy+hh*0.66);
+    ctx.stroke();
+    // 高光丝
+    ctx.lineWidth=sw*0.1;
+    ctx.strokeStyle=rgba(Math.min(255,r+34),Math.min(255,g+34),Math.min(255,b+34),0.7);
+    ctx.beginPath();
+    ctx.moveTo(cx-hw*0.55, cy-hh*0.6);
+    ctx.quadraticCurveTo(cx-hw*0.08, cy, cx-hw*0.02, cy+hh*0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+  function rr(c,x,y,w,h,rad){
+    c.beginPath();
+    c.moveTo(x+rad,y);
+    c.arcTo(x+w,y,x+w,y+h,rad);
+    c.arcTo(x+w,y+h,x,y+h,rad);
+    c.arcTo(x,y+h,x,y,rad);
+    c.arcTo(x,y,x+w,y,rad);
+    c.closePath();
+  }
+
+  // ---- 围巾整体（含摆动垂坠）----
+  function drawScarf(m, now){
+    var maxRow=curRow + (curCol>0?1:0);
+    // 摆动：越靠下摆幅越大（垂坠自然晃）
+    for(var i=0;i<stitches.length;i++){
+      var s=stitches[i];
+      var age=(now-s.born)/1000;
+      var grow=Math.min(1, age/0.4);           // 生长弹入
+      var ease=grow<1 ? (1-Math.pow(1-grow,3)) : 1;
+      var rowDepth=s.row/Math.max(6,maxRow);
+      var swayX=Math.sin(sway + s.row*0.35)*rowDepth*rowDepth*6.5;
+      var cx=m.x0 + s.col*m.sw + m.sw/2 + swayX;
+      var cy=m.y0 + s.row*m.sh + m.sh/2;
+      var sc=0.4 + 0.6*ease;
+      drawStitch(cx,cy, m.sw*sc*1.02, m.sh*sc, s.color, ease);
+    }
+    // 围巾底部流苏（织够长才出现）
+    if(maxRow>=3){
+      var fy=m.y0 + maxRow*m.sh;
+      for(var cCol=0;cCol<COLS;cCol++){
+        var last=null;
+        for(var j=stitches.length-1;j>=0;j--){ if(stitches[j].col===cCol){ last=stitches[j]; break; } }
+        if(!last) continue;
+        var rowDepth2=(last.row+1)/Math.max(6,maxRow);
+        var swx=Math.sin(sway + (last.row+1)*0.35)*rowDepth2*rowDepth2*6.5;
+        var fx=m.x0 + cCol*m.sw + m.sw/2 + swx;
+        var col=last.color;
+        ctx.strokeStyle=rgba(col[0]*0.9,col[1]*0.9,col[2]*0.9,0.85);
+        ctx.lineWidth=m.sw*0.14; ctx.lineCap='round';
+        var fl=m.sh*0.9;
+        var wob=Math.sin(sway*1.3 + cCol)*3;
+        ctx.beginPath(); ctx.moveTo(fx,fy); ctx.quadraticCurveTo(fx+wob*0.4, fy+fl*0.5, fx+wob, fy+fl); ctx.stroke();
+      }
+    }
+  }
+
+  // ---- 线团 ----
+  function drawYarnBall(now){
+    var bx=W*0.5 - Math.min(W*0.5,300)/2 - 42;
+    var by=H*0.26 + 22;
+    if(bx<26) bx=26;
+    var col=YARNS[curYarn].c;
+    var br=20;
+    var g=ctx.createRadialGradient(bx-6,by-6,2,bx,by,br);
+    g.addColorStop(0, rgba(col[0]+20,col[1]+20,col[2]+20,1));
+    g.addColorStop(1, rgba(col[0]-30,col[1]-30,col[2]-30,1));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(bx,by,br,0,Math.PI*2); ctx.fill();
+    // 缠绕线纹
+    ctx.strokeStyle=rgba(col[0]-46,col[1]-46,col[2]-46,0.5); ctx.lineWidth=1.4;
+    for(var a=0;a<5;a++){
+      ctx.beginPath();
+      ctx.ellipse(bx,by,br*0.9, br*0.5, a*0.9+now*0.00002, 0, Math.PI*2);
+      ctx.stroke();
+    }
+    return {x:bx,y:by-br};
+  }
+
+  // ---- 飞线 ----
+  function drawFlys(dt, from){
+    for(var i=flys.length-1;i>=0;i--){
+      var f=flys[i];
+      f.t+=dt*3.2;
+      if(f.t>=1){ flys.splice(i,1); continue; }
+      var e=1-Math.pow(1-f.t,2);
+      // 起点用线团位置
+      var sx=from.x, sy=from.y;
+      var x=sx+(f.x1-sx)*e, y=sy+(f.y1-sy)*e;
+      ctx.strokeStyle=rgba(f.color[0],f.color[1],f.color[2],0.55*(1-f.t));
+      ctx.lineWidth=2.2; ctx.lineCap='round';
+      ctx.beginPath(); ctx.moveTo(sx,sy);
+      var mx=(sx+x)/2, my=Math.min(sy,y)-24;
+      ctx.quadraticCurveTo(mx,my,x,y); ctx.stroke();
+      ctx.fillStyle=rgba(f.color[0]+16,f.color[1]+16,f.color[2]+16,0.8*(1-f.t));
+      ctx.beginPath(); ctx.arc(x,y,2.6,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  // ---- 涟漪 ----
+  function drawRipples(dt){
+    for(var i=ripples.length-1;i>=0;i--){
+      var r=ripples[i];
+      r.r+=dt*60; r.a-=dt*0.9;
+      if(r.a<=0){ ripples.splice(i,1); continue; }
+      ctx.strokeStyle=rgba(255,244,214,r.a); ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,Math.PI*2); ctx.stroke();
+    }
+  }
+
+  // ---- 暖尘 ----
+  function updateDust(dt){
+    if(calm>0.2 && Math.random()<0.05){
+      dust.push({x:Math.random()*W, y:H*0.7+Math.random()*H*0.3, vy:-4-Math.random()*6, a:0, life:0, max:6+Math.random()*4, r:0.8+Math.random()*1.6});
+    }
+    for(var i=dust.length-1;i>=0;i--){
+      var d=dust[i];
+      d.life+=dt; d.y+=d.vy*dt; d.x+=Math.sin(d.life*1.2)*0.3;
+      d.a = d.life<1 ? d.life : Math.max(0, 1-(d.life-1)/(d.max-1));
+      if(d.life>=d.max){ dust.splice(i,1); continue; }
+      ctx.fillStyle=rgba(255,240,206, 0.4*d.a);
+      ctx.beginPath(); ctx.arc(d.x,d.y,d.r,0,Math.PI*2); ctx.fill();
+    }
+  }
+
+  // ---- 陪伴：一只毛线球小猫（织够长后滚来）----
+  function drawKitten(dt, m){
+    var need = totalStitches>=48;
+    if(need && !kitten.here){ kitten.here=true; kitten.x=W+40; kitten.tx=Math.min(W*0.5+m.w/2+70, W-60); kitten.y=H*0.72; }
+    if(!kitten.here) return;
+    kitten.appear=Math.min(1, kitten.appear+dt*0.5);
+    kitten.x += (kitten.tx - kitten.x)*Math.min(1,dt*1.2);
+    kitten.breathe += dt;
+    var bx=kitten.x, by=kitten.y + Math.sin(kitten.breathe*0.9)*1.5;
+    var s=26*kitten.appear;
+    if(s<1) return;
+    // 身体（蜷成一团）
+    var g=ctx.createRadialGradient(bx-6,by-6,3,bx,by,s);
+    g.addColorStop(0, rgba(230,206,170,1)); g.addColorStop(1, rgba(196,164,120,1));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(bx,by,s,0,Math.PI*2); ctx.fill();
+    // 耳朵
+    ctx.fillStyle=rgba(196,164,120,1);
+    ctx.beginPath(); ctx.moveTo(bx-s*0.5,by-s*0.7); ctx.lineTo(bx-s*0.2,by-s*0.4); ctx.lineTo(bx-s*0.7,by-s*0.35); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(bx+s*0.5,by-s*0.7); ctx.lineTo(bx+s*0.2,by-s*0.4); ctx.lineTo(bx+s*0.7,by-s*0.35); ctx.closePath(); ctx.fill();
+    // 尾巴绕身
+    ctx.strokeStyle=rgba(196,164,120,1); ctx.lineWidth=s*0.32; ctx.lineCap='round';
+    ctx.beginPath(); ctx.arc(bx,by,s*0.92, -0.2, 1.5); ctx.stroke();
+    // 闭眼（安睡）
+    ctx.strokeStyle=rgba(120,90,60,0.7); ctx.lineWidth=1.6;
+    ctx.beginPath(); ctx.arc(bx-s*0.28,by-s*0.05,s*0.16, 0.2,2.6); ctx.stroke();
+    ctx.beginPath(); ctx.arc(bx+s*0.28,by-s*0.05,s*0.16, 0.5,2.9); ctx.stroke();
+  }
+
+  // ---- 主循环 ----
+  function frame(now){
+    var dt=Math.min(0.05,(now-lastT)/1000); lastT=now;
+    sway+=dt*0.7;
+
+    // calm 随织的量缓升
+    var target=Math.min(1, totalStitches/60);
+    calm += (target-calm)*Math.min(1,dt*0.4);
+
+    drawBG();
+    var m=fabricMetrics();
+    updateDust(dt);
+    drawNeedles(m);
+    drawScarf(m, now);
+    var from=drawYarnBall(now);
+    drawFlys(dt, from);
+    drawRipples(dt);
+    drawKitten(dt, m);
+
+    // 诗句浮现
+    if(totalStitches>=40 && poemEl.style.opacity!=='1'){ poemEl.style.opacity='1'; }
+
+    requestAnimationFrame(frame);
+  }
+  // 初始化 HUD
+  hud.textContent='今天织的针脚 · '+totalStitches;
+  // 若已有历史针脚，预填到围巾上（安静恢复，不做动画突兀）
+  (function seed(){
+    var n=Math.min(totalStitches, COLS*10);
+    var base=performance.now()-2000;
+    for(var i=0;i<n;i++){
+      stitches.push({row:curRow,col:curCol,color:YARNS[(i%YARNS.length)].c.slice(),born:base});
+      curCol++; if(curCol>=COLS){curCol=0;curRow++;}
+    }
+  })();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

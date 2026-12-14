@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>默 · 不说的那句</title>
+<style>
+  html,body{margin:0;height:100%;background:#e9e3d6;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#6a5f4f;}
+  #c{display:block;touch-action:none;}
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(125% 125% at 50% 46%,rgba(0,0,0,0) 58%,rgba(70,60,44,.18) 100%);}
+  .hint{position:fixed;left:0;right:0;top:22px;text-align:center;font-size:13px;
+    letter-spacing:2px;opacity:.42;pointer-events:none;transition:opacity 1.4s;z-index:4;}
+  .ctrl{position:fixed;right:14px;top:14px;display:flex;gap:10px;z-index:5;}
+  .ctrl button{width:44px;height:44px;border-radius:13px;font-size:16px;
+    background:rgba(255,252,245,.42);border:1px solid rgba(120,104,72,.24);
+    color:#6a5f4f;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);transition:.25s;}
+  .ctrl button:hover{border-color:rgba(120,104,72,.5);}
+  .mask{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:24px;
+    background:radial-gradient(120% 120% at 50% 40%,#efe9dc 0%,#ddd3bf 100%);
+    transition:opacity 1s ease;}
+  .mask.gone{opacity:0;pointer-events:none;}
+  .mask h1{font-size:26px;font-weight:500;letter-spacing:4px;color:#5d5238;margin:0 0 6px;}
+  .mask .sub{font-size:12px;letter-spacing:3px;color:#90825e;margin-bottom:26px;}
+  .mask .how{font-size:14px;line-height:2;color:#6a5f4a;max-width:440px;white-space:pre-line;
+    background:rgba(255,253,247,.34);border:1px solid rgba(120,104,72,.16);
+    border-radius:16px;padding:22px 24px;margin-bottom:28px;}
+  .mask .start{background:rgba(150,128,86,.6);color:#fffaf0;border:1px solid rgba(120,104,72,.4);
+    border-radius:999px;padding:12px 34px;font-size:15px;letter-spacing:3px;cursor:pointer;
+    transition:.25s;}
+  .mask .start:hover{border-color:rgba(120,104,72,.85);box-shadow:0 0 22px rgba(150,128,86,.3);}
+  .fin{position:fixed;left:50%;top:50%;transform:translate(-50%,-46%) scale(.92);
+    width:min(360px,84vw);background:rgba(252,249,242,.95);backdrop-filter:blur(14px);
+    border:1px solid rgba(120,104,72,.22);border-radius:18px;padding:30px 28px;
+    text-align:center;opacity:0;pointer-events:none;transition:opacity .5s ease,transform .5s cubic-bezier(.22,1,.36,1);z-index:8;}
+  .fin.show{opacity:1;transform:translate(-50%,-50%) scale(1);pointer-events:auto;}
+  .fin .ftx{font-size:15px;line-height:2.05;color:#5d5238;white-space:pre-line;}
+  .fin .fbtn{margin-top:22px;background:rgba(150,128,86,.6);color:#fffaf0;
+    border:1px solid rgba(120,104,72,.4);border-radius:999px;padding:10px 26px;
+    font-size:14px;letter-spacing:2px;cursor:pointer;transition:.25s;}
+  .fin .fbtn:hover{border-color:rgba(120,104,72,.85);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+
+<div class="hint" id="hint">点一下一团模糊的光，让它亮一下；不点也行</div>
+
+<div class="ctrl">
+  <button id="mute" title="静音">声</button>
+  <button id="reset" title="重新来过">重来</button>
+</div>
+
+<div class="mask" id="mask">
+  <h1>默 · 不说的那句</h1>
+  <div class="sub">你不必把每团情绪都拧成一句话</div>
+  <div class="how">有些情绪，你不想说清楚，也不想被问「怎么了」。
+
+这里没有谁要你讲明白。点一下一团模糊的光，它会轻轻亮一下、冒出一句——可那句也是「说不清」。
+
+然后它自己散回去，还是一团。你不必接住它，也不必说出口。
+
+（看一会儿，也行。）</div>
+  <button class="start" id="start">开始</button>
+</div>
+
+<div class="fin" id="fin">
+  <div class="ftx">你不必把每团情绪都拧成一句话。
+
+那些说不清的，也好好地存在过。
+
+（不用讲清，它也在这儿。）</div>
+  <button class="fbtn" id="finClose">再待一会儿</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const mask=document.getElementById('mask');
+  const fin=document.getElementById('fin'), finClose=document.getElementById('finClose');
+  const muteBtn=document.getElementById('mute'), resetBtn=document.getElementById('reset'), startBtn=document.getElementById('start');
+
+  let W=0,H=0,DPR=1;
+  const VISIT_GAIN=0.16;     // 每接住一团，安一点
+  const IDLE_GAIN=0.010;     // 只是看着，也慢慢安
+  const OPEN_DUR=3.6;        // 亮一会儿，自己散回
+  const MAX_RIP=24;
+  const N_ORB=6;
+
+  // 六团模糊的情绪雾——每团连「命名」都是说不清
+  const ORBS=[
+    {nx:0.22,ny:0.40,hue:'#c9a3a3',phrase:'有点闷，说不上来'},
+    {nx:0.40,ny:0.62,hue:'#9fb8b0',phrase:'空了一块，不知道哪'},
+    {nx:0.58,ny:0.36,hue:'#d8c79a',phrase:'就是累，没别的原因'},
+    {nx:0.74,ny:0.58,hue:'#b3a9c4',phrase:'好像有点委屈'},
+    {nx:0.34,ny:0.30,hue:'#a9b894',phrase:'淡淡的，不想动'},
+    {nx:0.66,ny:0.70,hue:'#c7a98c',phrase:'也说不上为什么'}
+  ];
+
+  let S=null, actx=null, master=null, lastDownT=0;
+
+  function lerp(a,b,t){return a+(b-a)*t;}
+  function ease(p){return p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;}
+  function hexToRgb(h){h=h.replace('#','');return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];}
+  function mixHex(a,b,t){
+    const A=hexToRgb(a),B=hexToRgb(b);
+    return 'rgb('+Math.round(lerp(A[0],B[0],t))+','+Math.round(lerp(A[1],B[1],t))+','+Math.round(lerp(A[2],B[2],t))+')';
+  }
+  function rand(a,b){return a+Math.random()*(b-a);}
+  function rgba(hex,a){const c=hexToRgb(hex);return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+
+  // 把归一化坐标换算成屏幕坐标（留白边距）
+  function ox(nx){ return lerp(W*0.16, W*0.84, nx); }
+  function oy(ny){ return lerp(H*0.20, H*0.78, ny); }
+
+  function softReset(){
+    const wasStarted=S?S.started:false;
+    const wasMuted=S?S.muted:false;
+    S={
+      started:wasStarted, ended:false,
+      calm:0, open:0, visitedCount:0, idle:0, t:0,
+      orbs:ORBS.map(function(o){return {
+        nx:o.nx, ny:o.ny, vx:rand(-0.004,0.004), vy:rand(-0.004,0.004),
+        r:rand(26,34), opened:0, openTarget:0, openT:0,
+        visited:false, hue:o.hue, phrase:o.phrase
+      };}),
+      ripples:[], eggCd:0, egg:null, eggFired:false,
+      finT:0, muted:wasMuted
+    };
+    fin.style.transition='none';
+    fin.classList.remove('show');
+    void fin.offsetWidth;
+    setTimeout(function(){ fin.style.transition=''; },40);
+  }
+
+  function initAudio(){
+    if(actx) return;
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      actx=new AC();
+      master=actx.createGain();
+      master.gain.value=S.muted?0:1;
+      master.connect(actx.destination);
+      [110,110*1.5,110*2].forEach(function(f,idx){
+        const o=actx.createOscillator(), g=actx.createGain();
+        o.type='sine'; o.frequency.value=f*(1+idx*0.002);
+        g.gain.value=0.008; o.connect(g); g.connect(master); o.start();
+      });
+    }catch(e){ actx=null; }
+  }
+
+  // 一团亮起来时，一声很轻的铃
+  function chime(i){
+    if(!actx||S.muted) return;
+    const t=actx.currentTime;
+    const base=392*Math.pow(2,(i%3)/12); // 柔和的五声音阶附近
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type='sine'; o.frequency.setValueAtTime(base,t);
+    o.frequency.exponentialRampToValueAtTime(base*1.02,t+0.4);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(0.07,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+1.1);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+1.2);
+  }
+
+  function openOrb(i){
+    if(!S.started || S.ended) return;
+    if(i<0||i>=S.orbs.length) return;
+    const o=S.orbs[i];
+    o.openTarget=1; o.openT=0;
+    S.ripples.push({x:ox(o.nx), y:oy(o.ny), life:0, max:1.6, hue:o.hue});
+    if(S.ripples.length>MAX_RIP) S.ripples.shift();
+    chime(i);
+    if(!o.visited){
+      o.visited=true;
+      S.visitedCount++;
+      S.calm=Math.min(1,S.calm+VISIT_GAIN);
+      S.idle=0;
+    }
+    if(S.visitedCount>=N_ORB && S.calm>=0.85 && !S.ended){ S.ended=true; S.finT=0; }
+  }
+
+  function onTap(){
+    if(!S.started || S.ended) return;
+    // 找最近、且还没（或刚散回的）一团；优先没被接住过的
+    let best=-1, bestD=1e9;
+    for(let i=0;i<S.orbs.length;i++){
+      const o=S.orbs[i];
+      const d=Math.hypot(ox(o.nx)-mx, oy(o.ny)-my);
+      if(d<bestD){ bestD=d; best=i; }
+    }
+    if(best>=0) openOrb(best);
+  }
+
+  function update(dt){
+    if(!S) return;
+    if(S.started){
+      S.t+=dt; S.idle+=dt;
+      if(!S.ended) S.calm=Math.min(1,S.calm+IDLE_GAIN*dt);
+      // 雾团缓缓飘，碰边轻回
+      for(let i=0;i<S.orbs.length;i++){
+        const o=S.orbs[i];
+        o.nx+=o.vx*dt; o.ny+=o.vy*dt;
+        if(o.nx<0.12||o.nx>0.88){ o.vx*=-1; o.nx=Math.max(0.12,Math.min(0.88,o.nx)); }
+        if(o.ny<0.16||o.ny>0.84){ o.vy*=-1; o.ny=Math.max(0.16,Math.min(0.84,o.ny)); }
+        // 开后计时，到时自己散回
+        if(o.openTarget>0){
+          o.openT+=dt;
+          if(o.openT>=OPEN_DUR) o.openTarget=0;
+        }
+        o.opened+=(o.openTarget-o.opened)*Math.min(1,dt*2.4);
+      }
+      // 闲置久了，一团悄悄飘到中间，像想说什么，又散了
+      if(S.eggCd>0) S.eggCd-=dt;
+      if(!S.ended && S.idle>16 && S.eggCd<=0 && !S.egg){
+        S.egg={t:0, life:5.0, phrase:'（没关系，不用讲。）'};
+        S.eggCd=24; S.eggFired=true;
+      }
+      if(S.egg){
+        S.egg.t+=dt;
+        if(S.egg.t>=S.egg.life) S.egg=null;
+      }
+      if(S.visitedCount>=N_ORB && S.calm>=0.85 && !S.ended){ S.ended=true; S.finT=0; }
+    }
+    if(S.ended){
+      S.open=Math.min(1,S.open+dt*0.5);
+      S.finT+=dt;
+      if(S.finT>1.0) fin.classList.add('show');
+    }
+    for(let i=S.ripples.length-1;i>=0;i--){
+      const r=S.ripples[i]; r.life+=dt;
+      if(r.life>=r.max) S.ripples.splice(i,1);
+    }
+  }
+
+  function drawOrb(x,y,o,r,breathe){
+    const a=0.42+0.22*breathe+o.opened*0.22;
+    const glow=ctx.createRadialGradient(x,y,0,x,y,r*2.6);
+    glow.addColorStop(0,rgba(o.hue,a));
+    glow.addColorStop(1,rgba(o.hue,0));
+    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(x,y,r*2.6,0,Math.PI*2); ctx.fill();
+    const core=ctx.createRadialGradient(x-r*0.3,y-r*0.3,1,x,y,r);
+    core.addColorStop(0,rgba(o.hue,Math.min(1,a+0.25)));
+    core.addColorStop(1,rgba(o.hue,a*0.6));
+    ctx.fillStyle=core; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+
+  function draw(){
+    const r=S.calm;
+    // 背景：随安心渐渐变暖一点（大量留白）
+    const bgTop=mixHex('#e9e3d6','#f1ebdd',r);
+    const bgBot=mixHex('#ddd4c0','#e8ddc7',r);
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,bgTop); g.addColorStop(1,bgBot);
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // 中央极淡的呼吸光（越安越暖，但一直很淡）
+    const cx=W*0.5, cy=H*0.5;
+    const breathe=0.5+0.5*Math.sin(S.t*0.9);
+    const cg=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.max(W,H)*0.5);
+    cg.addColorStop(0,'rgba(244,210,150,'+(0.05+r*0.08*breathe)+')');
+    cg.addColorStop(1,'rgba(244,210,150,0)');
+    ctx.fillStyle=cg; ctx.fillRect(0,0,W,H);
+
+    // 涟漪：一团亮起时漾开（capped）
+    for(const rp of S.ripples){
+      const k=rp.life/rp.max; if(k>=1) continue;
+      const rad=lerp(10,70,ease(k));
+      ctx.strokeStyle=rgba(rp.hue,(1-k)*0.30);
+      ctx.lineWidth=1.5;
+      ctx.beginPath(); ctx.arc(rp.x,rp.y,rad,0,Math.PI*2); ctx.stroke();
+    }
+
+    // 六团情绪雾
+    ctx.textAlign='center'; ctx.font='14px system-ui,"PingFang SC",sans-serif';
+    for(const o of S.orbs){
+      const x=ox(o.nx), y=oy(o.ny);
+      const breathe=0.5+0.5*Math.sin(S.t*1.1+o.nx*6);
+      drawOrb(x,y,o,o.r,breathe);
+      if(o.opened>0.06){
+        ctx.fillStyle='rgba(90,82,64,'+(o.opened*0.82)+')';
+        ctx.fillText(o.phrase, x, y+o.r+18);
+      }
+    }
+
+    // 闲置彩蛋：一团想说又散了
+    if(S.egg){
+      const k=Math.sin(Math.min(1,S.egg.t/S.egg.life)*Math.PI);
+      ctx.fillStyle='rgba(90,82,64,'+(0.7*k)+')';
+      ctx.font='15px system-ui,"PingFang SC",sans-serif';
+      ctx.fillText(S.egg.phrase, cx, cy+H*0.30);
+    }
+
+    // 安的细弧：绕在中央上方，涨满即安（极淡）
+    if(r>0.01){
+      ctx.beginPath();
+      ctx.arc(cx, cy-H*0.18, 26, -Math.PI*0.85, -Math.PI*0.85+Math.PI*1.7*r);
+      ctx.strokeStyle='rgba(150,128,86,'+(0.22+0.4*r)+')';
+      ctx.lineWidth=2.2; ctx.stroke();
+    }
+  }
+
+  let last=0;
+  function loop(ts){
+    const dt=last?Math.min(0.05,(ts-last)/1000):0;
+    last=ts;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+
+  // mx/my 供点击命中（屏幕坐标）
+  let mx=0,my=0;
+  function setHint(t){ hint.textContent=t; hint.style.opacity=.42;
+    clearTimeout(setHint._t); setHint._t=setTimeout(function(){ hint.style.opacity=0; },4200); }
+
+  cv.addEventListener('pointerdown',function(e){
+    const t=performance.now();
+    if(t-lastDownT<70) return;
+    lastDownT=t;
+    mx=e.clientX; my=e.clientY;
+    onTap();
+  });
+  window.addEventListener('resize',function(){ resize(); });
+  startBtn.addEventListener('click',function(){
+    initAudio();
+    S.started=true;
+    mask.classList.add('gone');
+    mask.style.pointerEvents='none';
+    setTimeout(function(){ hint.style.opacity='0'; },4200);
+  });
+  resetBtn.addEventListener('click',function(){
+    softReset();
+    hint.style.opacity='0.42';
+    setTimeout(function(){ hint.style.opacity='0'; },3600);
+  });
+  muteBtn.addEventListener('click',function(){
+    if(!S) return;
+    S.muted=!S.muted;
+    if(master) master.gain.value=S.muted?0:1;
+    muteBtn.textContent=S.muted?'默':'声';
+  });
+  finClose.addEventListener('click',function(){ fin.classList.remove('show'); });
+
+  resize(); softReset();
+  requestAnimationFrame(loop);
+
+  globalThis.__G={
+    get S(){return S;},
+    update:update, draw:draw, onTap:onTap, openOrb:openOrb,
+    start:function(){ initAudio(); S.started=true; mask.classList.add('gone'); mask.style.pointerEvents='none'; },
+    reset:softReset,
+    tap:function(i){ openOrb(i); },
+    calmVal:function(){return S?S.calm:0;},
+    geo:function(){ return {orbs:S.orbs.map(function(o){return {x:ox(o.nx),y:oy(o.ny),r:o.r,visited:o.visited,opened:o.opened};}), cx:W*0.5, cy:H*0.5}; }
+  };
+})();
+</script>
+</body></html>

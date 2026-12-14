@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>拢 · 把散掉的收回来</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0d18;}
+  *{-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;cursor:pointer;}
+  /* 静态暗角：CSS 合成层，避免每帧整屏重绘 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+       background:radial-gradient(120% 100% at 50% 46%,rgba(0,0,0,0) 38%,rgba(0,0,0,.55) 100%);
+       opacity:.5;transition:opacity .9s ease;}
+  /* 终章浮层 */
+  #fin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 8vw;}
+  #fin .fin-in{color:#ffe7c4;font:300 clamp(18px,4.2vw,30px)/2 "Songti SC","STSong",serif;
+       letter-spacing:.12em;text-shadow:0 0 22px rgba(255,200,140,.45);white-space:pre-line;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        flex-direction:column;gap:22px;background:radial-gradient(120% 120% at 50% 40%,#14111c,#06060c);
+        transition:opacity .9s ease;z-index:5;}
+  #mask h1{margin:0;color:#f3e6d2;font:300 clamp(27px,7vw,50px)/1.3 "Songti SC","STSong",serif;
+        letter-spacing:.18em;text-shadow:0 0 30px rgba(255,200,150,.35);}
+  #mask p{margin:0;max-width:560px;color:#b9b2a8;font:300 clamp(14px,3.4vw,17px)/2 "Songti SC","STSong",serif;
+        letter-spacing:.05em;padding:0 22px;text-align:center;white-space:pre-line;}
+  #bStart{margin-top:6px;padding:13px 40px;border:1px solid rgba(255,210,160,.45);border-radius:40px;
+        background:rgba(255,200,150,.08);color:#ffe7c4;font:300 16px/1 "Songti SC","STSong",serif;
+        letter-spacing:.28em;cursor:pointer;transition:.35s;}
+  #bStart:hover{background:rgba(255,200,150,.18);}
+  /* 顶部控制：仅「重新开始」，fixed 右上角 */
+  #restart{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:4;
+        padding:8px 16px;border:1px solid rgba(255,210,160,.28);border-radius:30px;
+        background:rgba(20,20,30,.35);color:#cdc6ba;font:300 13px/1 "Songti SC","STSong",serif;
+        letter-spacing:.16em;cursor:pointer;backdrop-filter:blur(4px);}
+  #restart:hover{color:#ffe7c4;border-color:rgba(255,210,160,.5);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="fin"><div class="fin-in"></div></div>
+<div id="mask">
+  <h1>拢 · 把散掉的收回来</h1>
+  <p>脑子里总有些念头，散得到处都是——\n飘着、闪着，抓不住，也静不下来。\n轻点一颗，把它拢回手心；按住划过，就一串串收回来。\n散了一地的，也能一点点拢回来。</p>
+  <button id="bStart">轻轻开始</button>
+</div>
+<button id="restart">重新开始</button>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 常量 ---------- */
+const GOAL_N   = 16;       // 拢满所需的「收归」次数
+const LEVEL_STEP = 1/GOAL_N;
+const MAX_DRIFT= 18;       // 场上最多飘着的念头
+const HIT_R    = 34;       // 轻点判定半径（×s）
+const DRAG_R   = 46;       // 拖拽扫过判定半径（×s）
+const EGG_T    = 16;       // 闲置多少秒触发彩蛋（自己归一颗）
+const FIN_IDLE = 3;        // 拢满 + 停手多少秒终章
+const WARM_C   = [255,206,150];   // 收归处·暖
+const COOL_C   = [176,200,232];   // 散着的念头·冷
+const CORE_C   = [255,242,222];
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){t=clamp(t,0,1);return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgb(c){return 'rgb('+c[0]+','+c[1]+','+c[2]+')';}
+function rgba(c,a){return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+
+/* ---------- DOM ---------- */
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const mask = document.getElementById('mask');
+const bStart = document.getElementById('bStart');
+const fin  = document.getElementById('fin');
+const finIn= fin.querySelector('.fin-in');
+const restart = document.getElementById('restart');
+
+let W=0,H=0,DPR=1;
+let S=null;
+let mx=0,my=0;            // 跨 handler 共享指针坐标（防首点 ReferenceError）
+let marginX=0;
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return {
+    started:false,
+    t0:0,
+    level:0,             // 收归进度 0..1（弧线）
+    fin:{show:false,t:0},
+    finIdle:0,
+    br:Math.random()*7,  // 呼吸相位
+    motes:[],
+    rings:[],
+    spawnT:0,
+    poolPulse:0,
+    idleT:0,
+    dragging:false,
+    pressed:false,
+    downX:0, downY:0, downT:0, moved:0,
+    lastTone:0,
+    pw:0, ph:0,
+    s:1
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零依赖） ---------- */
+let AC=null, master=null;
+function initAudio(){
+  if(AC) return;
+  try{
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if(!Ctor) return;
+    AC = new Ctor();
+    master = AC.createGain();
+    master.gain.value = 0.42;
+    master.connect(AC.destination);
+    if(AC.resume) AC.resume();
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,vol,type){
+  if(!AC) return;
+  try{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    const t=AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.18,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+function chime(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  const sc=[330,392,440,523,587];
+  tone(sc[(Math.random()*sc.length)|0],0.6,0.10,'sine');
+}
+function finTone(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  tone(294,0.7,0.09,'sine');
+  tone(392,0.9,0.05,'sine');
+}
+
+/* ---------- 布局（resize 重算一切，含坐标轴缩放） ---------- */
+function layout(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  const ow=S.pw||window.innerWidth, oh=S.ph||window.innerHeight;
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.s = Math.max(0.7, Math.min(W,H)/820);
+  marginX = Math.max(30, W*0.10);
+  // 坐标轴等比缩放，避免 resize 后散布的念头错位
+  if(S.pw && S.ph && S.pw>0){
+    const rx=W/ow, ry=H/oh;
+    for(const m of S.motes){ m.x*=rx; m.y*=ry; }
+  }
+  S.pw=W; S.ph=H;
+}
+function geoPool(){
+  return { x:W*0.5, y:H*0.5, r:(24+58*S.level)*S.s };
+}
+
+/* ---------- 元素生成 ---------- */
+function spawnMote(){
+  const ang=Math.random()*7, rad=Math.min(W,H)*(0.30+Math.random()*0.22);
+  const px=W*0.5+Math.cos(ang)*rad, py=H*0.5+Math.sin(ang)*rad;
+  const dir=Math.random()*7, sp=(10+8*Math.random())*S.s*(1-0.4*S.level);
+  S.motes.push({x:px,y:py,vx:Math.cos(dir)*sp,vy:Math.sin(dir)*sp,
+                r:1.6+Math.random()*2.2, ph:Math.random()*7, gathering:false, gt:0});
+}
+function buildArrays(){
+  S.motes=[]; S.spawnT=0; S.level=0;
+  for(let i=0;i<12;i++) spawnMote();
+}
+function addRing(x,y,maxR,col){
+  if(S.rings.length>=18) S.rings.shift();
+  S.rings.push({x:x,y:y,r:4,maxR:maxR,life:1.1,col:col});
+}
+
+/* ---------- 交互判定 ---------- */
+function gatherNearest(x,y,rad){
+  let best=-1,bd=rad*rad;
+  for(let i=0;i<S.motes.length;i++){
+    const m=S.motes[i]; if(m.gathering) continue;
+    const dx=m.x-x,dy=m.y-y,d=dx*dx+dy*dy;
+    if(d<bd){bd=d;best=i;}
+  }
+  if(best>=0){ S.motes[best].gathering=true; S.motes[best].gt=0; return true; }
+  return false;
+}
+function sweep(x,y,rad){
+  let any=false;
+  for(const m of S.motes){
+    if(m.gathering) continue;
+    const dx=m.x-x,dy=m.y-y;
+    if(dx*dx+dy*dy < rad*rad){ m.gathering=true; m.gt=0; any=true; }
+  }
+  return any;
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  S.t0 += dt;
+  S.br += dt*1.2;
+  if(S.poolPulse>0) S.poolPulse=Math.max(0,S.poolPulse-dt*1.2);
+
+  if(!S.started){ stepRings(dt); return; }
+
+  const pool=geoPool();
+
+  // 念头飘动 / 收归
+  for(let i=S.motes.length-1;i>=0;i--){
+    const m=S.motes[i];
+    if(m.gathering){
+      m.gt+=dt;
+      const dx=pool.x-m.x, dy=pool.y-m.y, d=Math.hypot(dx,dy)||1;
+      if(d < (14+pool.r*0.2)){
+        S.motes.splice(i,1);
+        S.level=clamp(S.level+LEVEL_STEP,0,1);
+        S.poolPulse=1; chime();
+        addRing(pool.x,pool.y,pool.r*1.5,rgba(WARM_C,0.42));
+        continue;
+      }
+      const spd=(150 + Math.min(m.gt*140,240))*S.s;
+      m.x += dx/d*spd*dt; m.y += dy/d*spd*dt;
+    } else {
+      m.x+=m.vx*dt; m.y+=m.vy*dt;
+      if(m.x<marginX){m.x=marginX;m.vx*=-1;}
+      if(m.x>W-marginX){m.x=W-marginX;m.vx*=-1;}
+      if(m.y<H*0.12){m.y=H*0.12;m.vy*=-1;}
+      if(m.y>H*0.88){m.y=H*0.88;m.vy*=-1;}
+    }
+  }
+
+  // 维持场上飘着的念头：拢得越满，散得越少、越慢（世界慢慢静下来）
+  S.spawnT += dt;
+  const target=Math.round(MAX_DRIFT*(1-0.45*S.level));
+  const driftCount=S.motes.filter(m=>!m.gathering).length;
+  const interval=1.3*(1+S.level*1.8);
+  if(S.spawnT>interval && driftCount<target){ S.spawnT=0; spawnMote(); }
+
+  // 终章：拢满 + 停手一会儿
+  if(S.started && !S.fin.show){
+    if(S.level>=1 && !S.pressed){
+      S.finIdle += dt;
+      if(S.finIdle>FIN_IDLE){ S.fin.show=true; S.fin.t=0; showFin(); }
+    } else S.finIdle=0;
+  }
+  if(S.fin.show) S.fin.t += dt;
+
+  // 闲置彩蛋：很久没碰，一颗念头自己归回来（世界也活着）
+  if(S.pressed) S.idleT=0; else S.idleT += dt;
+  if(S.started && !S.fin.show && S.idleT>EGG_T && !S.pressed){
+    S.idleT=0;
+    const cand=S.motes.filter(m=>!m.gathering);
+    if(cand.length){ const m=cand[(Math.random()*cand.length)|0]; m.gathering=true; m.gt=0; }
+  }
+
+  stepRings(dt);
+}
+function stepRings(dt){
+  for(let i=S.rings.length-1;i>=0;i--){
+    const r=S.rings[i];
+    r.r += (r.maxR-r.r)*Math.min(1,dt*3);
+    r.life -= dt;
+    if(r.life<=0) S.rings.splice(i,1);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  const c=S.level;
+  const pool=geoPool();
+
+  // 背景：冷夜 ↔ 收归后的微温
+  const top=mix([16,20,38],[46,38,44],c);
+  const bot=mix([8,10,18],[24,18,26],c);
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, rgb(top));
+  g.addColorStop(1, rgb(bot));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);   // 首行硬清屏
+
+  // 散着的念头（冷色，呼吸微闪）
+  for(const m of S.motes){
+    const t = m.gathering ? clamp(1-(Math.hypot(pool.x-m.x,pool.y-m.y)/(Math.min(W,H)*0.6)),0,1) : 0;
+    const col=mix(COOL_C,WARM_C,t);
+    const tw=0.5+0.5*Math.sin(S.t0*1.4+m.ph);
+    const a=(m.gathering?0.55:0.40)*(0.45+0.55*tw);
+    const rr=(m.r+ (m.gathering?1.4:0))*S.s;
+    const gg=ctx.createRadialGradient(m.x,m.y,0,m.x,m.y,rr*3);
+    gg.addColorStop(0, rgba(col, a));
+    gg.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(m.x,m.y,rr*3,0,7); ctx.fill();
+    ctx.fillStyle=rgba(col, clamp(a+0.3,0,1));
+    ctx.beginPath(); ctx.arc(m.x,m.y,rr,0,7); ctx.fill();
+    // 收归时拉一条淡淡引线，给「拢」的反馈
+    if(m.gathering){
+      ctx.globalAlpha=0.10+0.12*t;
+      ctx.strokeStyle=rgba(WARM_C,1); ctx.lineWidth=1*S.s;
+      ctx.beginPath(); ctx.moveTo(m.x,m.y); ctx.lineTo(pool.x,pool.y); ctx.stroke();
+      ctx.globalAlpha=1;
+    }
+  }
+
+  // 收归处：掌心暖光
+  const breathe=1+0.05*Math.sin(S.br);
+  const R=pool.r*breathe;
+  const lgrd=ctx.createRadialGradient(pool.x,pool.y,0,pool.x,pool.y,R*3.4);
+  lgrd.addColorStop(0, rgba(WARM_C, 0.20+0.30*c + 0.25*S.poolPulse));
+  lgrd.addColorStop(0.45, rgba([255,190,150],0.12*(0.4+0.6*c)));
+  lgrd.addColorStop(1, rgba([255,190,150],0));
+  ctx.fillStyle=lgrd; ctx.beginPath(); ctx.arc(pool.x,pool.y,R*3.4,0,7); ctx.fill();
+  const core=ctx.createRadialGradient(pool.x,pool.y,0,pool.x,pool.y,R);
+  core.addColorStop(0, rgba(CORE_C, 0.30+0.55*c));
+  core.addColorStop(0.7, rgba(WARM_C, 0.18+0.4*c));
+  core.addColorStop(1, rgba(WARM_C,0));
+  ctx.fillStyle=core; ctx.beginPath(); ctx.arc(pool.x,pool.y,R,0,7); ctx.fill();
+
+  // 进度弧：收归了多少
+  if(c>0.001){
+    const ar=R+12*S.s;
+    ctx.strokeStyle=rgba(CORE_C,0.55);
+    ctx.lineWidth=2.4*S.s;
+    ctx.beginPath();
+    ctx.arc(pool.x,pool.y,ar,-Math.PI/2,-Math.PI/2+Math.PI*2*c);
+    ctx.stroke();
+  }
+
+  // 落地涟漪
+  for(const r of S.rings){
+    ctx.globalAlpha=clamp(r.life/1.1,0,1);
+    ctx.strokeStyle=r.col;
+    ctx.lineWidth=1.6*S.s;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,7); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function frame(ts){
+  if(!last) last=ts;
+  let dt=(ts-last)/1000; last=ts;
+  if(dt>0.05) dt=0.05; if(dt<=0) dt=1/60;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 交互（pointer 单绑定 + 70ms 防抖，需按住才扫） ---------- */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  const cx=(e.clientX!=null)?e.clientX:0;
+  const cy=(e.clientY!=null)?e.clientY:0;
+  return {x:cx-r.left, y:cy-r.top};
+}
+function onDown(e){
+  if(!S) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.idleT=0;
+  if(S.fin.show){ S.fin.show=false; hideFin(); S.finIdle=0; return; }
+  if(!S.started) return;
+  S.pressed=true; S.dragging=true;
+  S.downX=p.x; S.downY=p.y; S.downT=performance.now(); S.moved=0;
+  // 轻点 = 把最近的一颗拢回手心（可操作动词 + 即时柔和反馈）
+  gatherNearest(p.x, p.y, HIT_R*S.s);
+  if(e.cancelable) e.preventDefault();
+}
+function onMove(e){
+  if(!S||!S.started||!S.pressed) return;
+  const p=pos(e); mx=p.x; my=p.y;
+  S.moved += Math.abs(p.x-S.downX)+Math.abs(p.y-S.downY);
+  S.downX=p.x; S.downY=p.y;
+  S.idleT=0;
+  // 按住划过 = 一串串收回来
+  sweep(p.x, p.y, DRAG_R*S.s);
+  if(e.cancelable) e.preventDefault();
+}
+function onUp(e){
+  if(!S) return;
+  if(S.pressed){ S.pressed=false; S.dragging=false; }
+  S.idleT=0;
+  if(S.level>=1) finTone();
+}
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointermove',onMove,{passive:false});
+window.addEventListener('pointerup',onUp,{passive:false});
+window.addEventListener('pointercancel',onUp);
+
+/* ---------- 流程 ---------- */
+function startGame(){
+  if(S.started) return;
+  S.started=true;
+  initAudio();
+}
+function showFin(){
+  finIn.innerHTML='散了一地的，也能一点点拢回来。\n你慢慢收着，就定了。';
+  fin.style.opacity='1';
+}
+function hideFin(){
+  fin.style.transition='none';
+  fin.style.opacity='0';
+  void fin.offsetWidth;        // 强制回流，瞬间清零
+  fin.style.transition='';
+}
+function reset(){
+  const ns=freshState();
+  ns.started=true;
+  S=ns;
+  layout(); buildArrays(); hideFin();
+}
+
+bStart.addEventListener('click',()=>{
+  mask.style.opacity='0';
+  mask.style.pointerEvents='none';   // 淡出同时立即放开点击
+  startGame();
+});
+restart.addEventListener('click',()=>{ reset(); });
+
+window.addEventListener('resize',()=>{ if(S) layout(); });
+
+/* ---------- 启动 ---------- */
+S=freshState();
+layout();
+buildArrays();
+requestAnimationFrame(frame);
+
+/* ---------- 测试探针（无头冒烟用） ---------- */
+if(typeof globalThis!=='undefined'){
+  globalThis.__G={ get S(){return S;} };
+  globalThis.__api={
+    start:startGame, update, draw, reset, layout,
+    onDown, onMove, onUp, spawnMote, gatherNearest, sweep, geoPool, buildArrays,
+    state:()=>S
+  };
+}
+
+})();
+</script>
+</body>
+</html>

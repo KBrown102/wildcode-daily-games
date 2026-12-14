@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>叠叠乐 · 正正好</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1b1f3a; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    color: #f4f1ff; user-select: none; -webkit-user-select: none;
+    touch-action: none; -webkit-tap-highlight-color: transparent;
+  }
+  #c { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  .ui { position: fixed; pointer-events: none; }
+  #mute {
+    top: max(14px, env(safe-area-inset-top)); right: 14px; width: 42px; height: 42px;
+    border-radius: 12px; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.18);
+    color: #fff; font-size: 19px; display: flex; align-items: center; justify-content: center;
+    pointer-events: auto; cursor: pointer; backdrop-filter: blur(6px);
+  }
+  #overlay {
+    inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 10px; background: radial-gradient(ellipse at center, rgba(20,22,46,0.35), rgba(20,22,46,0.78));
+    pointer-events: none; transition: opacity 0.25s; opacity: 0;
+  }
+  #overlay.show { opacity: 1; }
+  #overlay .big { font-size: clamp(26px, 7vw, 44px); font-weight: 800; letter-spacing: 2px; }
+  #overlay .sub { font-size: clamp(14px, 4vw, 18px); opacity: 0.85; line-height: 1.7; }
+  #overlay .go { margin-top: 6px; font-size: clamp(13px, 3.6vw, 16px); opacity: 0.7; }
+  .pulse { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="mute" class="ui">♪</div>
+<div id="overlay" class="ui">
+  <div class="big" id="ovBig">叠叠乐</div>
+  <div class="sub" id="ovSub">看准时机，点一下把方块落正</div>
+  <div class="go pulse" id="ovGo">点一下 · 开始</div>
+</div>
+<script src="game.js"></script>
+<script>
+(function () {
+  'use strict';
+  const G = window.StackGame;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const ovBig = document.getElementById('ovBig');
+  const ovSub = document.getElementById('ovSub');
+  const ovGo = document.getElementById('ovGo');
+  const muteBtn = document.getElementById('mute');
+
+  // —— 渲染常量 ——
+  const TILE_W = 58, TILE_H = 30, BH = 30; // 等距半宽 / 半深 / 单层高
+  let W = 0, H = 0, scale = 1, camX = 0, camY = 0;
+  const GRAV = 900; // 碎屑重力 px/s^2
+
+  function resize() {
+    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    scale = Math.max(0.5, Math.min(1.4, W / 520));
+    camX = W / 2;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // —— 游戏状态 ——
+  let state = G.newGame();
+  let started = false;
+  let overTime = 0;
+  let best = parseInt(localStorage.getItem('stacktower_best') || '0', 10) || 0;
+  let muted = localStorage.getItem('stacktower_muted') === '1';
+  muteBtn.textContent = muted ? '🔇' : '♪';
+
+  const debris = [];
+  const floats = [];
+
+  function displayHeight() { return state.blocks.length - 1; }
+
+  function w2s(x, y, z) {
+    return [
+      camX + (x - z) * (TILE_W / 2) * scale,
+      camY + (x + z) * (TILE_H / 2) * scale - y * scale
+    ];
+  }
+
+  function poly(pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawBlock(b, baseY, alpha) {
+    const hue = b.hue;
+    const top = baseY + BH;
+    const A = w2s(b.x0, top, b.z0), B = w2s(b.x1, top, b.z0),
+          C = w2s(b.x1, top, b.z1), D = w2s(b.x0, top, b.z1);
+    const Bb = w2s(b.x1, baseY, b.z0), Cb = w2s(b.x1, baseY, b.z1), Db = w2s(b.x0, baseY, b.z1);
+    ctx.globalAlpha = alpha;
+    // 侧面 x=x1
+    ctx.fillStyle = 'hsl(' + hue + ',58%,46%)';
+    poly([B, C, Cb, Bb]);
+    // 侧面 z=z1
+    ctx.fillStyle = 'hsl(' + hue + ',54%,35%)';
+    poly([D, C, Cb, Db]);
+    // 顶面
+    ctx.fillStyle = 'hsl(' + hue + ',68%,64%)';
+    poly([A, B, C, D]);
+    // 顶面描边
+    ctx.strokeStyle = 'hsla(' + hue + ',75%,82%,0.65)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.lineTo(C[0], C[1]); ctx.lineTo(D[0], D[1]);
+    ctx.closePath(); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // —— 音频 ——
+  let actx = null;
+  function ac() {
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; } }
+    return actx;
+  }
+  const PENTA = [0, 2, 4, 7, 9];
+  function noteFreq(i) {
+    const base = 523.25;
+    const semi = PENTA[i % PENTA.length] + 12 * Math.floor(i / PENTA.length);
+    return base * Math.pow(2, semi / 12);
+  }
+  function beep(freq, dur, type, vol) {
+    if (muted) return; const c = ac(); if (!c) return;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    o.connect(g); g.connect(c.destination);
+    const t = c.currentTime;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol || 0.16, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  function playPlace(height, perfect) {
+    const idx = (height - 1) % 10;
+    beep(noteFreq(idx), 0.18, 'triangle', 0.16);
+    if (perfect) beep(noteFreq(idx) * 1.5, 0.22, 'sine', 0.12);
+  }
+  function playThud() {
+    if (muted) return; const c = ac(); if (!c) return;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(190, c.currentTime);
+    o.frequency.exponentialRampToValueAtTime(55, c.currentTime + 0.3);
+    o.connect(g); g.connect(c.destination);
+    const t = c.currentTime;
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+    o.start(t); o.stop(t + 0.38);
+  }
+
+  // —— 交互 ——
+  function action() {
+    if (state.gameOver) {
+      if (performance.now() - overTime > 350) restart();
+      return;
+    }
+    if (!started) {
+      started = true;
+      hideOverlay();
+      return; // 第一次点击只开始，不落块；让玩家先看清节奏
+    }
+    const res = G.dropBlock(state);
+    if (res.result === 'miss') {
+      state.gameOver = true; overTime = performance.now();
+      playThud();
+      if (displayHeight() > best) { best = displayHeight(); localStorage.setItem('stacktower_best', String(best)); }
+      showOverlay('塔倒啦', '这一回叠了 ' + displayHeight() + ' 层 · 最佳 ' + best + ' 层', '点一下 · 再来一局');
+      return;
+    }
+    playPlace(state.blocks.length, res.result === 'perfect');
+    if (res.result === 'perfect') {
+      const last = state.blocks[state.blocks.length - 1];
+      const cx = (last.x0 + last.x1) / 2, cz = (last.z0 + last.z1) / 2, cy = state.blocks.length * BH;
+      const p = w2s(cx, cy, cz);
+      floats.push({ x: p[0], y: p[1], t: 0, life: 0.9, text: '完美!' });
+    }
+    if (displayHeight() > best) { best = displayHeight(); localStorage.setItem('stacktower_best', String(best)); }
+  }
+
+  function restart() {
+    state = G.newGame();
+    debris.length = 0; floats.length = 0;
+    started = false;
+    showOverlay('叠叠乐', '看准时机，点一下把方块落正', '点一下 · 开始');
+  }
+
+  function showOverlay(big, sub, go) {
+    ovBig.textContent = big; ovSub.textContent = sub; ovGo.textContent = go;
+    overlay.classList.add('show');
+  }
+  function hideOverlay() { overlay.classList.remove('show'); }
+
+  canvas.addEventListener('pointerdown', function (e) { e.preventDefault(); action(); });
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter') { e.preventDefault(); action(); }
+  });
+  muteBtn.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); e.stopPropagation();
+    muted = !muted;
+    localStorage.setItem('stacktower_muted', muted ? '1' : '0');
+    muteBtn.textContent = muted ? '🔇' : '♪';
+  });
+
+  // —— 主循环 ——
+  let last = performance.now();
+  function frame(now) {
+    let dt = (now - last) / 1000; last = now;
+    if (dt > 0.05) dt = 0.05;
+
+    if (!state.gameOver) {
+      // 开始界面也摆动，但放慢到 35%，让玩家先看清规律
+      const stepDt = started ? dt : dt * 0.35;
+      G.stepLogic(state, stepDt);
+    }
+
+    // 碎屑物理
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i];
+      d.vy += GRAV * dt; d.fall += d.vy * dt; d.alpha -= dt * 0.85;
+      if (d.alpha <= 0) debris.splice(i, 1);
+    }
+    // 漂浮文字
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i]; f.t += dt; f.y -= dt * 36;
+      if (f.t >= f.life) floats.splice(i, 1);
+    }
+
+    // 相机
+    const targetCamY = H * 0.34 + (state.blocks.length * BH) * scale;
+    camY += (targetCamY - camY) * Math.min(1, dt * 6);
+
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  function render() {
+    // 背景
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#2a2f57');
+    g.addColorStop(0.55, '#23264a');
+    g.addColorStop(1, '#171a33');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // 地面虚影
+    const gp = [w2s(-3.4, 0, 0), w2s(0, 0, -3.4), w2s(3.4, 0, 0), w2s(0, 0, 3.4)];
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    poly(gp);
+
+    // 塔身（自下而上绘制，画家算法）
+    for (let i = 0; i < state.blocks.length; i++) {
+      const b = state.blocks[i];
+      const A = w2s(b.x0, (i + 1) * BH, b.z0);
+      if (A[1] > H + 60) continue;     // 已沉到屏幕下方，跳过
+      if (A[1] < -120) continue;
+      drawBlock(b, i * BH, 1);
+    }
+
+    // 当前移动块
+    if (!state.gameOver && state.current) {
+      drawBlock(state.current, state.blocks.length * BH, 1);
+    }
+
+    // 碎屑
+    for (const d of debris) {
+      const ghost = Object.assign({}, d);
+      ghost.hue = d.hue;
+      drawBlock(d, d.y * BH + d.fall, Math.max(0, d.alpha));
+    }
+
+    // 漂浮文字
+    ctx.textAlign = 'center';
+    ctx.font = '700 ' + Math.round(22 * scale) + 'px -apple-system, system-ui, sans-serif';
+    for (const f of floats) {
+      ctx.globalAlpha = Math.max(0, 1 - f.t / f.life);
+      ctx.fillStyle = '#ffe89a';
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+
+    // HUD
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = '800 ' + Math.round(26 * scale) + 'px -apple-system, system-ui, sans-serif';
+    ctx.fillText('塔高 ' + displayHeight(), 18, 40);
+    ctx.font = '600 ' + Math.round(15 * scale) + 'px -apple-system, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillText('分数 ' + state.score, 18, 40 + 24 * scale);
+    ctx.fillText('最佳 ' + best, 18, 40 + 46 * scale);
+  }
+
+  showOverlay('叠叠乐', '看准时机，点一下把方块落正', '点一下 · 开始');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

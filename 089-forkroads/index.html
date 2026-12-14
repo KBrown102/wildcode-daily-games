@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>岔 · 你没走的那条</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#141a22;height:100%;}
+  body{-webkit-tap-highlight-color:transparent;touch-action:none;}
+  canvas{display:block;width:100vw;height:100vh;}
+  #vig{position:fixed;inset:0;z-index:10;pointer-events:none;
+    background:radial-gradient(ellipse 66% 64% at 50% 46%, transparent 34%, rgba(0,0,0,0.40) 100%);}
+  #dim{position:fixed;inset:0;z-index:10;pointer-events:none;background:#070a0e;opacity:0;}
+  #snd{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    z-index:30;width:38px;height:38px;border-radius:50%;border:1px solid rgba(198,206,214,.24);
+    background:rgba(18,24,32,.5);color:#bdc7d2;font-size:15px;line-height:36px;text-align:center;
+    cursor:pointer;user-select:none;font-family:system-ui,sans-serif;backdrop-filter:blur(3px);}
+  #mask{position:fixed;inset:0;z-index:40;background:#141a22;display:flex;
+    align-items:center;justify-content:center;transition:opacity 1.1s ease;}
+  #bStart{width:128px;height:128px;border:0;background:transparent;cursor:pointer;
+    position:relative;outline:none;padding:0;display:flex;align-items:center;justify-content:center;}
+  #ring{display:block;width:96px;height:96px;border-radius:50%;
+    border:1px solid rgba(196,206,216,.30);animation:bre 5.4s ease-in-out infinite;pointer-events:none;}
+  #ring::after{content:"";position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;
+    border-radius:50%;background:rgba(226,214,192,.66);}
+  #halo{position:absolute;width:96px;height:96px;border-radius:50%;
+    border:1px solid rgba(196,206,216,.20);animation:hal 5.4s ease-out infinite;pointer-events:none;}
+  @keyframes bre{0%,100%{transform:scale(1);opacity:.60;}50%{transform:scale(.86);opacity:1;}}
+  @keyframes hal{0%{transform:scale(.86);opacity:.46;}100%{transform:scale(1.9);opacity:0;}}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="dim"></div>
+<div id="snd">♪</div>
+<div id="mask"><div id="halo"></div><button id="bStart" aria-label="start"><span id="ring"></span></button></div>
+<script>
+"use strict";
+/* ================= 顶层声明（跨 handler 共享） ================= */
+var cv=null, ctx=null, S=null, W=0, H=0, DPR=1, vigEl=null, dimEl=null;
+var mx=0, my=0, downX=0, downY=0, lastDownT=-9999, dragging=false;
+var AC=null, master=null, sndOn=true, started=false;
+var bg=null, bgx=null, bgKey="";
+var glowS=null, glowR=0;
+var rafId=0, lastT=0;
+
+/* ================= 北斗七星（齐套 · 真实斗形） =================
+   顺序：摇光 Alkaid → 开阳 Mizar → 玉衡 Alioth → 天权 Megrez
+        → 天玑 Phecda → 天璇 Merak → 天枢 Dubhe                */
+var STAR=[
+  {u:0.00,v:0.30,m:1.00},
+  {u:0.20,v:0.22,m:0.94},
+  {u:0.40,v:0.20,m:1.00},
+  {u:0.58,v:0.24,m:0.66},
+  {u:0.62,v:0.46,m:0.90},
+  {u:0.90,v:0.42,m:0.92},
+  {u:0.86,v:0.10,m:1.00}
+];
+/* 连线：柄 0-1-2-3，斗 3-4-5-6-3 */
+var LINK=[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,3]];
+/* 七条岔路终点横向比例（左→右） */
+var RX=[0.085,0.205,0.335,0.500,0.665,0.795,0.915];
+/* 每条路尽头的景象（零文字，只给剪影） */
+var SCENE=["sail","bridge","window","tree","two","birds","tower"];
+/* 五声音阶 */
+var PENTA=[261.63,293.66,329.63,392.00,440.00];
+var TONE=[329.63,392.00,440.00,261.63,293.66,329.63,392.00];
+
+/* ================= 工具 ================= */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function lerp(a,b,t){return a+(b-a)*t;}
+function ease(t){return t<0?0:(t>1?1:t*t*(3-2*t));}
+function pc(s){
+  if(typeof s!=="string") return [140,140,140];
+  s=s.trim();
+  if(s.charAt(0)==="#"){
+    if(s.length===4) return [parseInt(s[1]+s[1],16),parseInt(s[2]+s[2],16),parseInt(s[3]+s[3],16)];
+    return [parseInt(s.substr(1,2),16),parseInt(s.substr(3,2),16),parseInt(s.substr(5,2),16)];
+  }
+  var m=s.match(/-?\d+(\.\d+)?/g);
+  if(m&&m.length>=3) return [+m[0],+m[1],+m[2]];
+  return [140,140,140];
+}
+function rgba(hex,a){var p=pc(hex);return "rgba("+(p[0]|0)+","+(p[1]|0)+","+(p[2]|0)+","+(Math.round(a*1000)/1000)+")";}
+function mixc(a,b,t){
+  var p=pc(a),q=pc(b);
+  return "rgb("+Math.round(lerp(p[0],q[0],t))+","+Math.round(lerp(p[1],q[1],t))+","+Math.round(lerp(p[2],q[2],t))+")";
+}
+function rnd(a,b){return a+Math.random()*(b-a);}
+
+/* ================= 音 ================= */
+function initAudio(){
+  if(AC) return;
+  try{
+    var C=window.AudioContext||window.webkitAudioContext;
+    if(!C) return;
+    AC=new C();
+    master=AC.createGain();
+    master.gain.value=0.2;
+    master.connect(AC.destination);
+  }catch(e){AC=null;}
+}
+function note(freq,dur,vol,type,delay){
+  if(!AC||!sndOn||!master) return;
+  try{
+    var t0=AC.currentTime+(delay||0);
+    var o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||"sine"; o.frequency.value=freq;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol||0.10),t0+0.07);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+(dur||1.2));
+    o.connect(g); g.connect(master);
+    o.start(t0); o.stop(t0+(dur||1.2)+0.05);
+  }catch(e){}
+}
+function breeze(vol,cut){
+  if(!AC||!sndOn||!master) return;
+  try{
+    var len=Math.floor(AC.sampleRate*0.55);
+    var buf=AC.createBuffer(1,len,AC.sampleRate), d=buf.getChannelData(0);
+    for(var i=0;i<len;i++){var k=i/len; d[i]=(Math.random()*2-1)*Math.sin(Math.PI*k)*0.5;}
+    var src=AC.createBufferSource(); src.buffer=buf;
+    var f=AC.createBiquadFilter(); f.type="bandpass"; f.frequency.value=cut||620; f.Q.value=0.7;
+    var g=AC.createGain(); g.gain.value=vol||0.06;
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start();
+  }catch(e){}
+}
+
+/* ================= 状态 ================= */
+function newState(){
+  var rs=[],i;
+  for(i=0;i<7;i++) rs.push({gaze:0,lit:0,litT:0,pulse:0});
+  var fp=[];
+  for(i=0;i<7;i++) fp.push({on:0,t:0});
+  var mo=[];
+  for(i=0;i<110;i++) mo.push({x:Math.random(),y:Math.random(),vx:rnd(-0.006,0.006),vy:rnd(-0.004,0.002),a:rnd(0.10,0.42),r:rnd(0.6,1.7),ph:Math.random()*6.28});
+  return {
+    t:0, idle:0, roads:rs, prints:fp,
+    warm:0, dusk:0.08, duskT:0.08, mist:0.56, focus:0, hold:-1, holdT:0,
+    motes:mo, meteor:null, gusts:[], rings:[],
+    fin:0, finOn:0, forward:0, seenN:0, litN:0, pend:{a:false,x:0,y:0,t:0}
+  };
+}
+
+/* ================= 几何（每帧现算 · 全归一化） ================= */
+function geo(){
+  var mn=Math.min(W,H);
+  var hz=H*0.520;
+  var fy=H*0.905;
+  var fx=W*0.5;
+  var skyTop=H*0.045, skyBot=hz-H*0.055;
+  var skyH=Math.max(40,skyBot-skyTop);
+  var sc=Math.min(W*0.44,skyH*0.75);
+  var ox=W*0.5-sc*0.45, oy=skyTop+skyH*0.62;
+  var sp=[],i;
+  for(i=0;i<7;i++) sp.push({x:ox+STAR[i].u*sc,y:oy+STAR[i].v*sc,m:STAR[i].m});
+  /* 指极：天璇→天枢 延长（方向为真，距离取意） */
+  var dx=sp[6].x-sp[5].x, dy=sp[6].y-sp[5].y;
+  var pol={x:sp[6].x+dx*2.4,y:sp[6].y+dy*2.4};
+  var roads=[];
+  for(i=0;i<7;i++){
+    var nx=fx+(i-3)*mn*0.017;
+    var ex=W*RX[i];
+    var ey=hz-mn*(0.004+0.006*((i*5)%3)/2);
+    var cx=lerp(nx,ex,0.52)+(ex-fx)*0.16;
+    var cy=lerp(fy,ey,0.52)+mn*0.012;
+    var pts=[],k,tt,a,b,c;
+    for(k=0;k<=16;k++){
+      tt=k/16; a=(1-tt)*(1-tt); b=2*(1-tt)*tt; c=tt*tt;
+      pts.push({x:a*nx+b*cx+c*ex,y:a*fy+b*cy+c*ey});
+    }
+    roads.push({pts:pts,ex:ex,ey:ey,nx:nx});
+  }
+  var prints=[];
+  for(i=0;i<7;i++){
+    var t=(i+0.55)/7;
+    var py=lerp(H*0.978,fy,t);
+    var side=(i%2)?1:-1;
+    prints.push({x:fx+side*lerp(mn*0.052,mn*0.016,t),y:py,s:lerp(mn*0.030,mn*0.011,t),rot:side*0.22});
+  }
+  return {mn:mn,hz:hz,fy:fy,fx:fx,sp:sp,pol:pol,roads:roads,prints:prints,
+          wNear:mn*0.017,wFar:mn*0.0035,skyTop:skyTop,skyH:skyH};
+}
+
+/* ================= 命中 ================= */
+function segD(px,py,ax,ay,bx,by){
+  var vx=bx-ax, vy=by-ay, wx=px-ax, wy=py-ay;
+  var L=vx*vx+vy*vy; if(L<1e-6) return Math.sqrt(wx*wx+wy*wy);
+  var t=clamp((wx*vx+wy*vy)/L,0,1);
+  var dx=px-(ax+vx*t), dy=py-(ay+vy*t);
+  return Math.sqrt(dx*dx+dy*dy);
+}
+function hitRoad(x,y,g){
+  var best=-1,bd=1e9,i,k,d;
+  for(i=0;i<7;i++){
+    var p=g.roads[i].pts;
+    for(k=3;k<16;k++){          /* 跳过近端汇聚段，避免七路互吞 */
+      d=segD(x,y,p[k].x,p[k].y,p[k+1].x,p[k+1].y);
+      if(d<bd){bd=d;best=i;}
+    }
+  }
+  var thr=Math.max(g.mn*0.030,15);
+  return bd<thr?best:-1;
+}
+
+/* ================= 交互动词 ================= */
+function startGaze(i){
+  if(i<0) return;
+  S.hold=i; S.holdT=0; S.idle=0;
+  note(TONE[i]*0.5,1.6,0.045,"sine",0);
+}
+function endGaze(){
+  if(S) S.hold=-1;
+}
+function litRoad(i){
+  var r=S.roads[i];
+  if(r.lit) return;
+  r.lit=1; r.litT=0; r.pulse=1;
+  S.litN=0;
+  for(var k=0;k<7;k++) if(S.roads[k].lit) S.litN++;
+  note(TONE[i],2.6,0.075,"sine",0);
+  note(TONE[i]*2,2.0,0.028,"sine",0.12);
+  if(S.litN>=7&&!S.finOn){ S.finOn=1; }
+}
+function stepPrint(x,y,g){
+  var best=-1,bd=1e9,i,d;
+  for(i=0;i<7;i++){
+    if(S.prints[i].on) continue;
+    d=Math.abs(g.prints[i].y-y)+Math.abs(g.prints[i].x-x)*0.35;
+    if(d<bd){bd=d;best=i;}
+  }
+  if(best<0){                       /* 七枚都亮了：让暖意从头再走一遍 */
+    for(i=0;i<7;i++) S.prints[i].t=Math.min(S.prints[i].t,0.12+i*0.06);
+    note(PENTA[0],2.2,0.05,"sine",0);
+    note(PENTA[2],2.4,0.03,"sine",0.22);
+    return;
+  }
+  S.prints[best].on=1; S.prints[best].t=0;
+  S.warm=clamp(S.warm+1/7,0,1);
+  S.idle=0;
+  note(PENTA[best%5]*0.5,1.8,0.055,"sine",0);
+  ripple(g.prints[best].x,g.prints[best].y,g.prints[best].s*2.6,"#e0c49a");
+}
+function gust(x,y,g){
+  S.mist=clamp(S.mist-0.075,0.10,1);
+  S.idle=0;
+  S.gusts.push({x:x/W,y:y/H,t:0,dir:(x<W*0.5?1:-1)});
+  if(S.gusts.length>4) S.gusts.shift();
+  breeze(0.055,520+Math.random()*260);
+  var i;
+  for(i=0;i<7;i++){
+    if(S.roads[i].lit) S.roads[i].pulse=Math.max(S.roads[i].pulse,0.55);
+  }
+  ripple(x,y,g.mn*0.10,"#9fb0bf");
+}
+function ripple(x,y,r,c){
+  S.rings.push({x:x/W,y:y/H,r0:r,t:0,c:c});
+  if(S.rings.length>14) S.rings.shift();
+}
+
+/* ================= 更新 ================= */
+function update(dt){
+  if(!S) return;
+  var g=geo(),i,r;
+  S.t+=dt; S.idle+=dt;
+
+  /* 望 */
+  if(S.hold>=0){
+    S.holdT+=dt;
+    r=S.roads[S.hold];
+    var spd=(1/2.6)*(1.18-0.42*S.mist)*(1+0.18*S.warm);
+    var was=r.gaze;
+    r.gaze=clamp(r.gaze+dt*spd,0,1);
+    var q0=Math.floor(was*4), q1=Math.floor(r.gaze*4);
+    if(q1>q0&&q1<4) note(TONE[S.hold]*(1+0.12*q1),1.4,0.030,"sine",0);
+    if(r.gaze>=1&&!r.lit) litRoad(S.hold);
+    S.focus=clamp(S.focus+dt*1.6,0,1);
+  }else{
+    S.focus=clamp(S.focus-dt*1.1,0,1);
+  }
+  /* 未点亮的路缓慢回落到底线（无惩罚：踏实走过的越多，底线越高） */
+  var floorG=0.42+0.34*S.warm;
+  for(i=0;i<7;i++){
+    r=S.roads[i];
+    if(r.lit){ r.litT+=dt; }
+    else if(i!==S.hold&&r.gaze>floorG){ r.gaze=Math.max(floorG,r.gaze-dt*0.035); }
+    if(r.pulse>0) r.pulse=Math.max(0,r.pulse-dt*0.85);
+  }
+  /* 脚印 */
+  for(i=0;i<7;i++){ if(S.prints[i].on) S.prints[i].t+=dt; }
+
+  /* 暮色 → 星夜 */
+  S.duskT=0.08+0.92*(S.litN/7);
+  S.dusk+=(S.duskT-S.dusk)*Math.min(1,dt*0.55);
+  S.mist=clamp(S.mist+dt*0.010,0.10,1);
+
+  /* 尘 */
+  for(i=0;i<S.motes.length;i++){
+    var m=S.motes[i];
+    m.x+=m.vx*dt*(1+S.gusts.length*0.3);
+    m.y+=m.vy*dt+Math.sin(S.t*0.5+m.ph)*0.00006;
+    if(m.x<-0.02) m.x=1.02; if(m.x>1.02) m.x=-0.02;
+    if(m.y<-0.02) m.y=1.02; if(m.y>1.02) m.y=-0.02;
+  }
+  /* 阵风 */
+  for(i=S.gusts.length-1;i>=0;i--){
+    S.gusts[i].t+=dt*0.7;
+    if(S.gusts[i].t>1) S.gusts.splice(i,1);
+  }
+  /* 涟漪 */
+  for(i=S.rings.length-1;i>=0;i--){
+    S.rings[i].t+=dt*0.9;
+    if(S.rings[i].t>1) S.rings.splice(i,1);
+  }
+  /* 流星（闲置彩蛋：来一次就把闲置归零） */
+  if(!S.meteor&&S.idle>18){
+    S.meteor={x:rnd(0.15,0.85),y:rnd(0.08,0.30),vx:rnd(-0.20,-0.34),vy:rnd(0.06,0.13),t:0};
+    S.idle=0;
+    note(880,1.6,0.026,"sine",0);
+    note(1174.66,1.4,0.018,"sine",0.16);
+  }
+  if(S.meteor){
+    S.meteor.t+=dt*0.55;
+    S.meteor.x+=S.meteor.vx*dt*0.55;
+    S.meteor.y+=S.meteor.vy*dt*0.55;
+    if(S.meteor.t>1) S.meteor=null;
+  }
+  /* 终章：连成北斗 → 指极星 → 脚下的路继续往前 */
+  if(S.finOn){
+    if(S.fin<1){
+      var pv=S.fin;
+      S.fin=clamp(S.fin+dt*0.16,0,1);
+      var s0=Math.floor(pv*7), s1=Math.floor(S.fin*7);
+      if(s1>s0&&s1<=7) note(TONE[Math.min(6,s1-1)]*1.5,2.4,0.035,"sine",0);
+    }else{
+      S.forward=clamp(S.forward+dt*0.10,0,1);
+    }
+  }
+  S.seenN=0;
+  for(i=0;i<7;i++) if(S.roads[i].gaze>0.999||S.roads[i].lit) S.seenN++;
+  if(dimEl) dimEl.style.opacity=String(Math.round((S.focus*0.20+S.dusk*0.10)*100)/100);
+}
+
+/* ================= 光晕精灵 ================= */
+function makeGlow(r){
+  var c=document.createElement("canvas");
+  c.width=c.height=r*2;
+  var x=c.getContext("2d");
+  var gr=x.createRadialGradient(r,r,0,r,r,r);
+  gr.addColorStop(0,"rgba(255,255,255,0.95)");
+  gr.addColorStop(0.28,"rgba(255,255,255,0.34)");
+  gr.addColorStop(1,"rgba(255,255,255,0)");
+  x.fillStyle=gr; x.beginPath(); x.arc(r,r,r,0,6.2832); x.fill();
+  return c;
+}
+function glow(x,y,r,col,a){
+  if(!glowS||!ctx) return;
+  ctx.save();
+  ctx.globalAlpha=clamp(a,0,1);
+  ctx.globalCompositeOperation="lighter";
+  ctx.drawImage(glowS,x-r,y-r,r*2,r*2);
+  ctx.restore();
+}
+
+/* ================= 静态背景（仅档位变化时重绘） ================= */
+function paintBack(g){
+  var d=S.dusk, w=S.warm, ms=S.mist;
+  var key=W+"x"+H+"|"+Math.round(d*22)+"|"+Math.round(w*8)+"|"+Math.round(ms*10);
+  if(bg&&bgKey===key) return;
+  bgKey=key;
+  if(!bg){ bg=document.createElement("canvas"); bgx=bg.getContext("2d"); }
+  bg.width=Math.max(2,Math.floor(W*DPR)); bg.height=Math.max(2,Math.floor(H*DPR));
+  bgx.setTransform(DPR,0,0,DPR,0,0);
+  var x=bgx;
+
+  var skyHi=mixc("#3d4a5e","#0e131b",d);
+  var skyMid=mixc("#6b6a73","#161c26",d);
+  var skyLow=mixc("#b08a6a","#242a33",d);
+  var grd=x.createLinearGradient(0,0,0,g.hz);
+  grd.addColorStop(0,skyHi);
+  grd.addColorStop(0.58,skyMid);
+  grd.addColorStop(1,skyLow);
+  x.fillStyle=grd; x.fillRect(0,0,W,g.hz+1);
+
+  /* 地平线余晖 */
+  var gl=x.createLinearGradient(0,g.hz-H*0.13,0,g.hz+H*0.02);
+  gl.addColorStop(0,"rgba(0,0,0,0)");
+  gl.addColorStop(1,rgba(mixc("#d8a273","#2b3140",d),0.40*(1-d*0.55)));
+  x.fillStyle=gl; x.fillRect(0,g.hz-H*0.13,W,H*0.15);
+
+  /* 远山：两层 */
+  function ridge(yBase,amp,seed,col,al){
+    x.beginPath();
+    x.moveTo(0,g.hz+2);
+    var i,px,py;
+    for(i=0;i<=48;i++){
+      px=W*i/48;
+      py=yBase-amp*(0.55+0.45*Math.sin(i*0.42+seed)*Math.cos(i*0.17+seed*1.7));
+      if(i===0) x.lineTo(px,py); else x.lineTo(px,py);
+    }
+    x.lineTo(W,g.hz+2); x.closePath();
+    x.fillStyle=rgba(col,al); x.fill();
+  }
+  ridge(g.hz-H*0.035,H*0.045,1.2,mixc("#5c6472","#141a24",d),0.55*(1-ms*0.35));
+  ridge(g.hz-H*0.010,H*0.028,3.7,mixc("#464e5c","#0f151e",d),0.72);
+
+  /* 地面 */
+  var gg=x.createLinearGradient(0,g.hz,0,H);
+  gg.addColorStop(0,mixc(mixc("#4a4a49","#1b2028",d),"#5a4b3c",w*0.30));
+  gg.addColorStop(1,mixc(mixc("#2b2b2c","#0c1015",d),"#3a2f26",w*0.34));
+  x.fillStyle=gg; x.fillRect(0,g.hz,W,H-g.hz+1);
+
+  /* 草地颗粒（静态噪点，便宜） */
+  var n,gx,gy,t;
+  x.globalAlpha=0.30;
+  for(n=0;n<420;n++){
+    t=Math.random();
+    gy=g.hz+ (H-g.hz)*t*t;
+    gx=Math.random()*W;
+    x.fillStyle=rgba(mixc("#767a72","#232a30",d),0.10+0.20*t);
+    x.fillRect(gx,gy,1.1+t*1.6,0.9+t*1.2);
+  }
+  x.globalAlpha=1;
+
+  /* 静态星野 */
+  var stn=Math.round(90*d);
+  for(n=0;n<stn;n++){
+    var sx=(Math.sin(n*12.9898)*43758.5453)%1; sx=sx<0?-sx:sx;
+    var sy=(Math.sin(n*78.233)*12345.678)%1; sy=sy<0?-sy:sy;
+    var yy=g.skyTop*0.3+sy*(g.hz-H*0.10);
+    x.fillStyle=rgba("#dfe7ef",(0.10+0.34*((n%7)/7))*d);
+    x.fillRect(sx*W,yy,1.2,1.2);
+  }
+
+  /* 雾带 */
+  var mg=x.createLinearGradient(0,g.hz-H*0.06,0,g.hz+H*0.10);
+  mg.addColorStop(0,"rgba(0,0,0,0)");
+  mg.addColorStop(0.42,rgba(mixc("#cfd6d8","#5c6672",d),0.26*ms));
+  mg.addColorStop(1,"rgba(0,0,0,0)");
+  x.fillStyle=mg; x.fillRect(0,g.hz-H*0.06,W,H*0.16);
+}
+
+/* ================= 景象剪影（零文字 · 只给形） ================= */
+function drawScene(x0,y0,s,kind,a,col){
+  if(a<=0.004) return;
+  var x=ctx;
+  x.save();
+  x.globalAlpha=a;
+  x.strokeStyle=col; x.fillStyle=col;
+  x.lineWidth=Math.max(1,s*0.055); x.lineCap="round"; x.lineJoin="round";
+  if(kind==="sail"){
+    x.beginPath(); x.moveTo(x0-s*0.85,y0); x.lineTo(x0+s*0.85,y0); x.stroke();
+    x.beginPath(); x.moveTo(x0,y0-s*0.05); x.lineTo(x0,y0-s*0.80);
+    x.lineTo(x0+s*0.42,y0-s*0.08); x.closePath(); x.fill();
+  }else if(kind==="bridge"){
+    x.beginPath(); x.moveTo(x0-s*0.85,y0); x.quadraticCurveTo(x0,y0-s*0.62,x0+s*0.85,y0); x.stroke();
+    x.beginPath(); x.moveTo(x0-s*0.55,y0); x.lineTo(x0-s*0.55,y0-s*0.30); x.stroke();
+    x.beginPath(); x.moveTo(x0+s*0.55,y0); x.lineTo(x0+s*0.55,y0-s*0.30); x.stroke();
+  }else if(kind==="window"){
+    x.beginPath(); x.rect(x0-s*0.52,y0-s*0.72,s*1.04,s*0.72); x.stroke();
+    x.beginPath(); x.moveTo(x0-s*0.62,y0-s*0.72); x.lineTo(x0,y0-s*1.10); x.lineTo(x0+s*0.62,y0-s*0.72); x.stroke();
+    x.globalAlpha=a*1.5;
+    x.fillRect(x0-s*0.18,y0-s*0.52,s*0.36,s*0.32);
+  }else if(kind==="tree"){
+    x.beginPath(); x.moveTo(x0,y0); x.lineTo(x0,y0-s*0.42); x.stroke();
+    x.beginPath(); x.arc(x0,y0-s*0.72,s*0.42,0,6.2832); x.fill();
+  }else if(kind==="two"){
+    x.beginPath(); x.arc(x0-s*0.22,y0-s*0.66,s*0.14,0,6.2832); x.fill();
+    x.beginPath(); x.moveTo(x0-s*0.22,y0-s*0.50); x.lineTo(x0-s*0.22,y0); x.stroke();
+    x.beginPath(); x.arc(x0+s*0.22,y0-s*0.60,s*0.13,0,6.2832); x.fill();
+    x.beginPath(); x.moveTo(x0+s*0.22,y0-s*0.45); x.lineTo(x0+s*0.22,y0); x.stroke();
+  }else if(kind==="birds"){
+    var k,bx,by;
+    for(k=0;k<5;k++){
+      bx=x0+(k-2)*s*0.34; by=y0-s*0.55-Math.abs(k-2)*s*0.16;
+      x.beginPath();
+      x.moveTo(bx-s*0.14,by); x.quadraticCurveTo(bx,by-s*0.11,bx+s*0.14,by);
+      x.stroke();
+    }
+  }else if(kind==="tower"){
+    x.beginPath(); x.moveTo(x0-s*0.24,y0); x.lineTo(x0-s*0.14,y0-s*0.86);
+    x.lineTo(x0+s*0.14,y0-s*0.86); x.lineTo(x0+s*0.24,y0); x.closePath(); x.fill();
+    x.globalAlpha=a*1.6;
+    x.beginPath(); x.arc(x0,y0-s*0.98,s*0.10,0,6.2832); x.fill();
+  }
+  x.restore();
+}
+
+/* ================= 绘制 ================= */
+function draw(){
+  if(!ctx||!S) return;
+  var g=geo(),i,k,r,p;
+  paintBack(g);
+  ctx.drawImage(bg,0,0,W,H);                 /* 不透明背景承担清屏 */
+
+  var d=S.dusk;
+  var roadCol=mixc("#b6a893","#7c8492",d*0.55);
+  var lampCol="#f2cd94";
+
+  /* --- 七条岔路 --- */
+  for(i=0;i<7;i++){
+    r=S.roads[i]; p=g.roads[i].pts;
+    var base=0.10+0.13*r.gaze+0.16*r.lit;
+    ctx.save();
+    ctx.lineCap="round";
+    for(k=0;k<16;k++){
+      var tt=k/16;
+      ctx.beginPath();
+      ctx.moveTo(p[k].x,p[k].y); ctx.lineTo(p[k+1].x,p[k+1].y);
+      ctx.lineWidth=lerp(g.wNear,g.wFar,tt);
+      ctx.strokeStyle=rgba(roadCol,base*(1-tt*0.45)*(1-S.mist*0.30));
+      ctx.stroke();
+    }
+    /* 望过去的光沿路推进 */
+    var gz=r.gaze;
+    if(gz>0.002){
+      var lim=gz*16;
+      for(k=0;k<16;k++){
+        if(k>lim) break;
+        var t2=k/16;
+        var f=clamp(lim-k,0,1);
+        ctx.beginPath();
+        ctx.moveTo(p[k].x,p[k].y);
+        ctx.lineTo(lerp(p[k].x,p[k+1].x,f),lerp(p[k].y,p[k+1].y,f));
+        ctx.lineWidth=lerp(g.wNear,g.wFar,t2)*0.72;
+        ctx.strokeStyle=rgba(mixc("#e8d6b4",lampCol,r.lit?0.5:0.2),(0.20+0.42*gz+0.22*r.pulse)*(1-t2*0.35));
+        ctx.stroke();
+      }
+      /* 光头 */
+      var hi=clamp(Math.floor(lim),0,15);
+      var hf=clamp(lim-hi,0,1);
+      var hx=lerp(p[hi].x,p[hi+1].x,hf), hy=lerp(p[hi].y,p[hi+1].y,hf);
+      if(!r.lit) glow(hx,hy,g.mn*0.035,lampCol,0.30+0.30*Math.sin(S.t*3)*0.3+0.25*gz);
+    }
+    ctx.restore();
+
+    /* 尽头远灯 */
+    var la=r.lit?(0.85+0.15*Math.sin(S.t*1.4+i)):(0.10+0.30*r.gaze);
+    glow(g.roads[i].ex,g.roads[i].ey-g.mn*0.012,g.mn*(0.030+0.026*r.lit),lampCol,la*0.85*(1-S.mist*0.25));
+    ctx.beginPath();
+    ctx.arc(g.roads[i].ex,g.roads[i].ey-g.mn*0.012,g.mn*0.0052*(0.7+0.6*r.lit),0,6.2832);
+    ctx.fillStyle=rgba(lampCol,0.35+0.6*r.lit);
+    ctx.fill();
+
+    /* 那条路上会有的景象 */
+    var sa=ease((r.gaze-0.42)/0.42)*(0.34+0.26*r.lit)*(1-S.mist*0.42);
+    drawScene(g.roads[i].ex,g.roads[i].ey-g.mn*0.020,g.mn*0.058,SCENE[i],sa,
+              rgba(mixc("#e6dcc9","#c9d3dc",d),1));
+  }
+
+  /* --- 脚下的路（你走过来的） --- */
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(g.fx-g.mn*0.052,H+2);
+  ctx.lineTo(g.fx+g.mn*0.052,H+2);
+  ctx.lineTo(g.fx+g.mn*0.016,g.fy);
+  ctx.lineTo(g.fx-g.mn*0.016,g.fy);
+  ctx.closePath();
+  ctx.fillStyle=rgba(mixc(roadCol,"#d8b98e",S.warm*0.45),0.13+0.10*S.warm);
+  ctx.fill();
+  ctx.restore();
+
+  for(i=0;i<7;i++){
+    var fp=g.prints[i], st=S.prints[i];
+    var pa=st.on?clamp(0.25+0.62*ease(st.t*1.6),0,0.95):0.11;
+    ctx.save();
+    ctx.translate(fp.x,fp.y); ctx.rotate(fp.rot);
+    ctx.beginPath();
+    ctx.ellipse(0,0,fp.s*0.42,fp.s*0.72,0,0,6.2832);
+    ctx.fillStyle=rgba(st.on?"#e7c79b":"#9aa0a4",pa*(st.on?1:0.7));
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(0,-fp.s*0.86,fp.s*0.26,fp.s*0.24,0,0,6.2832);
+    ctx.fillStyle=rgba(st.on?"#e7c79b":"#9aa0a4",pa*0.8);
+    ctx.fill();
+    ctx.restore();
+    if(st.on&&st.t<1.6) glow(fp.x,fp.y,fp.s*2.4,"#e7c79b",(1-st.t/1.6)*0.34);
+  }
+
+  /* --- 终章：脚下的路继续往前 --- */
+  if(S.forward>0.001){
+    var fw=ease(S.forward);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(g.fx-g.mn*0.016,g.fy);
+    ctx.lineTo(g.fx+g.mn*0.016,g.fy);
+    ctx.lineTo(g.fx+g.mn*0.004,lerp(g.fy,g.hz-g.mn*0.006,fw));
+    ctx.lineTo(g.fx-g.mn*0.004,lerp(g.fy,g.hz-g.mn*0.006,fw));
+    ctx.closePath();
+    ctx.fillStyle=rgba("#f0dcb6",0.10+0.16*fw);
+    ctx.fill();
+    ctx.restore();
+    glow(g.fx,lerp(g.fy,g.hz-g.mn*0.006,fw),g.mn*0.032,"#f0dcb6",0.30*fw);
+  }
+
+  /* --- 北斗七星 --- */
+  for(i=0;i<7;i++){
+    var sp=g.sp[i], lit=S.roads[i].lit;
+    var tw=0.5+0.5*Math.sin(S.t*(1.1+i*0.17)+i);
+    var sa2=(lit?(0.62+0.32*tw):(0.06+0.10*tw))*(0.35+0.65*d);
+    glow(sp.x,sp.y,g.mn*(lit?0.036:0.018)*sp.m,"#eaf1f7",sa2*0.8);
+    ctx.beginPath();
+    ctx.arc(sp.x,sp.y,g.mn*0.0042*sp.m*(lit?1.35:0.9),0,6.2832);
+    ctx.fillStyle=rgba("#f2f7fb",clamp(sa2*1.2,0,1));
+    ctx.fill();
+  }
+  /* 连线（终章渐次画出） */
+  if(S.fin>0.001){
+    ctx.save();
+    ctx.lineCap="round";
+    for(i=0;i<LINK.length;i++){
+      var prog=clamp(S.fin*7-i,0,1);
+      if(prog<=0) break;
+      var a1=g.sp[LINK[i][0]], b1=g.sp[LINK[i][1]];
+      ctx.beginPath();
+      ctx.moveTo(a1.x,a1.y);
+      ctx.lineTo(lerp(a1.x,b1.x,ease(prog)),lerp(a1.y,b1.y,ease(prog)));
+      ctx.lineWidth=Math.max(1,g.mn*0.0016);
+      ctx.strokeStyle=rgba("#cfe0ee",0.30*prog);
+      ctx.stroke();
+    }
+    ctx.restore();
+    /* 指极星 */
+    if(S.fin>0.90){
+      var pa2=ease((S.fin-0.90)/0.10);
+      ctx.save();
+      ctx.setLineDash([2,7]);
+      ctx.beginPath();
+      ctx.moveTo(g.sp[6].x,g.sp[6].y);
+      ctx.lineTo(lerp(g.sp[6].x,g.pol.x,pa2),lerp(g.sp[6].y,g.pol.y,pa2));
+      ctx.lineWidth=1; ctx.strokeStyle=rgba("#bdd2e4",0.16*pa2);
+      ctx.stroke();
+      ctx.restore();
+      glow(g.pol.x,g.pol.y,g.mn*0.050,"#ffffff",0.40*pa2);
+      ctx.beginPath();
+      ctx.arc(g.pol.x,g.pol.y,g.mn*0.0055,0,6.2832);
+      ctx.fillStyle=rgba("#ffffff",0.86*pa2); ctx.fill();
+    }
+  }
+
+  /* --- 尘 --- */
+  ctx.save();
+  for(i=0;i<S.motes.length;i++){
+    var mo=S.motes[i];
+    var ya=mo.y*H;
+    ctx.beginPath();
+    ctx.arc(mo.x*W,ya,mo.r,0,6.2832);
+    ctx.fillStyle=rgba(ya<g.hz?"#dfe8f0":"#e3d6bd",mo.a*(0.30+0.45*Math.abs(Math.sin(S.t*0.6+mo.ph)))*(0.5+0.5*S.warm*0.6));
+    ctx.fill();
+  }
+  ctx.restore();
+
+  /* --- 阵风：一道很淡的横掠 --- */
+  for(i=0;i<S.gusts.length;i++){
+    var gu=S.gusts[i], ga=Math.sin(gu.t*3.1416)*0.16;
+    if(ga<=0.002) continue;
+    ctx.save();
+    ctx.strokeStyle=rgba("#dbe4ec",ga);
+    ctx.lineWidth=1.1;
+    for(k=0;k<3;k++){
+      var yy2=gu.y*H+(k-1)*g.mn*0.022;
+      var x1=gu.x*W+gu.dir*g.mn*(0.05+gu.t*0.55);
+      ctx.beginPath();
+      ctx.moveTo(x1,yy2);
+      ctx.quadraticCurveTo(x1+gu.dir*g.mn*0.10,yy2-g.mn*0.012,x1+gu.dir*g.mn*0.20,yy2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /* --- 涟漪 --- */
+  for(i=0;i<S.rings.length;i++){
+    var rg=S.rings[i], ra=(1-rg.t)*0.30;
+    ctx.beginPath();
+    ctx.arc(rg.x*W,rg.y*H,rg.r0*(0.4+rg.t*1.7),0,6.2832);
+    ctx.strokeStyle=rgba(rg.c,ra);
+    ctx.lineWidth=1.1;
+    ctx.stroke();
+  }
+
+  /* --- 流星 --- */
+  if(S.meteor){
+    var me=S.meteor, ma=Math.sin(me.t*3.1416)*0.85;
+    var ex2=me.x*W, ey2=me.y*H;
+    var tx=ex2-me.vx*W*0.16, ty=ey2-me.vy*H*0.16;
+    var lg=ctx.createLinearGradient(ex2,ey2,tx,ty);
+    lg.addColorStop(0,rgba("#ffffff",0.72*ma));
+    lg.addColorStop(1,"rgba(255,255,255,0)");
+    ctx.save();
+    ctx.strokeStyle=lg; ctx.lineWidth=1.6; ctx.lineCap="round";
+    ctx.beginPath(); ctx.moveTo(ex2,ey2); ctx.lineTo(tx,ty); ctx.stroke();
+    ctx.restore();
+    glow(ex2,ey2,g.mn*0.020,"#ffffff",0.44*ma);
+  }
+}
+
+/* ================= 输入 ================= */
+function onDown(x,y){
+  if(!S) return;
+  var now=(typeof performance!=="undefined"&&performance.now)?performance.now():Date.now();
+  if(now-lastDownT<70) return;          /* 防单击变双击 */
+  lastDownT=now;
+  downX=x; downY=y; dragging=false; mx=x; my=y;
+  S.idle=0;
+  var g=geo();
+  if(y>g.prints[6].y-g.mn*0.022){        /* 脚下的路：点亮一枚脚印 */
+    stepPrint(x,y,g);
+    return;
+  }
+  var ri=hitRoad(x,y,g);
+  if(ri>=0){ startGaze(ri); return; }
+  gust(x,y,g);                           /* 空处：起一阵风，雾薄一点 */
+}
+function onMove(x,y){
+  mx=x; my=y;
+  if(Math.abs(x-downX)>8||Math.abs(y-downY)>8) dragging=true;
+}
+function onUp(){
+  endGaze();
+}
+
+/* ================= 尺寸 ================= */
+function resize(){
+  W=Math.max(2,window.innerWidth||320);
+  H=Math.max(2,window.innerHeight||480);
+  DPR=Math.min(2,(window.devicePixelRatio||1));
+  if(cv){
+    cv.width=Math.max(2,Math.floor(W*DPR));
+    cv.height=Math.max(2,Math.floor(H*DPR));
+    cv.style.width=W+"px"; cv.style.height=H+"px";
+    if(ctx) ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  bgKey="";
+  glowR=Math.max(24,Math.floor(Math.min(W,H)*0.10));
+  glowS=makeGlow(glowR);
+}
+
+/* ================= 主循环 ================= */
+function frame(ts){
+  rafId=requestAnimationFrame(frame);
+  if(!lastT) lastT=ts;
+  var dt=(ts-lastT)/1000; lastT=ts;
+  if(dt>0.05) dt=0.05;
+  update(dt);
+  draw();
+}
+
+/* ================= 启动 ================= */
+function boot(){
+  cv=document.getElementById("cv");
+  ctx=cv.getContext("2d");
+  vigEl=document.getElementById("vig");
+  dimEl=document.getElementById("dim");
+  S=newState();
+  resize();
+  window.addEventListener("resize",resize);
+  window.addEventListener("orientationchange",resize);
+
+  cv.addEventListener("pointerdown",function(e){ e.preventDefault(); onDown(e.clientX,e.clientY); },{passive:false});
+  window.addEventListener("pointermove",function(e){ onMove(e.clientX,e.clientY); },{passive:true});
+  window.addEventListener("pointerup",function(){ onUp(); },{passive:true});
+  window.addEventListener("pointercancel",function(){ endGaze(); },{passive:true});
+
+  var sb=document.getElementById("snd");
+  if(sb) sb.addEventListener("pointerdown",function(e){
+    e.stopPropagation();
+    sndOn=!sndOn;
+    sb.textContent=sndOn?"♪":"·";
+    sb.style.opacity=sndOn?"1":"0.45";
+    if(sndOn){ initAudio(); note(PENTA[0],1.2,0.05,"sine",0); }
+  },{passive:false});
+
+  var mask=document.getElementById("mask"), bs=document.getElementById("bStart");
+  function go(){
+    if(started) return;
+    initAudio();
+    if(AC&&AC.state==="suspended"){ try{AC.resume();}catch(e){} }
+    started=true;
+    if(mask){
+      mask.style.opacity="0";
+      mask.style.pointerEvents="none";     /* 淡出期间不再吃 pointerdown */
+      setTimeout(function(){ if(mask&&mask.parentNode) mask.parentNode.removeChild(mask); },1200);
+    }
+    note(PENTA[0],3.0,0.055,"sine",0);
+    note(PENTA[2],3.4,0.032,"sine",0.4);
+  }
+  if(bs) bs.addEventListener("pointerdown",function(e){ e.preventDefault(); e.stopPropagation(); go(); },{passive:false});
+  if(mask) mask.addEventListener("pointerdown",function(){ go(); },{passive:true});
+
+  rafId=requestAnimationFrame(frame);
+}
+
+/* ================= 测试钩子 ================= */
+var G={
+  get S(){return S;},
+  get W(){return W;},
+  get H(){return H;},
+  geo:function(){return geo();},
+  update:function(dt){update(dt);},
+  draw:function(){draw();},
+  resize:function(){resize();},
+  down:function(x,y){onDown(x,y);},
+  move:function(x,y){onMove(x,y);},
+  up:function(){onUp();},
+  hitRoad:function(x,y){return hitRoad(x,y,geo());},
+  setDown:function(t){lastDownT=t;}
+};
+if(typeof globalThis!=="undefined") globalThis.__G=G;
+if(typeof window!=="undefined") window.__G=G;
+
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot);
+else boot();
+</script>
+</body>
+</html>

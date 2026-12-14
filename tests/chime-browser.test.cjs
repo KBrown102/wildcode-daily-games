@@ -1,0 +1,181 @@
+// 452 归位 · Chime Return · 真浏览器 CDP 冒烟
+// 覆盖：开局遮罩真点进去 / 真实拖拽真归位得分 / 同色成信 / 静音联动 BGM /
+//       ?auto 遮罩隐藏且画面有物件 / 全程零控制台异常
+'use strict';
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const PAGE = 'file:///' + path.join(ROOT, '452-chime-return', 'index.html').replace(/\\/g, '/');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function findChrome() {
+  if (process.env.CHROME_EXE && fs.existsSync(process.env.CHROME_EXE)) return process.env.CHROME_EXE;
+  const base = path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright');
+  if (!fs.existsSync(base)) return null;
+  const dirs = fs.readdirSync(base).filter(d => d.startsWith('chromium_headless_shell-')).sort().reverse();
+  for (const d of dirs) for (const sub of fs.readdirSync(path.join(base, d))) {
+    const exe = path.join(base, d, sub, 'chrome-headless-shell.exe');
+    if (fs.existsSync(exe)) return exe;
+  }
+  return null;
+}
+class CDP {
+  constructor(ws) {
+    this.ws = ws; this.id = 0; this.pending = new Map(); this.events = [];
+    ws.addEventListener('message', ev => {
+      const m = JSON.parse(ev.data);
+      if (m.id && this.pending.has(m.id)) {
+        const { res, rej } = this.pending.get(m.id);
+        this.pending.delete(m.id);
+        m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result);
+      } else if (m.method) this.events.push(m);
+    });
+  }
+  send(method, params) { return this._raw({ method, params: params || {} }); }
+  sendTo(sessionId, method, params) { return this._raw({ method, params: params || {}, sessionId }); }
+  _raw(msg) {
+    const id = ++this.id;
+    return new Promise((res, rej) => {
+      this.pending.set(id, { res, rej });
+      this.ws.send(JSON.stringify(Object.assign({ id }, msg)));
+      setTimeout(() => { if (this.pending.has(id)) { this.pending.delete(id); rej(new Error('timeout ' + msg.method)); } }, 20000);
+    });
+  }
+}
+let PASS = 0, FAIL = 0;
+function ok(name, cond, detail) {
+  if (cond) { PASS++; console.log('  ✓ ' + name + (detail ? '  ' + detail : '')); }
+  else { FAIL++; console.log('  ✗ ' + name + (detail ? '  →  ' + detail : '')); }
+}
+
+(async () => {
+  const exe = findChrome();
+  if (!exe) { console.error('找不到 chrome-headless-shell'); process.exit(2); }
+  const port = 9600 + Math.floor(Math.random() * 300);
+  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=' + port,
+    '--user-data-dir=' + path.join(os.tmpdir(), 'cdp-chime-' + port),
+    '--hide-scrollbars', '--allow-file-access-from-files', '--disable-gpu',
+    '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check',
+    '--window-size=720,960'], { stdio: 'ignore' });
+  let wsUrl = null;
+  for (let i = 0; i < 60; i++) {
+    try { const v = await (await fetch('http://127.0.0.1:' + port + '/json/version')).json();
+      if (v.webSocketDebuggerUrl) { wsUrl = v.webSocketDebuggerUrl; break; } } catch (e) { await sleep(150); }
+  }
+  if (!wsUrl) { console.error('CDP 连不上'); proc.kill(); process.exit(2); }
+  const ws = new WebSocket(wsUrl);
+  await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
+  const cdp = new CDP(ws);
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  const S = (m, p) => cdp.sendTo(sessionId, m, p);
+  const ev = async expr => {
+    const r = await S('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error('eval: ' + (r.exceptionDetails.text || '') + ' :: ' + expr.slice(0, 100));
+    return r.result.value;
+  };
+  const mouse = async (type, x, y) =>
+    S('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1, buttons: type === 'mousePressed' ? 1 : 0 });
+  const drag = async (x1, y1, x2, y2) => {
+    await mouse('mouseMoved', x1, y1);
+    await mouse('mousePressed', x1, y1);
+    const N = 12;
+    for (let i = 1; i <= N; i++) {
+      await mouse('mouseMoved', x1 + (x2 - x1) * i / N, y1 + (y2 - y1) * i / N);
+      await sleep(12);
+    }
+    await mouse('mouseReleased', x2, y2);
+    await sleep(120);
+  };
+
+  await S('Page.enable'); await S('Runtime.enable'); await S('Log.enable');
+  await S('Emulation.setDeviceMetricsOverride', { width: 720, height: 960, deviceScaleFactor: 1, mobile: false });
+  await S('Page.navigate', { url: PAGE });
+  await sleep(2200);
+
+  /* 1. 加载与零异常基线 */
+  ok('页面加载、测试钩子就绪', await ev('!!window.__chime'));
+  ok('canvas 有真实尺寸', await ev('(()=>{const c=document.getElementById("cv");return c.width>300&&c.height>500})()'));
+
+  /* 2. 真点击开始按钮 → 遮罩真的收掉 */
+  const btn = await ev('(()=>{const e=document.getElementById("btnStart");const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  await mouse('mouseMoved', btn.x, btn.y);
+  await mouse('mousePressed', btn.x, btn.y);
+  await mouse('mouseReleased', btn.x, btn.y);
+  await sleep(400);
+  ok('点击「开始」后遮罩收掉', await ev('document.getElementById("ovStart").style.display==="none"'));
+  ok('进入对局 mode=play', await ev('window.__chime.st.mode==="play"'));
+  ok('HUD 可见', await ev('document.getElementById("hud").classList.contains("on")'));
+
+  /* 3. 真实拖拽归位 → 得分 > 0 */
+  // 找一个 tray 物件，拿到它的屏幕坐标和目标音格屏幕坐标
+  const coords = await ev(`(()=>{
+    const api=window.__chime,st=api.st;
+    const it=st.items.find(x=>x.state==='tray');
+    if(!it) return null;
+    const cv=document.getElementById('cv'),r=cv.getBoundingClientRect();
+    // 逻辑→屏幕：与游戏 toLogic 逆运算
+    const S=Math.min(r.width/720,r.height/960);
+    const OX=r.x+(r.width-720*S)/2, OY=r.y+(r.height-960*S)/2;
+    return {
+      fx:OX+it.x*S, fy:OY+it.y*S,
+      tx:OX+api.bowlX(it.color)*S, ty:OY+726*S,
+      color:it.color
+    };
+  })()`);
+  ok('找到可拖物件与音格坐标', !!coords);
+  if (coords) {
+    const before = await ev('window.__chime.st.score');
+    await drag(coords.fx, coords.fy, coords.tx, coords.ty);
+    const after = await ev('window.__chime.st.score');
+    ok('真实拖拽后得分 > 0', after > before, before + '→' + after);
+    const combo = await ev('window.__chime.st.combo');
+    ok('连奏累计 >=1', combo >= 1, 'combo=' + combo);
+  }
+
+  /* 4. 静音按钮联动（右上，逻辑 690,33 → 屏幕按比例） */
+  await ev('window.BGM && BGM.play && BGM.play("heal",{volume:0.45})');
+  const mutePos = await ev('(()=>{const r=document.getElementById("btnMute").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  await mouse('mouseMoved', mutePos.x, mutePos.y);
+  await mouse('mousePressed', mutePos.x, mutePos.y);
+  await mouse('mouseReleased', mutePos.x, mutePos.y);
+  await sleep(300);
+  ok('静音按钮切图标', await ev('document.getElementById("btnMute").textContent') === '🔇');
+  ok('BGM muted 联动', await ev('window.BGM ? BGM.isMuted() === true : true'));
+  await mouse('mousePressed', mutePos.x, mutePos.y);
+  await mouse('mouseReleased', mutePos.x, mutePos.y);
+  await sleep(300);
+  ok('取消静音恢复', await ev('window.BGM ? BGM.isMuted() === false : true'));
+
+  /* 5. ?auto=1 遮罩隐藏、直接开局、画面有物件 */
+  const { targetId: t2 } = await cdp.send('Target.createTarget', { url: PAGE + '?auto=1' });
+  const { sessionId: s2 } = await cdp.send('Target.attachToTarget', { targetId: t2, flatten: true });
+  await sleep(2500);
+  const autoOk = await cdp.sendTo(s2, 'Runtime.evaluate', {
+    expression: 'document.documentElement.classList.contains("autoshot") && getComputedStyle(document.getElementById("ovStart")).display==="none" && window.__chime.st.mode==="play"',
+    returnByValue: true
+  });
+  ok('?auto=1 遮罩隐藏、直接开局', autoOk.result.value === true);
+  const autoItems = await cdp.sendTo(s2, 'Runtime.evaluate', {
+    expression: 'window.__chime.st.items.length', returnByValue: true
+  });
+  ok('auto 画面有物件可截', autoItems.result.value > 0, 'items=' + autoItems.result.value);
+  await cdp.send('Target.closeTarget', { targetId: t2 });
+
+  /* 6. 全程零异常 */
+  const errs = [];
+  for (const e of cdp.events) {
+    if (e.method === 'Runtime.exceptionThrown') errs.push((e.params.exceptionDetails.exception && e.params.exceptionDetails.exception.description) || e.params.exceptionDetails.text);
+    if (e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error') errs.push(JSON.stringify(e.params.args).slice(0, 200));
+    if (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') errs.push(e.params.entry.text);
+  }
+  ok('全程零控制台异常', errs.length === 0, errs.slice(0, 2).join(' | '));
+
+  console.log('\n结果: ' + PASS + ' 通过 / ' + FAIL + ' 失败');
+  proc.kill();
+  ws.close();
+  if (FAIL > 0) process.exit(1);
+})().catch(e => { console.error(e); process.exit(2); });

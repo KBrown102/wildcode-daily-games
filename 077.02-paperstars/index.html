@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>瓶中星 · 许过的愿都还在</title>
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0c0a10;
+ font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#e9e2dc;
+ -webkit-tap-highlight-color:transparent;}
+#cv{display:block;width:100vw;height:100vh;touch-action:none;}
+.btn{position:fixed;right:calc(14px + env(safe-area-inset-right));width:40px;height:40px;border-radius:50%;
+ border:1px solid rgba(233,226,220,.20);background:rgba(20,15,25,.5);color:#e9e2dc;font-size:17px;
+ line-height:38px;text-align:center;cursor:pointer;user-select:none;z-index:5;opacity:.8;padding:0;}
+#snd{top:calc(14px + env(safe-area-inset-top));}
+#rst{top:calc(62px + env(safe-area-inset-top));}
+.btn:active{transform:scale(.92);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<button class="btn" id="snd">&#9834;</button>
+<button class="btn" id="rst">&#8634;</button>
+<script>
+"use strict";
+(function(){
+var cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+var DPR=1,W=0,H=0,cx=0,cy=0;
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function C(r,g,b,a){r=clamp(r|0,0,255);g=clamp(g|0,0,255);b=clamp(b|0,0,255);
+ a=(a===undefined?1:a); if(a!==a)a=1; a=clamp(a,0,1);
+ return 'rgba('+r+','+g+','+b+','+a+')';}
+
+/* 八色齐套 · 星纸母题（每色藏一句小愿望） */
+var PAL=[
+ {rgb:[255,160,80], name:'暖橘', wish:'想被记住，哪怕只是某个夏天的下午'},
+ {rgb:[140,100,200],name:'靛紫', wish:'下次见面，我能自然一点'},
+ {rgb:[250,220,80], name:'明黄', wish:'想再见一次那年的操场'},
+ {rgb:[240,150,170],name:'蜜粉', wish:'你喜欢的人，也喜欢你'},
+ {rgb:[120,200,140],name:'嫩绿', wish:'想发芽，想长大，想被看见'},
+ {rgb:[245,130,135],name:'桃红', wish:'妈妈少操一点心'},
+ {rgb:[110,165,210],name:'天蓝', wish:'有一天，敢把喜欢说出口'},
+ {rgb:[230,228,222],name:'月白', wish:'今晚睡个好觉'}
+];
+var SCALE=[261.63,293.66,329.63,392.00,440.00,523.25,659.25,783.99];
+var CAPACITY=64;
+var VW=100, VH=150, RV=5.8;   /* 瓶内虚拟坐标系：星坐标与像素解耦（铁律16） */
+
+/* ---- WebAudio ---- */
+var Audio_={ctx:null,on:true,master:null,nb:null,
+ init:function(){ if(this.ctx)return; try{
+   var AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+   this.ctx=new AC(); this.master=this.ctx.createGain(); this.master.gain.value=0.45;
+   this.master.connect(this.ctx.destination);
+   var len=Math.floor(this.ctx.sampleRate*0.5);
+   var b=this.ctx.createBuffer(1,len,this.ctx.sampleRate), d=b.getChannelData(0);
+   for(var i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2);
+   this.nb=b;
+ }catch(e){} },
+ note:function(f,dur,type,vol){ if(!this.on||!this.ctx)return; try{
+   var o=this.ctx.createOscillator(),g=this.ctx.createGain(),t=this.ctx.currentTime;
+   o.type=type||'sine'; o.frequency.value=f; g.gain.setValueAtTime(0.0001,t);
+   g.gain.linearRampToValueAtTime(vol||0.14,t+0.012);
+   g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+   o.connect(g); g.connect(this.master); o.start(t); o.stop(t+(dur||0.5)+0.02);
+ }catch(e){} },
+ fold:function(){ if(!this.on||!this.ctx||!this.nb)return; try{
+   var s=this.ctx.createBufferSource(),bp=this.ctx.createBiquadFilter(),g=this.ctx.createGain(),t=this.ctx.currentTime;
+   s.buffer=this.nb; bp.type='bandpass'; bp.frequency.value=2400; bp.Q.value=1.5;
+   g.gain.setValueAtTime(0.10,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);
+   s.connect(bp); bp.connect(g); g.connect(this.master); s.start(t); s.stop(t+0.20);
+ }catch(e){} },
+ ding:function(){ this.note(880,0.55,'sine',0.13); this.note(1320,0.38,'sine',0.05); },
+ thud:function(){ if(!this.on||!this.ctx||!this.nb)return; try{
+   var s=this.ctx.createBufferSource(),lp=this.ctx.createBiquadFilter(),g=this.ctx.createGain(),t=this.ctx.currentTime;
+   s.buffer=this.nb; lp.type='lowpass'; lp.frequency.value=300;
+   g.gain.setValueAtTime(0.16,t); g.gain.exponentialRampToValueAtTime(0.0001,t+0.35);
+   s.connect(lp); lp.connect(g); g.connect(this.master); s.start(t); s.stop(t+0.38);
+ }catch(e){} }
+};
+
+/* ---- 状态 ---- */
+function newState(){ return {
+ started:false, t:0, lastPD:0,
+ stars:[], sill:[], folding:null,
+ idle:0, breeze:null,
+ hint:0, reveal:null, revT:0,
+ bottleFull:false, fullHint:0, f8:0, f32:0,
+ sparks:[], soundOn:true
+};}
+var S=newState();
+var strips=[];
+var bx=0,by=0,bw=0,bh=0,sillY=0,trayTop=0;
+
+function layout(){
+ var ow=W, oh=H;
+ W=window.innerWidth||900; H=window.innerHeight||600;
+ DPR=Math.min(2,window.devicePixelRatio||1);
+ cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+ cv.style.width=W+'px'; cv.style.height=H+'px';
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+ cx=W/2; cy=H/2;
+ var mn=Math.min(W,H);
+ sillY=Math.max(96,H*0.26);
+ var trayH=Math.max(78,H*0.15); trayTop=H-trayH;
+ var top=sillY+Math.max(22,H*0.045), bot=trayTop-Math.max(14,H*0.028);
+ var avail=Math.max(140,bot-top);
+ bh=Math.min(avail,mn*0.62);
+ bw=Math.min(W*0.40,bh*0.62);
+ bx=cx-bw/2; by=top+(avail-bh)/2;
+ strips=[];
+ var n=PAL.length, perRow=(W<560)?4:8, rows=Math.ceil(n/perRow);
+ var sw=Math.max(24,Math.min(48,(W-36)/perRow-10));
+ var gapX=sw+Math.min(24,W*0.036);
+ for(var i=0;i<n;i++){
+  var ri=Math.floor(i/perRow), ci=i%perRow, cnt=Math.min(perRow,n-ri*perRow);
+  var sx=cx-(cnt-1)*gapX/2+ci*gapX;
+  var sy=trayTop+trayH*(rows>1?(0.28+ri*0.42):0.50);
+  strips.push({x:sx,y:sy,color:i,r:sw/2,h:7});
+ }
+ /* 铁律16：像素态数据按比例重算 */
+ if(ow&&oh&&(ow!==W||oh!==H)){
+  var rx=W/ow, ry=H/oh, k;
+  for(k=0;k<S.sparks.length;k++){S.sparks[k].x*=rx;S.sparks[k].y*=ry;}
+  if(S.folding){S.folding.x*=rx;S.folding.y*=ry;}
+  if(S.breeze){S.breeze.x*=rx;S.breeze.y=sillY+(H-sillY)*0.28;}
+ }
+}
+function bpx(nx){return bx+nx/VW*bw;}
+function bpy(ny){return by+ny/VH*bh;}
+function brad(){return bw/VW*RV;}
+
+/* ---- 输入 ---- */
+function now(){return (window.performance&&performance.now)?performance.now():Date.now();}
+function pt(e){var r=cv.getBoundingClientRect();var t=(e&&e.touches&&e.touches[0])?e.touches[0]:e;
+ return {x:t.clientX-r.left,y:t.clientY-r.top};}
+function hitStrip(p){for(var i=0;i<strips.length;i++){var w=strips[i];
+ if(Math.abs(p.x-w.x)<=w.r+9&&Math.abs(p.y-w.y)<=w.h+13)return w;}return null;}
+function hitStar(p){var r=Math.max(9,brad()*1.5);
+ for(var i=S.stars.length-1;i>=0;i--){var s=S.stars[i];
+  if(Math.hypot(bpx(s.nx)-p.x,bpy(s.ny)-p.y)<=r)return s;}return null;}
+function inNeck(p){return p.x>=bx-10&&p.x<=bx+bw+10&&p.y>=by-20&&p.y<=by+bh*0.24;}
+
+function onDown(e){ if(e&&e.preventDefault)e.preventDefault();
+ var t=now(); if(t-S.lastPD<70)return; S.lastPD=t;   /* 铁律12：70ms 防抖 */
+ var p=pt(e);
+ if(!S.started){ startGame(); return; }
+ S.idle=0;
+ if(S.bottleFull&&inNeck(p)){ placeOnSill(); return; }
+ var st=hitStar(p);
+ if(st){ st.revT=4.2; if(S.soundOn)Audio_.note(SCALE[st.color],0.7,'sine',0.11); return; }
+ if(S.folding)return;
+ if(S.bottleFull){ S.fullHint=3.5; return; }
+ var w=hitStrip(p);
+ if(w){ S.folding={color:w.color,x:p.x,y:p.y,age:0,progress:0}; if(S.soundOn)Audio_.fold(); }
+}
+function onMove(e){ if(!S.started||!S.folding)return; if(e&&e.preventDefault)e.preventDefault();
+ var p=pt(e); S.folding.x=p.x; S.folding.y=p.y; S.idle=0; }
+function onUp(e){ if(!S.started||!S.folding)return; if(e&&e.preventDefault)e.preventDefault();
+ var f=S.folding; S.folding=null; S.idle=0;
+ if(S.stars.length>=CAPACITY){ S.reveal='这一瓶满了 —— 先把它摆到窗台上去。'; S.revT=3.5; return; }
+ addStar(f.color);
+}
+function startGame(){ if(S.started)return; S.started=true; Audio_.init();
+ if(Audio_.ctx&&Audio_.ctx.state==='suspended'){try{Audio_.ctx.resume();}catch(e){}}
+ S.hint=8; }
+
+/* ---- 星 ----
+   蜂窝槽位：星落进预生成的固定格点，落定即锁死。
+   不做互推物理 → 永远不会抖（铁律5），堆型也天然密实好看。
+   槽位活在虚拟坐标里，与像素无关 → resize 不错位（铁律16）。 */
+var SLOTS=(function(){
+ var mnd=RV*1.84, rs=mnd*0.87, arr=[], row=0;
+ var perFull=Math.floor((VW-RV*2)/mnd)+1;
+ while(arr.length<CAPACITY+12){
+  var odd=row%2, cnt=perFull-odd, span=(cnt-1)*mnd;
+  var x0=(VW-span)/2, y=VH-RV-0.6-row*rs, k, sd;
+  for(k=0;k<cnt;k++){
+   sd=Math.sin((row*31.7+k*17.3)*12.9898)*43758.5453; sd-=Math.floor(sd);
+   arr.push({nx:x0+k*mnd+(sd-0.5)*1.6, ny:y+(sd-0.5)*1.1});
+  }
+  row++;
+ }
+ return arr;
+})();
+function addStar(color){
+ var idx=S.stars.length, sl=SLOTS[Math.min(idx,SLOTS.length-1)];
+ var st={nx:sl.nx+(Math.random()-0.5)*15, ny:RV+2, tx:sl.nx, ty:sl.ny,
+  vx:0, vy:20, color:color, rot:Math.random()*6.28, spin:(Math.random()-0.5)*2.4,
+  restRot:(idx*2.399)%6.283, sleep:false, land:0, revT:0, scale:0};
+ S.stars.push(st);
+ if(S.soundOn)Audio_.note(SCALE[color],0.85,'sine',0.12);
+ return st;
+}
+/* 落下 → 边落边归位 → 触底轻轻一沉。全程无互推，所以静置绝不会抖（铁律5） */
+function physics(dt){
+ var i,q,a;
+ for(i=0;i<S.stars.length;i++){ a=S.stars[i];
+  a.scale=Math.min(1,a.scale+dt*4.5);
+  if(a.revT>0)a.revT-=dt;
+  if(a.sleep){ if(a.land>0)a.land=Math.max(0,a.land-dt*2.8); continue; }
+  a.vy+=340*dt; a.ny+=a.vy*dt;
+  a.nx+=(a.tx-a.nx)*Math.min(1,dt*6.5);      /* 一边落一边被瓶身收拢，划出自然弧线 */
+  a.rot+=a.spin*dt; a.spin*=0.982;
+  if(a.ny>=a.ty){                            /* 落定，锁死 */
+   a.ny=a.ty; a.nx=a.tx; a.vy=0; a.vx=0; a.spin=0;
+   a.rot=a.restRot; a.sleep=true; a.land=1;
+   if(S.soundOn)Audio_.ding();
+   for(q=0;q<3;q++)spark(bpx(a.nx),bpy(a.ny),PAL[a.color].rgb);
+  }
+ }
+}
+function checkThresholds(){
+ var n=S.stars.length;
+ if(n>=8&&!S.f8){S.f8=1;S.reveal='八种颜色都折过一遍了 —— 你攒了一整夜的星光。';S.revT=5;}
+ else if(n>=32&&!S.f32){S.f32=1;S.reveal='瓶子半满了。每一颗都是舍不得扔掉的那点心事。';S.revT=5;}
+ if(n>=CAPACITY&&!S.bottleFull){ S.bottleFull=true; S.fullHint=4.5;
+  S.reveal='满了。点一下瓶口，把它摆到窗台上去。'; S.revT=6;
+  if(S.soundOn)Audio_.ding(); }
+}
+function placeOnSill(){
+ if(!S.bottleFull)return false;
+ var arr=[],i;
+ for(i=0;i<S.stars.length;i++)arr.push({nx:S.stars[i].nx,ny:S.stars[i].ny,c:S.stars[i].color,rot:S.stars[i].rot});
+ S.sill.push({stars:arr,count:arr.length,glow:1});
+ S.stars=[]; S.bottleFull=false; S.fullHint=0; S.f8=0; S.f32=0;
+ if(S.soundOn)Audio_.thud();
+ for(i=0;i<16;i++)spark(cx,by+bh*0.3,PAL[i%8].rgb);
+ S.reveal=(S.sill.length===1)?'第一瓶。放在光会进来的地方。':('窗台上已经有 '+S.sill.length+' 瓶了。');
+ if(S.sill.length===3)S.reveal='三瓶了。夜里它们会自己亮一会儿，然后一起睡去。';
+ S.revT=6; S.idle=0;
+ return true;
+}
+function spark(x,y,rgb){ if(S.sparks.length>150)return;
+ S.sparks.push({x:x,y:y,vx:(Math.random()-0.5)*90,vy:-Math.random()*70-14,
+  age:0,life:0.9+Math.random()*0.7,c:rgb}); }
+
+/* ---- 更新 ---- */
+function update(dt){
+ dt=clamp(dt,0,0.05); S.t+=dt;
+ if(S.folding){S.folding.age+=dt;S.folding.progress=Math.min(1,S.folding.age/0.75);}
+ physics(dt);
+ checkThresholds();
+ if(S.hint>0)S.hint-=dt;
+ if(S.revT>0){S.revT-=dt; if(S.revT<=0)S.reveal=null;}
+ if(S.fullHint>0)S.fullHint-=dt;
+ for(var i=S.sparks.length-1;i>=0;i--){var p=S.sparks[i];
+  p.age+=dt; if(p.age>=p.life){S.sparks.splice(i,1);continue;}
+  p.vy+=60*dt; p.x+=p.vx*dt; p.y+=p.vy*dt;}
+ for(var j=0;j<S.sill.length;j++)S.sill[j].glow=Math.max(0.45,S.sill[j].glow-dt*0.12);
+ if(S.started){
+  S.idle+=dt;
+  if(!S.breeze&&S.idle>18){ S.breeze={x:-60,y:sillY+(H-sillY)*0.28,t:0};
+   S.reveal='风从窗缝里过来，瓶子里的星星一起闪了一下。'; S.revT=4; }
+  if(S.breeze){ S.breeze.t+=dt; S.breeze.x+=(60+W*0.06)*dt;
+   if(S.breeze.x>W+80){ S.breeze=null; S.idle=0; }  /* 铁律18：离场归零 */
+  }
+ }
+}
+
+/* ---- 绘制 ---- */
+function roundRect(x,y,w,h,r){ r=Math.min(r,w/2,h/2);
+ ctx.beginPath(); ctx.moveTo(x+r,y);
+ ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+ ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+
+function drawStar(sx,sy,size,col,rot,alpha){
+ if(size<=0.2||alpha<=0.01)return;
+ ctx.save(); ctx.translate(sx,sy); ctx.rotate(rot||0);
+ var R=size, r=R*0.40, i,a,rr;
+ ctx.beginPath();
+ for(i=0;i<10;i++){ a=i*Math.PI/5-Math.PI/2; rr=(i%2)?r:R;
+  if(i===0)ctx.moveTo(rr*Math.cos(a),rr*Math.sin(a)); else ctx.lineTo(rr*Math.cos(a),rr*Math.sin(a)); }
+ ctx.closePath();
+ ctx.fillStyle=C(col[0],col[1],col[2],alpha); ctx.fill();
+ ctx.beginPath(); ctx.arc(-size*0.14,-size*0.14,size*0.20,0,6.2832);
+ ctx.fillStyle=C(255,255,255,0.30*alpha); ctx.fill();
+ ctx.restore();
+}
+function drawFoldAnim(f){
+ var p=f.progress, col=PAL[f.color].rgb;
+ ctx.save(); ctx.translate(f.x,f.y); ctx.rotate(Math.sin(f.age*7)*(1-p)*0.42);
+ if(p<0.42){ var k=p/0.42, w=34*(1-k*0.62), h=7+k*13;
+  ctx.fillStyle=C(col[0],col[1],col[2],1); roundRect(-w/2,-h/2,w,h,3); ctx.fill();
+  ctx.strokeStyle=C(255,255,255,0.22*(1-k)); ctx.lineWidth=1; ctx.stroke();
+ } else { var sp=(p-0.42)/0.58; drawStar(0,0,12*sp,col,f.age*3,Math.min(1,sp*1.4)); }
+ ctx.restore();
+}
+function drawBottle(){
+ ctx.save(); ctx.translate(bx+bw/2,by+bh/2);
+ var g=ctx.createLinearGradient(-bw/2,-bh/2,bw/2,bh/2);
+ g.addColorStop(0,'rgba(182,192,212,0.10)'); g.addColorStop(0.55,'rgba(158,168,190,0.055)');
+ g.addColorStop(1,'rgba(128,138,164,0.035)');
+ ctx.fillStyle=g; roundRect(-bw/2,-bh/2,bw,bh,Math.min(16,bw*0.18)); ctx.fill();
+ ctx.strokeStyle=C(206,214,230,0.16); ctx.lineWidth=1.2;
+ roundRect(-bw/2,-bh/2,bw,bh,Math.min(16,bw*0.18)); ctx.stroke();
+ ctx.strokeStyle=C(232,238,248,0.14); ctx.lineWidth=1.6;
+ ctx.beginPath(); ctx.moveTo(-bw/2+9,-bh/2+12); ctx.lineTo(-bw/2+9,bh/2-14); ctx.stroke();
+ ctx.beginPath(); ctx.ellipse(0,-bh/2+3,bw*0.36,5.5,0,0,6.2832);
+ ctx.strokeStyle=C(200,210,225,0.22); ctx.lineWidth=1.1; ctx.stroke();
+ if(S.bottleFull){
+  var pulse=0.10+0.06*Math.sin(S.t*2.4);
+  ctx.fillStyle=C(255,228,168,pulse); ctx.fill();
+ }
+ ctx.restore();
+ ctx.save(); ctx.translate(bx+bw/2,by+bh+4); ctx.scale(1,0.28);
+ ctx.beginPath(); ctx.arc(0,0,bw*0.46,0,6.2832); ctx.fillStyle=C(0,0,0,0.16); ctx.fill(); ctx.restore();
+}
+function drawSill(){
+ ctx.fillStyle=C(38,34,48,0.9); ctx.fillRect(0,sillY,W,Math.max(5,H*0.010));
+ ctx.fillStyle=C(150,160,190,0.14); ctx.fillRect(0,sillY,W,1.2);
+ var n=S.sill.length; if(!n)return;
+ var mw=Math.max(16,Math.min(34,(W-56)/Math.max(6,n)-6));
+ var mh=mw*1.62, gap=mw*0.55, total=n*mw+(n-1)*gap, sx0=cx-total/2, i,j;
+ for(i=0;i<n;i++){
+  var sb=S.sill[i], mx=sx0+i*(mw+gap), my=sillY-mh, gl=sb.glow;
+  var rg=ctx.createRadialGradient(mx+mw/2,my+mh*0.55,2,mx+mw/2,my+mh*0.55,mw*1.5);
+  rg.addColorStop(0,C(255,228,168,0.10*gl)); rg.addColorStop(1,C(255,228,168,0));
+  ctx.fillStyle=rg; ctx.fillRect(mx-mw,my-mw,mw*3,mh+mw*2);
+  ctx.strokeStyle=C(200,210,225,0.20*gl); ctx.lineWidth=1;
+  roundRect(mx,my,mw,mh,mw*0.22); ctx.stroke();
+  var step=Math.max(1,Math.floor(sb.stars.length/14));
+  for(j=0;j<sb.stars.length;j+=step){ var ss=sb.stars[j];
+   drawStar(mx+ss.nx/VW*mw, my+ss.ny/VH*mh, Math.max(1.6,mw/VW*RV*0.9),
+    PAL[ss.c].rgb, ss.rot, 0.62*gl); }
+ }
+}
+function wrapText(txt,x,y,maxw){ ctx.textAlign='center'; var line='',yy=y,i,test;
+ for(i=0;i<txt.length;i++){ test=line+txt.charAt(i);
+  if(ctx.measureText(test).width>maxw&&line){ctx.fillText(line,x,yy);line=txt.charAt(i);yy+=22;}
+  else line=test; }
+ ctx.fillText(line,x,yy); return yy; }
+
+function draw(){
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+ var g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,'#141220'); g.addColorStop(0.46,'#0e0b13'); g.addColorStop(1,'#09070c');
+ ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+ var wg=ctx.createRadialGradient(cx,sillY*0.35,10,cx,sillY*0.35,Math.max(W,H)*0.55);
+ wg.addColorStop(0,'rgba(198,196,232,0.10)'); wg.addColorStop(1,'rgba(198,196,232,0)');
+ ctx.fillStyle=wg; ctx.fillRect(0,0,W,H);
+ var i,k;
+ for(i=0;i<26;i++){ var px=((i*137.5)%100)/100*W, py=((i*61.8)%100)/100*sillY*0.9;
+  var tw=0.25+0.22*Math.sin(S.t*0.8+i);
+  ctx.fillStyle=C(226,226,244,tw*0.5); ctx.fillRect(px,py,1.4,1.4); }
+
+ if(!S.started){ drawMask(); return; }
+ drawSill();
+
+ if(S.breeze){ var a=Math.min(1,S.breeze.t*1.4)*Math.min(1,(W+80-S.breeze.x)/120);
+  var bg2=ctx.createLinearGradient(S.breeze.x-70,0,S.breeze.x+70,0);
+  bg2.addColorStop(0,C(220,225,255,0)); bg2.addColorStop(0.5,C(220,225,255,0.055*a));
+  bg2.addColorStop(1,C(220,225,255,0));
+  ctx.fillStyle=bg2; ctx.fillRect(S.breeze.x-70,sillY,140,H-sillY); }
+
+ drawBottle();
+ for(k=0;k<S.stars.length;k++){ var st=S.stars[k];
+  /* land 从 1 衰减到 0：落定瞬间轻轻鼓一下再收回，代替硬邦邦的定格 */
+  var pop=1+(st.land||0)*0.20*Math.max(0,1-(st.land||0)*0.35);
+  drawStar(bpx(st.nx),bpy(st.ny),Math.max(2.4,brad()*1.5)*Math.max(0.25,st.scale)*pop,
+   PAL[st.color].rgb,st.rot,st.sleep?1:0.9); }
+ for(k=0;k<S.stars.length;k++){ var s2=S.stars[k]; if(s2.revT<=0)continue;
+  ctx.globalAlpha=clamp(s2.revT/1.3,0,1);
+  ctx.fillStyle=C(240,232,224,0.94); ctx.font='13px -apple-system,sans-serif'; ctx.textAlign='center';
+  ctx.fillText(PAL[s2.color].wish, clamp(bpx(s2.nx),90,W-90), by-14);
+  ctx.globalAlpha=1; }
+
+ if(S.folding)drawFoldAnim(S.folding);
+
+ for(k=0;k<strips.length;k++){ var w=strips[k], col=PAL[w.color].rgb;
+  var dim=(S.folding&&S.folding.color===w.color)?0.28:1;
+  ctx.save(); ctx.translate(w.x,w.y);
+  ctx.fillStyle=C(col[0],col[1],col[2],0.86*dim);
+  roundRect(-w.r,-w.h,w.r*2,w.h*2,3); ctx.fill();
+  ctx.strokeStyle=C(255,255,255,0.18*dim); ctx.lineWidth=1;
+  roundRect(-w.r,-w.h,w.r*2,w.h*2,3); ctx.stroke();
+  ctx.restore(); }
+
+ for(k=0;k<S.sparks.length;k++){ var p=S.sparks[k], al=1-p.age/p.life;
+  drawStar(p.x,p.y,3.2*al+1,p.c,p.age*5,al*0.85); }
+
+ ctx.textAlign='center';
+ if(S.hint>0){ ctx.globalAlpha=clamp(S.hint/2.5,0,1); ctx.fillStyle=C(233,226,220,0.66);
+  ctx.font='13px -apple-system,sans-serif';
+  ctx.fillText('挑一张星纸，按住、松手 —— 它就折成星，落进瓶里', cx, trayTop-14); ctx.globalAlpha=1; }
+ if(S.reveal&&S.revT>0){ ctx.globalAlpha=clamp(S.revT/1.5,0,1);
+  ctx.fillStyle=C(240,232,224,0.9); ctx.font='16px -apple-system,sans-serif';
+  wrapText(S.reveal,cx,sillY*0.52,W*0.80); ctx.globalAlpha=1; }
+ if(S.fullHint>0){ ctx.globalAlpha=clamp(S.fullHint/2,0,1)*(0.7+0.3*Math.sin(S.t*3));
+  ctx.fillStyle=C(255,228,168,0.9); ctx.font='14px -apple-system,sans-serif';
+  ctx.fillText('点一下瓶口 · 摆到窗台上',cx,by-34); ctx.globalAlpha=1; }
+
+ ctx.textAlign='left'; ctx.globalAlpha=0.52; ctx.fillStyle=C(233,226,220,0.72);
+ ctx.font='12px -apple-system,sans-serif';
+ ctx.fillText('瓶中星 '+S.stars.length+' / '+CAPACITY, 16, 24);
+ if(S.sill.length>0)ctx.fillText('窗台 '+S.sill.length+' 瓶', 16, 42);
+ ctx.globalAlpha=1;
+}
+function drawMask(){
+ ctx.fillStyle=C(8,6,11,0.5); ctx.fillRect(0,0,W,H);
+ ctx.textAlign='center';
+ ctx.fillStyle=C(240,232,224,0.95); ctx.font='32px -apple-system,sans-serif';
+ ctx.fillText('瓶 中 星',cx,cy-34);
+ ctx.fillStyle=C(233,226,220,0.6); ctx.font='14px -apple-system,sans-serif';
+ wrapText('把愿望叠成星星收好。它们不会飞走。',cx,cy+4,W*0.76);
+ var w2=152,h2=44,x2=cx-w2/2,y2=cy+42;
+ ctx.fillStyle=C(110,165,210,0.88); roundRect(x2,y2,w2,h2,22); ctx.fill();
+ ctx.fillStyle=C(16,12,22,0.95); ctx.font='16px -apple-system,sans-serif';
+ ctx.fillText('轻 触 开 始',cx,y2+28);
+}
+
+/* ---- 主循环 ---- */
+var lastT=0;
+function frame(ts){ if(!lastT)lastT=ts; var dt=(ts-lastT)/1000; lastT=ts;
+ if(!(dt>=0))dt=0; if(dt>0.05)dt=0.05;
+ update(dt); draw();
+ if(typeof requestAnimationFrame!=='undefined')requestAnimationFrame(frame); }
+
+document.addEventListener('visibilitychange',function(){lastT=0;});
+cv.addEventListener('pointerdown',onDown);
+cv.addEventListener('pointermove',onMove);
+window.addEventListener('pointerup',onUp);
+cv.addEventListener('pointercancel',onUp);
+document.getElementById('snd').addEventListener('click',function(){
+ S.soundOn=!S.soundOn; Audio_.on=S.soundOn;
+ this.innerHTML=S.soundOn?'&#9834;':'&#183;'; if(S.soundOn)Audio_.init(); });
+document.getElementById('rst').addEventListener('click',function(){
+ var on=S.soundOn; S=newState(); S.soundOn=on; S.started=true; S.hint=6; });
+window.addEventListener('resize',layout);
+layout();
+if(typeof requestAnimationFrame!=='undefined')requestAnimationFrame(frame);
+
+/* 测试探针（铁律19①）— live getter 防止快照值拷贝失效 */
+Object.defineProperty(window,'__G',{get:function(){return {
+ get S(){return S;}, get W(){return W;}, get H(){return H;},
+ get strips(){return strips;},
+ get box(){return {bx:bx,by:by,bw:bw,bh:bh,sillY:sillY,trayTop:trayTop};},
+ PAL:PAL, CAPACITY:CAPACITY, VW:VW, VH:VH, RV:RV,
+ layout:layout, update:update, draw:draw, startGame:startGame,
+ addStar:addStar, placeOnSill:placeOnSill, checkThresholds:checkThresholds,
+ bpx:bpx, bpy:bpy, brad:brad,
+ onDown:onDown, onMove:onMove, onUp:onUp,
+ newState:newState, reset:function(){S=newState();},
+ setSound:function(v){S.soundOn=v;Audio_.on=v;}
+};}});
+})();
+</script>
+</body>
+</html>

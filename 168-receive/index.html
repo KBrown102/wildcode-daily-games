@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>收一收</title>
+<style>
+  html,body{margin:0;height:100%;background:#0c0a10;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#cfc9bd;}
+  #c{display:block;touch-action:none;}
+  .hint{position:fixed;left:0;right:0;top:max(22px,env(safe-area-inset-top));
+    text-align:center;font-size:13px;letter-spacing:2px;opacity:.42;
+    pointer-events:none;transition:opacity 1.4s;z-index:4;}
+  .reset{position:fixed;right:14px;top:max(16px,env(safe-area-inset-top));
+    width:46px;height:46px;border-radius:14px;font-size:20px;line-height:1;
+    background:rgba(20,18,14,.5);border:1px solid rgba(214,190,150,.2);
+    color:#b8b2a6;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(6px);transition:.25s;z-index:6;}
+  .reset:hover{border-color:rgba(214,190,150,.5);}
+  .vig{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(120% 120% at 50% 46%,rgba(0,0,0,0) 52%,rgba(10,8,6,.55) 100%);}
+  .mask{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:24px;
+    background:radial-gradient(120% 120% at 50% 45%,#15110c,#0a0807);
+    transition:opacity 1s ease;}
+  .mask .t{font-size:26px;letter-spacing:8px;color:#ecdcb8;font-weight:500;}
+  .mask .d{font-size:13px;letter-spacing:1px;line-height:2;color:#9a9080;
+    max-width:300px;text-align:center;padding:0 24px;}
+  .mask button{margin-top:8px;background:rgba(240,212,154,.12);
+    border:1px solid rgba(240,212,154,.5);color:#f0d49a;border-radius:999px;
+    padding:11px 30px;font-size:14px;letter-spacing:3px;cursor:pointer;
+    transition:.3s;backdrop-filter:blur(4px);}
+  .mask button:hover{background:rgba(240,212,154,.22);}
+  .fin{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.2s ease;
+    background:radial-gradient(120% 120% at 50% 45%,rgba(18,14,9,.0),rgba(10,8,6,.78));}
+  .fin.show{opacity:1;}
+  .fin .box{max-width:340px;text-align:center;padding:0 28px;}
+  .fin .ft{font-size:17px;letter-spacing:2px;line-height:2.1;color:#ecdcb8;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="vig"></div>
+<div class="hint" id="hint">飘来的好话，轻轻点一下，把它收下</div>
+<button class="reset" id="reset" title="重来">↺</button>
+
+<div class="fin" id="fin"><div class="box"><div class="ft" id="finTx"></div></div></div>
+
+<div class="mask" id="mask">
+  <div class="t">收一收</div>
+  <div class="d">总有人悄悄说着你的好。<br>你却总在第一时间去打折它——<br>『没有没有』『哪有哪有』。<br>这次，试着把它安安静静收下。</div>
+  <button id="bStart">轻轻开始</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  const hint=document.getElementById('hint');
+  const resetBtn=document.getElementById('reset');
+  const mask=document.getElementById('mask'), bStart=document.getElementById('bStart');
+  const fin=document.getElementById('fin'), finTx=document.getElementById('finTx');
+
+  let W=0,H=0,DPR=1;
+  const stars=[];
+  function resize(){
+    DPR=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+    cv.style.width=W+'px'; cv.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    stars.length=0;
+    const n=Math.round(Math.min(60,W*H/26000));
+    for(let i=0;i<n;i++) stars.push({x:Math.random(),y:Math.random()*0.82,a:0.04+Math.random()*0.14,s:Math.random()*1.2+0.4});
+    layout();
+  }
+
+  // 别人说给你的好话
+  const PRAISE=[
+    "你今天真好",
+    "你做的事，我记着呢",
+    "你笑起来很好看",
+    "你说话让人很安心",
+    "我挺喜欢你的",
+    "你真的很用心",
+    "你陪人的时候很温柔",
+    "你比你自己以为的好"
+  ];
+  const THOUGHTS=[
+    "……我收下了。",
+    "原来他是真心的。",
+    "这句话，我留着了。",
+    "被这样说着，心轻轻暖了一下。",
+    "我可以不用急着说『没有没有』。",
+    "嗯，我是值得的。",
+    "原来也有人好好看着我。",
+    "谢谢。这次我真的收下了。"
+  ];
+  const MAX=PRAISE.length;
+
+  let S=null;
+  function makeState(){
+    return {
+      started:false,
+      t:0,
+      lamp:{x:0,y:0,lvl:0,breath:0},
+      praises:[],
+      halos:[],
+      thoughts:[],
+      receivedCount:0,
+      spawnTimer:1.1,
+      spawning:true,
+      lastRecvT:0,
+      idleShown:false,
+      finShown:false,
+      finT:0,
+      MAX:MAX
+    };
+  }
+
+  function layout(){
+    if(!S) S=makeState();
+    S.lamp.x=W*0.5;
+    S.lamp.y=H*0.46;
+  }
+
+  // 音频
+  let actx=null;
+  function initAudio(){ if(actx) return; try{ actx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ actx=null; } }
+  const SCALE=[523.25,587.33,659.25,783.99,880.0,987.77,1046.5,1174.66];
+  function chime(i){
+    if(!actx) return;
+    try{
+      const t=actx.currentTime;
+      const f=SCALE[Math.min(i,SCALE.length-1)];
+      const o=actx.createOscillator(), g=actx.createGain();
+      o.type='sine'; o.frequency.value=f;
+      g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.16,t+0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+1.4);
+      o.connect(g).connect(actx.destination); o.start(t); o.stop(t+1.5);
+      const o2=actx.createOscillator(), g2=actx.createGain();
+      o2.type='sine'; o2.frequency.value=f*2;
+      g2.gain.setValueAtTime(0,t); g2.gain.linearRampToValueAtTime(0.045,t+0.02);
+      g2.gain.exponentialRampToValueAtTime(0.0001,t+1.0);
+      o2.connect(g2).connect(actx.destination); o2.start(t); o2.stop(t+1.1);
+    }catch(e){}
+  }
+
+  function spawnPraise(){
+    const phrase=PRAISE[Math.floor(Math.random()*PRAISE.length)];
+    S.praises.push({
+      x:W*(0.18+0.64*Math.random()),
+      y:H+24,
+      vx:(Math.random()-0.5)*10,
+      vy:-(8+Math.random()*10),
+      phrase:phrase,
+      state:'float',
+      alpha:1,
+      scale:1,
+      seed:Math.random()*1000
+    });
+  }
+
+  function spawnHalo(x,y){
+    if(S.halos.length>40) S.halos.shift();
+    S.halos.push({x:x,y:y,r:Math.min(W,H)*0.03,a:0.5});
+  }
+
+  function pushThought(){
+    if(S.thoughts.length>2) S.thoughts.shift();
+    S.thoughts.push({tx:THOUGHTS[Math.min(S.receivedCount-1,THOUGHTS.length-1)],life:0});
+  }
+
+  // 更新
+  function update(dt){
+    S.t+=dt;
+    S.lamp.breath+=dt;
+    const lamp=S.lamp;
+
+    // 生成
+    if(S.spawning){
+      S.spawnTimer-=dt;
+      if(S.spawnTimer<=0 && S.praises.length<5){
+        spawnPraise();
+        S.spawnTimer=2.4+Math.random()*1.6;
+      }
+    }
+
+    // 好话
+    for(let i=S.praises.length-1;i>=0;i--){
+      const p=S.praises[i];
+      if(p.state==='float'){
+        p.x+=p.vx*dt; p.y+=p.vy*dt;
+        if(p.x<W*0.1||p.x>W*0.9) p.vx*=-1;
+        if(p.y<-50){ p.state='fade'; }
+      }else if(p.state==='recv'){
+        p.x+=(lamp.x-p.x)*Math.min(1,dt*4);
+        p.y+=(lamp.y-p.y)*Math.min(1,dt*4);
+        p.scale*=(p.scale>0.12)?Math.pow(0.25,dt*3):0.12;
+        const d=Math.hypot(lamp.x-p.x,lamp.y-p.y);
+        if(d<8){
+          S.praises.splice(i,1);
+          S.receivedCount++;
+          lamp.lvl=Math.min(S.MAX,S.receivedCount);
+          S.lastRecvT=S.t;
+          spawnHalo(lamp.x,lamp.y);
+          chime(S.receivedCount-1);
+          pushThought();
+          continue;
+        }
+      }else{ // fade
+        p.alpha-=dt*0.5; p.y-=18*dt;
+        if(p.alpha<=0){ S.praises.splice(i,1); }
+      }
+    }
+
+    // 光晕
+    for(let i=S.halos.length-1;i>=0;i--){
+      const h=S.halos[i];
+      h.r+=dt*Math.min(W,H)*0.16;
+      h.a-=dt*0.55;
+      if(h.a<=0) S.halos.splice(i,1);
+    }
+
+    // 心里的话
+    for(let i=S.thoughts.length-1;i>=0;i--){
+      S.thoughts[i].life+=dt;
+      if(S.thoughts[i].life>4) S.thoughts.splice(i,1);
+    }
+
+    // 闲置彩蛋
+    if(!S.idleShown && S.receivedCount===0 && S.t>16){
+      S.idleShown=true;
+      hint.textContent="你光是愿意停在这儿，听这些话，就挺好的";
+      hint.style.opacity=".5";
+    }
+
+    // 收满后静一会儿，浮现收尾
+    if(!S.finShown && S.receivedCount>=S.MAX){
+      S.spawning=false;
+      if(S.t-S.lastRecvT>3){
+        S.finShown=true;
+        finTx.textContent="你收下了这么多好话，它们都留在你这儿了。\n下次再有人夸你，\n可以先说谢谢，再慢慢脸红。";
+        fin.classList.add('show');
+      }
+    }
+  }
+
+  // 绘制
+  function glow(x,y,r,color,a){
+    const g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,color);
+    g.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.globalAlpha=a; ctx.fillStyle=g;
+    ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.fill();
+    ctx.globalAlpha=1;
+  }
+
+  function draw(){
+    // 首行硬清屏
+    const bg=ctx.createLinearGradient(0,0,0,H);
+    bg.addColorStop(0,'#0c0a10'); bg.addColorStop(1,'#150f09');
+    ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+
+    // 静星
+    for(const s of stars){
+      ctx.globalAlpha=s.a*(0.6+0.4*Math.sin((S.t*0.6)+s.x*30));
+      ctx.fillStyle='#e8dcc4';
+      ctx.fillRect(s.x*W,s.y*H,s.s,s.s);
+    }
+    ctx.globalAlpha=1;
+
+    const lamp=S.lamp;
+    const base=Math.min(W,H)*0.045;
+    const fill=lamp.lvl/S.MAX;
+    const breath=1+0.04*Math.sin(lamp.breath*1.1);
+
+    // 整体暖意
+    if(fill>0.01){
+      glow(lamp.x,lamp.y,Math.max(W,H)*0.55,'rgba(240,212,154,0.10)',fill*0.9);
+    }
+
+    // 光晕
+    for(const h of S.halos){
+      ctx.strokeStyle='rgba(244,214,150,'+Math.max(0,h.a)+')';
+      ctx.lineWidth=1.4;
+      ctx.beginPath(); ctx.arc(h.x,h.y,h.r,0,6.2832); ctx.stroke();
+    }
+
+    // 好话
+    for(const p of S.praises){
+      const dy=p.y+Math.sin(S.t*0.9+p.seed)*4;
+      let col,a,sc=1;
+      if(p.state==='float'){ col='#e9e0cd'; a=0.82; }
+      else if(p.state==='recv'){ col='#f4d696'; a=0.96; sc=p.scale; }
+      else { col='#c8c2b4'; a=Math.max(0,p.alpha); }
+      const fs=15*sc;
+      ctx.globalAlpha=a;
+      ctx.fillStyle=col;
+      ctx.shadowColor = (p.state==='recv')?'rgba(244,214,150,.6)':'rgba(233,224,205,.3)';
+      ctx.shadowBlur = (p.state==='recv')?16:7;
+      ctx.font=fs+'px system-ui,"PingFang SC",sans-serif';
+      ctx.textAlign='center';
+      ctx.fillText(p.phrase,p.x,dy+fs/3);
+      ctx.shadowBlur=0;
+    }
+    ctx.globalAlpha=1;
+
+    // 心灯
+    const lr=base*(0.42+fill*0.9)*breath;
+    glow(lamp.x,lamp.y,lr*4.2,'rgba(244,214,150,0.5)',0.12+fill*0.4);
+    ctx.globalAlpha=0.6+fill*0.4;
+    ctx.fillStyle='#f4d696';
+    ctx.beginPath(); ctx.arc(lamp.x,lamp.y,lr*(0.5+fill*0.5),0,6.2832); ctx.fill();
+    ctx.globalAlpha=1;
+
+    // 心里的话
+    for(const th of S.thoughts){
+      const k=th.life;
+      const a=Math.min(1,k*2)*Math.min(1,(4-k)*1.5);
+      ctx.globalAlpha=Math.max(0,a)*0.85;
+      ctx.fillStyle='#efe6d2';
+      ctx.font='13px system-ui,"PingFang SC",sans-serif';
+      ctx.textAlign='center';
+      ctx.fillText(th.tx,lamp.x,lamp.y+lr+24);
+    }
+    ctx.globalAlpha=1;
+  }
+
+  // 主循环
+  let last=0, raf=0;
+  function frame(ts){
+    if(!last) last=ts;
+    let dt=(ts-last)/1000; last=ts;
+    if(dt>0.05) dt=0.05; if(dt<0) dt=0;
+    if(S.started) update(dt);
+    draw();
+    raf=requestAnimationFrame(frame);
+  }
+
+  // 交互
+  let lastDownT=0;
+  function getXY(e){
+    const r=cv.getBoundingClientRect();
+    const p=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0])||e;
+    return {x:p.clientX-r.left, y:p.clientY-r.top};
+  }
+  function tryReceive(x,y){
+    if(!S.started) return false;
+    let best=-1,bd=1e9;
+    for(let i=0;i<S.praises.length;i++){
+      const p=S.praises[i];
+      if(p.state!=='float') continue;
+      const d=Math.hypot(x-p.x,y-p.y);
+      if(d<46 && d<bd){ bd=d; best=i; }
+    }
+    if(best<0) return false;
+    S.praises[best].state='recv';
+    if(hint.style.opacity!=="0") hint.style.opacity="0";
+    return true;
+  }
+  function onDown(e){
+    const now=performance.now();
+    if(now-lastDownT<70) return;  // 防抖
+    lastDownT=now;
+    const p=getXY(e);
+    tryReceive(p.x,p.y);
+  }
+  cv.addEventListener('pointerdown',onDown);
+
+  // 开始
+  function start(){
+    if(S.started) return;
+    initAudio();
+    if(actx&&actx.state==='suspended'){ try{actx.resume();}catch(e){} }
+    S.started=true;
+    mask.style.opacity='0';
+    setTimeout(function(){ mask.style.pointerEvents='none'; },1000);
+  }
+  bStart.addEventListener('click',start);
+
+  // 重来
+  function reset(){
+    S.praises.length=0; S.halos.length=0; S.thoughts.length=0;
+    S.receivedCount=0; S.lamp.lvl=0; S.lamp.breath=0;
+    S.spawnTimer=1.1; S.spawning=true;
+    S.t=0; S.lastRecvT=0; S.idleShown=false; S.finShown=false; S.finT=0;
+    fin.classList.remove('show');
+    hint.textContent="飘来的好话，轻轻点一下，把它收下";
+    hint.style.opacity=".42";
+  }
+  resetBtn.addEventListener('click',reset);
+
+  window.addEventListener('resize',resize);
+  resize();
+  S=makeState(); layout();
+  raf=requestAnimationFrame(frame);
+
+  // 测试探针（无害，生产不影响）
+  if(typeof window!=='undefined'){
+    window.__G={
+      get S(){return S;},
+      update:function(dt){update(dt);},
+      draw:function(){draw();},
+      start:function(){start();},
+      tap:function(x,y){return tryReceive(x,y);},
+      spawnPraise:function(){spawnPraise();},
+      reset:function(){reset();},
+      MAX:MAX
+    };
+  }
+})();
+</script>
+</body>
+</html>

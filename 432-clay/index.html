@@ -1,0 +1,980 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>飞靶 · Clay</title>
+<style>
+  :root{
+    --ink:#2C3A31; --ink2:#5D6E5E; --dim:#93A08C;
+    --paper:#F7F3E6; --paper2:#E8E2CE; --edge:#C3BFA6;
+    --fire:#C9482A; --gold:#DFA727; --sky:#C9D9D6;
+    --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{width:100%;height:100%;overflow:hidden;background:#9FAE9B;font-family:var(--sans);
+    color:var(--ink);user-select:none;-webkit-user-select:none;touch-action:none;}
+  #wrap{position:fixed;inset:0;background:radial-gradient(120% 100% at 50% 0%,#B9C7BA,#8A9A86);}
+  #stage{position:absolute;left:50%;top:50%;width:720px;height:1280px;
+    transform:translate(-50%,-50%);transform-origin:50% 50%;overflow:hidden;
+    background:#C9D9D6;box-shadow:0 20px 70px rgba(30,40,30,.35);}
+  #cv{position:absolute;left:0;top:0;width:720px;height:1280px;display:block;}
+
+  /* ---------- HUD ---------- */
+  #hud{position:absolute;left:0;right:0;top:0;z-index:6;padding:20px 22px 0;pointer-events:none;
+    display:flex;flex-direction:column;gap:9px;transition:opacity .3s ease;}
+  #stage.pre #hud,#stage.pre #foot{opacity:0;}
+  .row{display:flex;align-items:center;gap:10px;}
+  .chip{display:flex;align-items:baseline;gap:7px;padding:7px 15px 8px;border-radius:14px;
+    background:rgba(247,243,230,.86);border:2px solid rgba(195,191,166,.9);
+    box-shadow:0 2px 0 rgba(90,100,80,.12);}
+  .chip .k{font-size:17px;letter-spacing:2px;color:var(--dim);}
+  .chip b{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.5px;}
+  #hScoreBox{flex:1;justify-content:center;background:rgba(247,243,230,.92);}
+  #hScore{font-size:40px;color:var(--fire);}
+  #hCombo.on{background:rgba(201,72,42,.92);border-color:rgba(201,72,42,.9);}
+  #hCombo.on .k,#hCombo.on b{color:#FFF6E6;}
+  .row2{display:flex;align-items:center;gap:12px;}
+  #ammo{display:flex;gap:5px;padding:7px 11px;border-radius:11px;background:rgba(247,243,230,.72);}
+  #ammo i{display:block;width:9px;height:20px;border-radius:3px;background:#CFC9B0;
+    box-shadow:inset 0 -4px 0 rgba(0,0,0,.08);transition:background .12s,opacity .12s;}
+  #ammo i.live{background:linear-gradient(180deg,#E8B85A,#C4812E);}
+  #ammo i.spent{opacity:.35;}
+  #leftBox{display:flex;align-items:baseline;gap:3px;padding:5px 11px 6px;border-radius:11px;
+    background:rgba(247,243,230,.72);font-size:15px;color:var(--ink2);letter-spacing:1px;}
+  #leftBox b{font-size:21px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink);}
+  #windBox{margin-left:auto;display:flex;align-items:center;gap:6px;padding:6px 13px;border-radius:11px;
+    background:rgba(247,243,230,.72);font-size:17px;color:var(--ink2);letter-spacing:1px;}
+  #windArrow{font-size:22px;color:#4E7D8C;display:inline-block;}
+
+  /* ---------- 底部 ---------- */
+  #foot{position:absolute;left:0;right:0;bottom:16px;text-align:center;z-index:6;pointer-events:none;
+    font-size:21px;letter-spacing:2px;color:rgba(247,243,230,.92);
+    text-shadow:0 1px 3px rgba(40,50,40,.5);}
+  #muteBtn{width:44px;height:42px;border-radius:11px;flex:none;
+    border:2px solid rgba(195,191,166,.9);background:rgba(247,243,230,.8);color:var(--ink2);
+    font-family:inherit;font-size:20px;font-weight:700;cursor:pointer;line-height:1;pointer-events:auto;}
+  #muteBtn.off{color:#BDB6A0;}
+
+  /* ---------- 遮罩 ---------- */
+  .ov{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    padding:44px 34px;background:rgba(38,48,40,.42);opacity:0;visibility:hidden;
+    transition:opacity .2s ease,visibility .2s;}
+  .ov.show{opacity:1;visibility:visible;}
+  html.autoshot .ov{display:none!important;}
+  .card{width:100%;max-width:560px;border-radius:26px;padding:34px 32px 30px;
+    background:linear-gradient(180deg,#FBF8EC,#F0EADA);border:3px solid var(--edge);
+    box-shadow:0 14px 0 rgba(70,80,60,.16),inset 0 2px 0 rgba(255,255,255,.8);}
+  .ttl{font-size:48px;font-weight:800;letter-spacing:8px;line-height:1.1;text-align:center;}
+  .sub{margin-top:6px;text-align:center;font-size:15px;letter-spacing:5px;color:var(--dim);}
+  .rule{margin-top:20px;font-size:20px;line-height:1.75;color:var(--ink2);letter-spacing:.5px;}
+  .tips{margin-top:16px;list-style:none;font-size:18px;line-height:1.85;color:var(--ink2);}
+  .tips li{padding-left:18px;position:relative;}
+  .tips li::before{content:"";position:absolute;left:2px;top:12px;width:7px;height:7px;border-radius:50%;
+    background:var(--fire);opacity:.7;}
+  .bigbtn{display:block;width:100%;margin-top:26px;padding:17px 0 19px;border:none;border-radius:16px;
+    font-family:inherit;font-size:26px;font-weight:800;letter-spacing:5px;color:#FFF4E2;cursor:pointer;
+    background:linear-gradient(180deg,#D4663C,#B23E24);
+    box-shadow:0 5px 0 #8A2E18,inset 0 2px 0 rgba(255,255,255,.24);}
+  .bigbtn:active{transform:translateY(3px);box-shadow:0 2px 0 #8A2E18;}
+  .bigbtn.ghost{background:linear-gradient(180deg,#8D9C86,#6C7B68);box-shadow:0 5px 0 #4E5B4C;}
+  .bigbtn:disabled{opacity:.5;cursor:default;}
+
+  /* 回合提示卡 */
+  #roundOv .card{padding:44px 32px;}
+  #rdNo{font-size:20px;letter-spacing:6px;color:var(--dim);text-align:center;}
+  #rdName{font-size:46px;font-weight:800;letter-spacing:10px;text-align:center;margin-top:10px;}
+  #rdDesc{margin-top:14px;text-align:center;font-size:19px;line-height:1.7;color:var(--ink2);}
+  #rdBar{margin-top:22px;height:6px;border-radius:4px;background:rgba(150,145,120,.25);overflow:hidden;}
+  #rdBar i{display:block;height:100%;width:100%;background:var(--fire);transform-origin:left;
+    transform:scaleX(0);transition:transform 1.5s linear;}
+  #rdBar i.go{transform:scaleX(1);}
+
+  /* 结算 */
+  .stats{display:flex;gap:8px;margin-top:22px;}
+  .stats>div{flex:1;text-align:center;padding:12px 4px 10px;border-radius:13px;
+    background:rgba(200,195,170,.3);}
+  .stats b{display:block;font-size:31px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1;}
+  .stats small{display:block;margin-top:3px;font-size:14px;letter-spacing:1px;color:var(--dim);}
+  #edTitle{margin-top:20px;text-align:center;font-size:23px;letter-spacing:3px;color:var(--ink2);}
+  #edRank{margin-top:14px;text-align:center;font-size:76px;font-weight:800;line-height:1;
+    color:var(--fire);letter-spacing:4px;}
+  #edRank small{display:block;margin-top:8px;font-size:16px;letter-spacing:3px;color:var(--dim);font-weight:400;}
+  .hidden{display:none!important;}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage" class="pre">
+  <canvas id="cv"></canvas>
+
+  <div id="hud">
+    <div class="row">
+      <div class="chip"><span class="k">回合</span><b id="hRound">1/5</b></div>
+      <div class="chip" id="hScoreBox"><b id="hScore">0</b><span class="k">分</span></div>
+      <div class="chip" id="hCombo"><span class="k">连</span><b id="hComboV">—</b></div>
+    </div>
+    <div class="row2">
+      <div id="ammo"></div>
+      <div id="leftBox"><b id="leftN">6</b><span class="k">靶</span></div>
+      <div id="windBox"><span id="windArrow">·</span><span id="windTxt">无风</span></div>
+      <button id="muteBtn" aria-label="声音开关" aria-pressed="true">♪</button>
+    </div>
+  </div>
+
+  <div id="foot">点击飞靶 · 打提前量</div>
+
+  <div class="ov show" id="startOv">
+    <div class="card">
+      <div class="ttl">飞 靶</div>
+      <div class="sub">CLAY</div>
+      <p class="rule">靶机把陶碟抛向空中，弧度各不相同。你的准星没有倍镜，子弹也飞得比碟快——但碟一直在动，所以要往它前头打。</p>
+      <ul class="tips">
+        <li>每回合 8 发弹、6 只碟。空枪会断连击，别急着开枪</li>
+        <li>飞得越高、飞得越久，分数越高</li>
+        <li>五回合，每回合加一样新东西：侧风、双抛、高抛、金碟</li>
+      </ul>
+      <button class="bigbtn" id="startBtn">开 始 射 击</button>
+      <div class="sub" id="bestTxt" style="margin-top:14px;letter-spacing:2px;"></div>
+    </div>
+  </div>
+
+  <div class="ov" id="roundOv">
+    <div class="card">
+      <div id="rdNo">ROUND 1 / 5</div>
+      <div id="rdName">基本盘</div>
+      <div id="rdDesc">没有风，慢慢来。</div>
+      <div id="rdBar"><i id="rdFill"></i></div>
+    </div>
+  </div>
+
+  <div class="ov" id="endOv">
+    <div class="card">
+      <div class="ttl" id="edHead" style="font-size:36px;letter-spacing:5px;">本回合</div>
+      <div class="stats">
+        <div><b id="edHits">0</b><small id="edHitsK">命中</small></div>
+        <div><b id="edShots">0</b><small id="edShotsK">开火</small></div>
+        <div><b id="edScore">0</b><small id="edScoreK">得分</small></div>
+      </div>
+      <div id="edTitle">六只碟，八发弹。</div>
+      <div id="edRank" class="hidden">S<small>评级</small></div>
+      <div class="sub hidden" id="edBest" style="margin-top:14px;letter-spacing:2px;"></div>
+      <button class="bigbtn" id="edBtn">下一回合</button>
+      <button class="bigbtn ghost hidden" id="edAgain">再来一轮</button>
+    </div>
+  </div>
+</div></div>
+
+<script>
+(function(){
+"use strict";
+
+/* ==================================================================
+   飞靶 Clay —— 单文件伪 3D 靶场
+   世界坐标：x 横向(米) / y 高度(米) / z 纵深(米)，射手在原点
+   ================================================================== */
+var W = 720, H = 1280;
+var HORIZON = 620;     // 地平线（逻辑像素）
+var FOC = 900;         // 焦距（像素·米）
+var EYE = 3.4;         // 机位高度（米）
+var GRAV = 9.8;
+
+var cv = document.getElementById('cv');
+var ctx = cv.getContext('2d');
+var stage = document.getElementById('stage');
+var DPR = Math.min(2, window.devicePixelRatio || 1);
+cv.width = Math.round(W * DPR);
+cv.height = Math.round(H * DPR);
+
+function fit(){
+  var s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  stage.style.transform = 'translate(-50%,-50%) scale(' + s + ')';
+}
+window.addEventListener('resize', fit);
+fit();
+
+/* ---------------- 投影 ---------------- */
+function proj(x, y, z){
+  var k = FOC / Math.max(z, 0.6);
+  return { x: W / 2 + x * k, y: HORIZON + (EYE - y) * k, k: k };
+}
+
+/* ---------------- 状态 ---------------- */
+var AMMO = 8;          // 每回合弹数
+var PER_ROUND = 6;     // 每回合碟数
+var ROUNDS = 5;
+
+// 难度是靠"加元素"而不是"加数值"：每回合只引入一个新变量
+var CFG = [
+  { name:'基本盘', desc:'没有风，慢慢来。',            wind:0,    vx:3.0, vy:15.2, vz:4.8, twin:false, gold:false, gap:1.5 },
+  { name:'起风',   desc:'横风把碟吹偏，往反方向留一点。', wind:1.15, vx:3.2, vy:15.4, vz:5.0, twin:false, gold:false, gap:1.4 },
+  { name:'双抛',   desc:'一次抛两只，还是六只碟。',      wind:-1.5, vx:3.4, vy:15.6, vz:4.9, twin:true,  gold:false, gap:2.0 },
+  { name:'高抛',   desc:'抛得更高，落得更久。',          wind:1.8,  vx:3.6, vy:16.2, vz:4.6, twin:true,  gold:false, gap:2.0 },
+  { name:'金碟',   desc:'其中一只是金碟，三倍分。',      wind:-2.1, vx:4.2, vy:15.8, vz:5.4, twin:true,  gold:true,  gap:1.85 }
+];
+
+var S = {
+  phase:'idle',        // idle | intro | playing | settle | over
+  round:0,             // 0 起
+  score:0, shown:0, best:0,
+  shots:0, hits:0, combo:0, bestCombo:0,
+  ammo:AMMO, emitted:0, queue:0, gapT:0,
+  wind:0, recoil:0,
+  discs:[], bits:[], puffs:[],
+  cross:{ x:W/2, y:H*0.46, glow:0 },
+  rHits:0, rShots:0, rScore:0,
+  goldUsed:false, noise:0, floatTxt:null
+};
+
+/* ---------------- 音效 ---------------- */
+var AC = null, MASTER = null, NOISEBUF = null, muted = false, musicT = null, musicAt = 0;
+
+function audio(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return AC; }
+  var C = window.AudioContext || window.webkitAudioContext;
+  if (!C) return null;
+  try {
+    AC = new C();
+    MASTER = AC.createGain(); MASTER.gain.value = 0.42; MASTER.connect(AC.destination);
+    var len = Math.floor(AC.sampleRate * 0.35);
+    NOISEBUF = AC.createBuffer(1, len, AC.sampleRate);
+    var d = NOISEBUF.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  } catch (e) { AC = null; }
+  return AC;
+}
+
+function tone(f0, f1, dur, type, gain, delay){
+  var ac = audio(); if (!ac || muted) return;
+  var t = ac.currentTime + (delay || 0);
+  var o = ac.createOscillator(), g = ac.createGain();
+  o.type = type || 'square';
+  o.frequency.setValueAtTime(f0, t);
+  if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(MASTER);
+  o.start(t); o.stop(t + dur + 0.03);
+}
+
+function noise(dur, gain, freq, q, delay){
+  var ac = audio(); if (!ac || !NOISEBUF || muted) return;
+  var t = ac.currentTime + (delay || 0);
+  var src = ac.createBufferSource(); src.buffer = NOISEBUF;
+  var f = ac.createBiquadFilter(); f.type = 'bandpass';
+  f.frequency.setValueAtTime(freq, t); f.Q.value = q || 1.1;
+  var g = ac.createGain();
+  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f); f.connect(g); g.connect(MASTER);
+  src.start(t); src.stop(t + dur + 0.02);
+}
+
+var SFX = {
+  shot: function(){ noise(0.13, 0.55, 900, 0.7); tone(160, 52, 0.14, 'square', 0.24); },
+  hit:  function(){ tone(760, 1320, 0.09, 'square', 0.16); noise(0.16, 0.34, 2600, 2.2, 0.01); },
+  gold: function(){ tone(880, 1760, 0.1, 'square', 0.18); tone(1320, 1980, 0.13, 'triangle', 0.13, 0.08); },
+  dry:  function(){ tone(210, 150, 0.05, 'square', 0.09); },
+  drop: function(){ tone(300, 120, 0.12, 'triangle', 0.08); },
+  roundEnd: function(){ tone(392, 392, 0.12, 'triangle', 0.13); tone(523, 523, 0.14, 'triangle', 0.13, 0.12); tone(659, 659, 0.2, 'triangle', 0.14, 0.24); }
+};
+
+/* 极小音序器：只有一张音级表 + 一串「音,拍」数字，没有任何音频文件 */
+var SCALE = [0, 261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99];
+var MELODY = [5,1, 6,1, 8,1, 6,1, 5,2, 3,2,  4,1, 5,1, 6,2, 5,2,  6,1, 8,2, 6,1, 5,2, 4,2,
+              3,1, 4,1, 5,2, 3,2,  2,6];
+function startMusic(){
+  var ac = audio(); if (!ac) return;
+  stopMusic();
+  var i = 0, beat = 0.3;
+  function step(){
+    if (muted) { musicT = setTimeout(step, 600); return; }
+    var n = MELODY[i], dur = MELODY[i + 1];
+    if (n > 0) tone(SCALE[n], SCALE[n], beat * dur * 0.9, 'triangle', 0.055);
+    if (i % 8 === 0) tone(SCALE[1] / 2, SCALE[1] / 2, beat * 2.2, 'sine', 0.05);
+    i = (i + 2) % MELODY.length;
+    musicT = setTimeout(step, beat * dur * 1000);
+  }
+  step();
+}
+function stopMusic(){ if (musicT) { clearTimeout(musicT); musicT = null; } }
+
+/* ---------------- 碟 ---------------- */
+function spawnDisc(gold){
+  var c = CFG[S.round];
+  var side = Math.random() < 0.5 ? -1 : 1;
+  var x0 = side * (4.2 + Math.random() * 0.6);
+  var speed = 0.94 + Math.random() * 0.16;
+  S.discs.push({
+    x: x0, y: 0.34, z: 14.0,
+    vx: -side * c.vx * speed * (0.9 + Math.random() * 0.24),
+    vy: c.vy * (0.94 + Math.random() * 0.12),
+    vz: c.vz * (0.94 + Math.random() * 0.12),
+    gold: !!gold, alive: true, age: 0, r: gold ? 0.26 : 0.36,
+    spin: Math.random() * 6.28
+  });
+  S.emitted++;
+}
+
+function queueRound(){
+  var c = CFG[S.round];
+  S.ammo = AMMO; S.emitted = 0; S.queue = PER_ROUND;
+  S.rHits = 0; S.rShots = 0; S.rScore = 0; S.combo = 0;
+  S.goldUsed = false; S.floatTxt = null;
+  S.wind = c.wind; S.discs.length = 0; S.bits.length = 0; S.puffs.length = 0;
+  S.gapT = 0.55;
+  renderAmmo(); renderWind(); renderCombo();
+}
+
+function nextLaunch(){
+  var c = CFG[S.round];
+  var n = Math.min(S.queue, c.twin ? 2 : 1);
+  var lastBatch = S.queue <= n;
+  for (var i = 0; i < n; i++){
+    var g = c.gold && !S.goldUsed && lastBatch && i === 0;
+    if (g) S.goldUsed = true;
+    spawnDisc(g);
+  }
+  S.queue -= n;
+  S.gapT = c.gap * (0.85 + Math.random() * 0.3);
+}
+
+/* ---------------- 粒子 ---------------- */
+function burst(p, gold){
+  var n = gold ? 13 : 9;
+  for (var i = 0; i < n; i++){
+    var a = Math.random() * 6.283, sp = 90 + Math.random() * 210;
+    S.bits.push({
+      x:p.x, y:p.y, vx:Math.cos(a) * sp, vy:Math.sin(a) * sp * 0.7 - 60,
+      life:0.55 + Math.random() * 0.3, t:0,
+      s:2.5 + Math.random() * 3.5, gold: gold, rot: Math.random() * 3
+    });
+  }
+}
+function puff(x, y){
+  for (var i = 0; i < 5; i++){
+    S.puffs.push({ x:x + (Math.random() - .5) * 8, y:y, vx:(Math.random() - .5) * 70,
+      vy:-40 - Math.random() * 60, life:0.4 + Math.random() * 0.2, t:0, s:3 + Math.random() * 5 });
+  }
+}
+
+/* ---------------- 射击 ---------------- */
+function fire(sx, sy){
+  if (S.phase !== 'playing') return false;
+  if (S.ammo <= 0) { SFX.dry(); return false; }
+  S.ammo--; S.shots++; S.rShots++;
+  S.cross.x = sx; S.cross.y = sy; S.cross.glow = 1;
+  S.recoil = 1;
+  SFX.shot();
+  puff(W / 2 + (sx - W / 2) * 0.16, H - 132);
+
+  var best = null, bd = 1e9;
+  for (var i = 0; i < S.discs.length; i++){
+    var d = S.discs[i];
+    if (!d.alive) continue;
+    var p = proj(d.x, d.y, d.z);
+    var rad = Math.max(p.k * d.r * 1.95, 13);
+    var dd = (p.x - sx) * (p.x - sx) + (p.y - sy) * (p.y - sy);
+    if (dd < rad * rad && dd < bd) { bd = dd; best = d; }
+  }
+
+  if (best) hit(best);
+  else {
+    S.combo = 0;
+    tone(180, 90, 0.07, 'sine', 0.05);
+    renderCombo();
+  }
+  renderAmmo(); renderLeft();
+  return !!best;
+}
+
+function hit(d){
+  d.alive = false;
+  var p = proj(d.x, d.y, d.z);
+  var mult = [1, 1.4, 1.8, 2.3][Math.min(3, S.combo)];
+  S.combo++;
+  if (S.combo > S.bestCombo) S.bestCombo = S.combo;
+  var gain = Math.round((100 + d.y * 42 + Math.min(d.age / 1.8, 1) * 80) * mult * (d.gold ? 3 : 1));
+  S.score += gain; S.rScore += gain; S.hits++; S.rHits++;
+  burst(p, d.gold);
+  if (d.gold) SFX.gold(); else SFX.hit();
+  S.floatTxt = { x:p.x, y:p.y, v:'+' + gain, t:0, gold:d.gold };
+  renderCombo();
+  checkRoundEnd();
+}
+
+function groundFail(d){
+  d.alive = false;
+  var p = proj(d.x, 0.02, d.z);
+  for (var i = 0; i < 5; i++){
+    S.bits.push({ x:p.x, y:p.y, vx:(Math.random() - .5) * 150, vy:-40 - Math.random() * 90,
+      life:0.35, t:0, s:2 + Math.random() * 2, gold:false, rot:0 });
+  }
+  SFX.drop();
+  checkRoundEnd();
+}
+
+function checkRoundEnd(){
+  if (S.phase !== 'playing') return;
+  var live = S.discs.some(function(d){ return d.alive; });
+  if (!live && S.emitted >= PER_ROUND) endRound();
+}
+
+/* ---------------- 回合流转 ---------------- */
+var introTimer = null;
+
+function beginRound(i){
+  stage.classList.remove('pre');
+  S.round = i;
+  S.goldUsed = false;
+  S.discs.length = 0; S.bits.length = 0; S.puffs.length = 0;
+  S.phase = 'intro';
+  queueRound();
+
+  document.getElementById('rdNo').textContent = 'ROUND ' + (i + 1) + ' / ' + ROUNDS;
+  document.getElementById('rdName').textContent = CFG[i].name;
+  document.getElementById('rdDesc').textContent = CFG[i].desc;
+  document.getElementById('hRound').textContent = (i + 1) + '/' + ROUNDS;
+  document.getElementById('hRound').parentNode.querySelector('.k').textContent = '回合';
+
+  var fill = document.getElementById('rdFill');
+  fill.classList.remove('go');
+  show('roundOv', true);
+  setTimeout(function(){ fill.classList.add('go'); }, 40);
+  clearTimeout(introTimer);
+  introTimer = setTimeout(function(){
+    show('roundOv', false);
+    S.phase = 'playing';
+  }, 1650);
+}
+
+function endRound(){
+  S.phase = 'settle';
+  SFX.roundEnd();
+  S.shown = S.score;
+  var last = S.round >= ROUNDS - 1;
+
+  document.getElementById('edHead').textContent = last ? '五回合打完' : '第 ' + (S.round + 1) + ' 回合';
+  // 单回合看本回合，最后一屏看总计——不然"五回合打完"下面的三个数会让人以为只打了这一轮
+  document.getElementById('edHits').textContent = last ? S.hits : S.rHits;
+  document.getElementById('edShots').textContent = last ? S.shots : S.rShots;
+  document.getElementById('edScore').textContent = last ? S.score : S.rScore;
+  document.getElementById('edHitsK').textContent = last ? '总命中' : '命中';
+  document.getElementById('edShotsK').textContent = last ? '总开火' : '开火';
+  document.getElementById('edScoreK').textContent = last ? '总分' : '得分';
+
+  var btn = document.getElementById('edBtn');
+  var again = document.getElementById('edAgain');
+  var rank = document.getElementById('edRank');
+  var title = document.getElementById('edTitle');
+
+  if (last){
+    var rate = S.shots ? S.hits / S.shots : 0;
+    var rk = rate >= 0.82 && S.hits >= 24 ? 'S' : rate >= 0.66 ? 'A' : rate >= 0.45 ? 'B' : 'C';
+    rank.classList.remove('hidden');
+    rank.childNodes[0].nodeValue = rk;
+    rank.querySelector('small').textContent = '命中率 ' + Math.round(rate * 100) + '%';
+    title.textContent = rk === 'S' ? '差不多每只碟都数到了。' :
+                        rk === 'A' ? '稳。再快半拍就是 S。' :
+                        rk === 'B' ? '打中了，但有几枪是空放。' :
+                                     '先别追分，先追提前量。';
+    btn.classList.add('hidden');
+    again.classList.remove('hidden');
+    again.textContent = '再 来 一 轮';
+    var bestEl = document.getElementById('edBest');
+    var fresh = S.score > S.best;
+    if (fresh){
+      S.best = S.score;
+      try { localStorage.setItem('clay_best', String(S.best)); } catch (e) {}
+      document.getElementById('bestTxt').textContent = '靶场纪录 ' + S.best;
+    }
+    bestEl.classList.remove('hidden');
+    bestEl.textContent = fresh ? '靶场新纪录' : '靶场纪录 ' + S.best;
+  } else {
+    rank.classList.add('hidden');
+    document.getElementById('edBest').classList.add('hidden');
+    title.textContent = S.rHits >= 5 ? '很稳。下一回合会多一样东西。' : '六只碟，八发弹——还有余量。';
+    btn.classList.remove('hidden');
+    btn.textContent = '下 一 回 合';
+    again.classList.add('hidden');
+  }
+  show('endOv', true);
+}
+
+function resetAll(){
+  S.score = 0; S.shown = 0; S.shots = 0; S.hits = 0; S.combo = 0; S.bestCombo = 0;
+  S.phase = 'idle';
+  S.discs.length = 0; S.bits.length = 0; S.puffs.length = 0;
+}
+
+/* ---------------- DOM HUD ---------------- */
+var ammoEl = document.getElementById('ammo');
+var ammoNodes = [];
+for (var ai = 0; ai < AMMO; ai++){
+  var nd = document.createElement('i');
+  ammoEl.appendChild(nd); ammoNodes.push(nd);
+}
+function renderAmmo(){
+  for (var i = 0; i < AMMO; i++){
+    var on = i < S.ammo;
+    ammoNodes[i].className = on ? 'live' : 'spent';
+  }
+}
+function renderWind(){
+  var w = CFG[S.round] ? CFG[S.round].wind : 0;
+  var ar = document.getElementById('windArrow'), tx = document.getElementById('windTxt');
+  if (!w) { ar.textContent = '·'; ar.style.transform = 'none'; tx.textContent = '无风'; }
+  else {
+    ar.textContent = '➜';
+    ar.style.transform = w > 0 ? 'scaleX(1)' : 'scaleX(-1)';
+    tx.textContent = (Math.abs(w) > 1.7 ? '强风 ' : '侧风 ') + Math.abs(w).toFixed(1);
+  }
+}
+function renderCombo(){
+  var box = document.getElementById('hCombo');
+  var v = document.getElementById('hComboV');
+  if (S.combo >= 2){ box.classList.add('on'); v.textContent = '×' + S.combo; }
+  else { box.classList.remove('on'); v.textContent = S.combo === 1 ? '1' : '—'; }
+}
+var shownLeft = -1, footMode = '';
+function renderLeft(){
+  var n = (PER_ROUND - S.emitted) + S.discs.filter(function(d){ return d.alive; }).length;
+  if (n !== shownLeft){ shownLeft = n; document.getElementById('leftN').textContent = n; }
+  var mode = S.phase !== 'playing' ? 'idle' :
+             S.ammo === 0 ? 'dry' :
+             (!S.discs.some(function(d){ return d.alive; }) && S.queue > 0) ? 'load' : 'live';
+  if (mode !== footMode){
+    footMode = mode;
+    document.getElementById('foot').textContent =
+      mode === 'dry' ? '弹打完了 · 等碟落完' :
+      mode === 'load' ? '靶机装填中' :
+      mode === 'live' ? '点击飞靶 · 打提前量' : '';
+  }
+}
+var shownRound = -1, shownScore = -1;
+function syncHud(){
+  renderLeft();
+  var sc = Math.round(S.shown);
+  if (sc !== shownScore){ shownScore = sc; document.getElementById('hScore').textContent = sc; }
+}
+
+function show(id, on){
+  var el = document.getElementById(id);
+  if (on) el.classList.add('show'); else el.classList.remove('show');
+}
+
+/* ---------------- 输入 ---------------- */
+function toLogic(e){
+  var r = stage.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / r.width * W,
+    y: (e.clientY - r.top) / r.height * H
+  };
+}
+stage.addEventListener('pointermove', function(e){
+  var p = toLogic(e);
+  S.cross.x = p.x; S.cross.y = p.y;
+  S.noise = 0.35;
+});
+stage.addEventListener('pointerleave', function(){ S.noise = 0; });
+stage.addEventListener('pointerdown', function(e){
+  if (e.target.closest && e.target.closest('button')) return;
+  if (S.phase !== 'playing') return;
+  var p = toLogic(e);
+  e.preventDefault();
+  fire(p.x, p.y);
+});
+
+document.getElementById('startBtn').addEventListener('click', function(){
+  audio(); startMusic();
+  resetAll();
+  show('startOv', false);
+  beginRound(0);
+});
+document.getElementById('edBtn').addEventListener('click', function(){
+  show('endOv', false);
+  beginRound(S.round + 1);
+});
+document.getElementById('edAgain').addEventListener('click', function(){
+  show('endOv', false);
+  resetAll();
+  beginRound(0);
+});
+var muteBtn = document.getElementById('muteBtn');
+muteBtn.addEventListener('click', function(){
+  muted = !muted;
+  muteBtn.classList.toggle('off', muted);
+  muteBtn.textContent = muted ? '✕' : '♪';
+  muteBtn.setAttribute('aria-pressed', String(!muted));
+  if (muted) stopMusic(); else { audio(); startMusic(); }
+});
+
+/* ---------------- 更新 ---------------- */
+function step(dt){
+  // 分数滚动
+  S.shown += (S.score - S.shown) * Math.min(1, dt * 7);
+  if (Math.abs(S.score - S.shown) < 0.6) S.shown = S.score;
+  S.recoil = Math.max(0, S.recoil - dt * 4.5);
+  S.cross.glow = Math.max(0, S.cross.glow - dt * 3.5);
+
+  if (S.phase === 'playing'){
+    if (S.queue > 0){
+      // 场上空了就缩短装填，节奏跟着玩家的手速走，而不是死等固定间隔
+      if (S.gapT > 0.4 && !S.discs.some(function(d){ return d.alive; })) S.gapT = 0.4;
+      S.gapT -= dt;
+      if (S.gapT <= 0) nextLaunch();
+    }
+    for (var i = 0; i < S.discs.length; i++){
+      var d = S.discs[i];
+      if (!d.alive) continue;
+      d.vy -= GRAV * dt;
+      d.vx += S.wind * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      d.age += dt;
+      d.spin += dt * 9;
+      if (d.y <= 0.03 || d.z > 33){ groundFail(d); }
+    }
+    // 清掉离场的碟，防止数组无限增长
+    if (S.discs.length > 24) S.discs = S.discs.filter(function(o){ return o.alive; });
+    checkRoundEnd();
+  }
+
+  for (var b = S.bits.length - 1; b >= 0; b--){
+    var p = S.bits[b];
+    p.t += dt; p.vy += 620 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += dt * 6;
+    if (p.t >= p.life) S.bits.splice(b, 1);
+  }
+  for (var q = S.puffs.length - 1; q >= 0; q--){
+    var f = S.puffs[q];
+    f.t += dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 90 * dt; f.s += dt * 26;
+    if (f.t >= f.life) S.puffs.splice(q, 1);
+  }
+  if (S.floatTxt){ S.floatTxt.t += dt; if (S.floatTxt.t > 0.85) S.floatTxt = null; }
+  syncHud();
+}
+
+/* ---------------- 绘制 ---------------- */
+var CLOUDS = [[0.19, 190, 84, 0.85], [0.70, 126, 64, 0.68], [0.45, 296, 48, 0.5], [0.93, 342, 40, 0.36]];
+
+function drawSky(){
+  var g = ctx.createLinearGradient(0, 0, 0, HORIZON);
+  g.addColorStop(0, '#B7CED2');
+  g.addColorStop(0.55, '#D2DFD9');
+  g.addColorStop(1, '#EDE3CE');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, HORIZON + 2);
+
+  // 几朵静态积云：只为了让上半屏不空，不参与玩法
+  for (var ci = 0; ci < CLOUDS.length; ci++){
+    var c = CLOUDS[ci], cx = W * c[0], cy = c[1], cr = c[2];
+    ctx.fillStyle = 'rgba(255,252,244,' + (0.52 * c[3]).toFixed(2) + ')';
+    for (var cj = 0; cj < 4; cj++){
+      var dx = (cj - 1.5) * cr * 0.78, sc = 1 - Math.abs(cj - 1.5) * 0.14;
+      ctx.beginPath();
+      ctx.ellipse(cx + dx, cy - Math.abs(cj - 1.5) * cr * 0.1, cr * sc, cr * sc * 0.5, 0, 0, 6.284);
+      ctx.fill();
+    }
+  }
+
+  // 远山两道，剪影压深，给地平线一点层次
+  ctx.fillStyle = 'rgba(126,146,132,.45)';
+  ctx.beginPath();
+  ctx.moveTo(0, HORIZON);
+  for (var x = 0; x <= W; x += 30){
+    var y = HORIZON - 34 - Math.sin(x * 0.0071) * 20 - Math.sin(x * 0.019 + 1.7) * 11;
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(W, HORIZON); ctx.closePath(); ctx.fill();
+
+  ctx.fillStyle = 'rgba(94,116,101,.5)';
+  ctx.beginPath();
+  ctx.moveTo(0, HORIZON);
+  for (var x2 = 0; x2 <= W; x2 += 24){
+    var y2 = HORIZON - 12 - Math.sin(x2 * 0.0115 + 0.9) * 13 - Math.sin(x2 * 0.027) * 6;
+    ctx.lineTo(x2, y2);
+  }
+  ctx.lineTo(W, HORIZON); ctx.closePath(); ctx.fill();
+}
+
+function drawGround(){
+  var g = ctx.createLinearGradient(0, HORIZON, 0, H);
+  g.addColorStop(0, '#9FAE84');
+  g.addColorStop(0.35, '#8C9C6F');
+  g.addColorStop(1, '#6E7F55');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, HORIZON, W, H - HORIZON);
+
+  // 纵深横线
+  ctx.strokeStyle = 'rgba(255,250,232,.14)';
+  ctx.lineWidth = 1.5;
+  var zs = [12, 14, 17, 21, 26, 32];
+  for (var i = 0; i < zs.length; i++){
+    var y = HORIZON + EYE * FOC / zs[i];
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  // 纵向透视带（中场草地）
+  ctx.strokeStyle = 'rgba(255,250,232,.09)';
+  for (var xm = -10; xm <= 10; xm += 4){
+    var pN = proj(xm, 0, 10), pF = proj(xm, 0, 34);
+    ctx.beginPath(); ctx.moveTo(pN.x, pN.y); ctx.lineTo(pF.x, pF.y); ctx.stroke();
+  }
+
+  // 射击位：脚下一块半圆硬地
+  ctx.fillStyle = 'rgba(196,186,158,.55)';
+  ctx.beginPath();
+  ctx.ellipse(W / 2, H - 40, 250, 78, 0, 0, 6.284);
+  ctx.fill();
+
+  // 两台靶机（左右）：箱子 + 顶面 + 抛射臂，全部按投影尺度算
+  for (var s = -1; s <= 1; s += 2){
+    var p = proj(s * 4.45, 0, 14);
+    var w = 0.5 * p.k, h = 0.46 * p.k;
+    ctx.fillStyle = '#4F5F49';
+    ctx.beginPath();
+    ctx.moveTo(p.x - w, p.y); ctx.lineTo(p.x + w, p.y);
+    ctx.lineTo(p.x + w * 0.88, p.y - h); ctx.lineTo(p.x - w * 0.88, p.y - h);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#78886A';
+    ctx.beginPath();
+    ctx.moveTo(p.x - w * 0.88, p.y - h); ctx.lineTo(p.x + w * 0.88, p.y - h);
+    ctx.lineTo(p.x + w * 0.56, p.y - h * 1.34); ctx.lineTo(p.x - w * 0.56, p.y - h * 1.34);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#37422F'; ctx.lineWidth = Math.max(2, p.k * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - h * 1.34);
+    ctx.lineTo(p.x + (s > 0 ? -1 : 1) * w * 0.55, p.y - h * 2.1);
+    ctx.stroke();
+  }
+}
+
+function drawDisc(d){
+  var p = proj(d.x, d.y, d.z);
+  var r = Math.max(p.k * d.r, 7);
+  var ry = r * 0.56;
+  var ang = -0.26 + Math.sin(d.spin) * 0.12;
+
+  // 地面投影（只在低空时有）
+  if (d.y < 3.2){
+    var gp = proj(d.x, 0, d.z);
+    ctx.beginPath();
+    ctx.ellipse(gp.x, gp.y, r * 0.75, ry * 0.4, 0, 0, 6.284);
+    ctx.fillStyle = 'rgba(50,60,45,' + Math.max(0, 0.2 - d.y * 0.05).toFixed(3) + ')';
+    ctx.fill();
+  }
+
+  if (d.gold){
+    var gl = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, r * 2.6);
+    gl.addColorStop(0, 'rgba(255,214,110,.55)');
+    gl.addColorStop(1, 'rgba(255,196,70,0)');
+    ctx.fillStyle = gl;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r * 2.6, 0, 6.284); ctx.fill();
+  }
+
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, r, ry, ang, 0, 6.284);
+  ctx.fillStyle = d.gold ? '#E7B137' : '#D1552C';
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, r * 0.2);
+  ctx.strokeStyle = d.gold ? '#8A6410' : '#7E2E12';
+  ctx.stroke();
+
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 0.48, ry * 0.46, ang, 0, 6.284);
+  ctx.lineWidth = Math.max(1, r * 0.12);
+  ctx.strokeStyle = d.gold ? 'rgba(255,246,214,.9)' : 'rgba(250,236,210,.72)';
+  ctx.stroke();
+}
+
+function drawBits(){
+  for (var i = 0; i < S.bits.length; i++){
+    var p = S.bits[i];
+    var a = 1 - p.t / p.life;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = p.gold ? '#EFC55A' : '#C0552E';
+    ctx.save();
+    ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    ctx.fillRect(-p.s / 2, -p.s / 3, p.s, p.s * 0.66);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPuffs(){
+  for (var i = 0; i < S.puffs.length; i++){
+    var f = S.puffs[i];
+    var a = (1 - f.t / f.life) * 0.34;
+    ctx.fillStyle = 'rgba(248,246,236,' + a.toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(f.x, f.y, f.s, 0, 6.284); ctx.fill();
+  }
+}
+
+function drawCross(){
+  var x = S.cross.x, y = S.cross.y;
+  var active = S.phase === 'playing';
+  if (!active && S.cross.glow <= 0 && S.noise <= 0) return;
+  var glow = S.cross.glow;
+  var R = 20 + glow * 12;
+  ctx.save();
+  ctx.strokeStyle = glow > 0.1 ? 'rgba(255,236,196,.95)' : 'rgba(255,252,240,.8)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, R, 0, 6.284); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x - R - 10, y); ctx.lineTo(x - R + 3, y);
+  ctx.moveTo(x + R - 3, y); ctx.lineTo(x + R + 10, y);
+  ctx.moveTo(x, y - R - 10); ctx.lineTo(x, y - R + 3);
+  ctx.moveTo(x, y + R - 3); ctx.lineTo(x, y + R + 10);
+  ctx.stroke();
+  ctx.fillStyle = glow > 0.1 ? 'rgba(255,120,80,.95)' : 'rgba(255,252,240,.9)';
+  ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 6.284); ctx.fill();
+  ctx.restore();
+}
+
+function drawGun(){
+  var kick = S.recoil * 14;
+  var lean = (S.cross.x - W / 2) / W * 0.16;
+  ctx.save();
+  // 右下角斜置，枪口指向画面中心——不挡中央的准星与提示
+  ctx.translate(W * 0.76, H - 6 + kick);
+  ctx.rotate(-0.42 + lean);
+  // 木托
+  ctx.fillStyle = '#6F4E32';
+  ctx.beginPath();
+  ctx.moveTo(-26, 12); ctx.lineTo(26, 12); ctx.lineTo(40, 108); ctx.lineTo(-38, 108);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,240,210,.1)';
+  ctx.beginPath();
+  ctx.moveTo(-26, 12); ctx.lineTo(-8, 12); ctx.lineTo(-20, 108); ctx.lineTo(-38, 108);
+  ctx.closePath(); ctx.fill();
+  // 机匣
+  ctx.fillStyle = '#2C3830';
+  ctx.beginPath();
+  ctx.moveTo(-24, 18); ctx.lineTo(24, 18); ctx.lineTo(20, -74); ctx.lineTo(-20, -74);
+  ctx.closePath(); ctx.fill();
+  // 枪管（双管）
+  ctx.fillStyle = '#3E4E42';
+  ctx.fillRect(-15, -196, 13, 128);
+  ctx.fillRect(2, -196, 13, 128);
+  ctx.fillStyle = '#20291F';
+  ctx.fillRect(-15, -196, 13, 9);
+  ctx.fillRect(2, -196, 13, 9);
+  // 中脊高光
+  ctx.fillStyle = 'rgba(210,226,206,.2)';
+  ctx.fillRect(-15, -190, 3, 120);
+  ctx.restore();
+}
+
+function drawFloat(){
+  if (!S.floatTxt) return;
+  var f = S.floatTxt, a = Math.min(1, (0.95 - f.t) * 3.6);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = '800 34px ' + getComputedStyle(document.body).fontFamily;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = f.gold ? '#F0BE45' : '#FFF6DF';
+  ctx.strokeStyle = f.gold ? 'rgba(84,56,6,.9)' : 'rgba(52,38,22,.85)'; ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  var y = f.y - 30 - f.t * 52;
+  ctx.strokeText(f.v, f.x, y);
+  ctx.fillText(f.v, f.x, y);
+  ctx.restore();
+}
+
+function draw(){
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  drawSky();
+  drawGround();
+
+  // 按 z 从远到近画，近的盖住远的
+  var order = S.discs.filter(function(d){ return d.alive; }).sort(function(a, b){ return b.z - a.z; });
+  for (var i = 0; i < order.length; i++) drawDisc(order[i]);
+
+  drawBits();
+  drawPuffs();
+  drawGun();
+  drawFloat();
+  drawCross();
+}
+
+/* ---------------- 主循环 ---------------- */
+var last = 0, raf = 0, paused = false;
+function loop(ts){
+  if (!last) last = ts;
+  var dt = Math.min(0.05, (ts - last) / 1000);
+  last = ts;
+  if (!paused) step(dt);
+  draw();
+  raf = requestAnimationFrame(loop);
+}
+
+/* ---------------- 启动 ---------------- */
+try { S.best = parseInt(localStorage.getItem('clay_best') || '0', 10) || 0; } catch (e) { S.best = 0; }
+if (S.best > 0) document.getElementById('bestTxt').textContent = '靶场纪录 ' + S.best;
+renderAmmo(); renderWind();
+raf = requestAnimationFrame(loop);
+
+/* ?auto=1 —— 截图工具直接开局 */
+if (/[?&]auto=1/.test(location.search)){
+  document.documentElement.classList.add('autoshot');
+  resetAll();
+  beginRound(0);
+  S.phase = 'playing';
+  show('roundOv', false);
+  S.gapT = 0.1;
+  // 先抛出两只并推进到飞行中段：截图/预览图永远不会截到"场上空着"的那一帧
+  spawnDisc(false);
+  spawnDisc(false);
+  for (var si = 0; si < 16; si++) step(0.1);
+}
+
+/* ---------------- 调试 / 测试接口 ---------------- */
+window.__CLAY = {
+  W: W, H: H, HORIZON: HORIZON, EYE: EYE, FOC: FOC,
+  get state(){
+    return {
+      phase: S.phase, round: S.round, score: S.score, shots: S.shots, hits: S.hits,
+      ammo: S.ammo, combo: S.combo, emitted: S.emitted, queue: S.queue,
+      discs: S.discs.map(function(d){
+        return { x:d.x, y:d.y, z:d.z, gold:d.gold, alive:d.alive, age:d.age };
+      }),
+      wind: S.wind
+    };
+  },
+  cfg: function(){ return CFG; },
+  proj: proj,
+  discScreen: function(i){
+    var d = S.discs[i]; if (!d) return null;
+    var p = proj(d.x, d.y, d.z);
+    var r = Math.max(p.k * d.r, 7);
+    return { x:p.x, y:p.y, r:r, hit:Math.max(p.k * d.r * 1.95, 13) };
+  },
+  discCount: function(){ return S.discs.filter(function(d){ return d.alive; }).length; },
+  /* 放一只静止的碟，用来做确定性的命中测试 */
+  putDisc: function(x, y, z, gold){
+    S.discs.push({ x:x, y:y, z:z, vx:0, vy:0, vz:0, gold:!!gold, alive:true,
+      age:0.5, r: gold ? 0.26 : 0.36, spin:0 });
+    return S.discs.length - 1;
+  },
+  discScreenCss: function(i){
+    var d = S.discs[i]; if (!d) return null;
+    var p = proj(d.x, d.y, d.z), r = cv.getBoundingClientRect();
+    return { x: r.left + p.x / W * r.width, y: r.top + p.y / H * r.height };
+  },
+  fire: fire,
+  step: function(dt){ step(dt); },
+  spawn: function(gold){ spawnDisc(!!gold); checkRoundEnd(); },
+  launch: function(){ nextLaunch(); },
+  begin: function(i){ beginRound(i); },
+  jump: function(i){ clearTimeout(introTimer); show('roundOv', false); beginRound(i); S.phase = 'playing'; },
+  forceEnd: function(){ endRound(); },
+  clearDiscs: function(){ S.discs.length = 0; },
+  pause: function(v){ paused = !!v; },
+  tick: function(dt){ step(dt); draw(); },
+  flush: function(){ draw(); },
+  hud: function(id){ return document.getElementById(id).textContent; },
+  setMuted: function(v){ muted = !!v; },
+  fireAt: function(x, y){ return fire(x, y); }
+};
+})();
+</script>
+</body>
+</html>

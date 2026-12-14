@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>玻璃苗圃 · 把绿意摆回原位</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: #d9e2da;
+    overflow: hidden;
+    font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #wrap {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 30%, #eef4ee, #cdd9cf);
+  }
+  #game {
+    display: block;
+    touch-action: none;
+    box-shadow: 0 12px 40px rgba(70,90,80,0.25);
+    border-radius: 14px;
+    background: #f6f3e9;
+  }
+  #mute {
+    position: fixed; top: 12px; right: 12px;
+    width: 38px; height: 38px; border: none; border-radius: 50%;
+    background: rgba(255,255,255,0.7); color: #5c6b63; font-size: 18px;
+    cursor: pointer; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  }
+</style>
+</head>
+<body>
+<button id="mute" title="静音">🔊</button>
+<div id="wrap"><canvas id="game"></canvas></div>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script>
+(function () {
+  'use strict';
+  var W = GameLib.W, H = GameLib.H;
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var G = GameLib.createGame();
+
+  // ---------- 画布缩放（DPR 清晰 + 整体适配） ----------
+  function resize() {
+    var dpr = window.devicePixelRatio || 1;
+    var maxW = Math.min(window.innerWidth - 16, 460);
+    var maxH = window.innerHeight - 16;
+    var scale = Math.min(maxW / W, maxH / H);
+    var cssW = Math.round(W * scale), cssH = Math.round(H * scale);
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+    canvas.width = Math.round(W * scale * dpr);
+    canvas.height = Math.round(H * scale * dpr);
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- 坐标映射 ----------
+  function toLogical(e) {
+    var rect = canvas.getBoundingClientRect();
+    var cx = (e.clientX - rect.left) / rect.width * W;
+    var cy = (e.clientY - rect.top) / rect.height * H;
+    return { x: cx, y: cy };
+  }
+
+  // ---------- 音频（轻量 WebAudio） ----------
+  var actx = null, muted = false;
+  function ensureAudio() {
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+    if (actx && actx.state === 'suspended') actx.resume();
+  }
+  function tone(freq, dur, type, vol) {
+    if (muted || !actx) return;
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    g.gain.value = vol || 0.12;
+    o.connect(g); g.connect(actx.destination);
+    var t = actx.currentTime;
+    g.gain.setValueAtTime(g.gain.value, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  function chime(ok, perfect) {
+    if (ok) {
+      var notes = perfect ? [523.25, 659.25, 783.99] : [523.25, 659.25];
+      notes.forEach(function (f, i) { setTimeout(function () { tone(f, 0.4, 'sine', 0.12); }, i * 70); });
+    } else {
+      tone(160, 0.18, 'triangle', 0.08);
+    }
+  }
+
+  // ---------- 输入 ----------
+  var itemDragging = false, trayDragging = false;
+  var trayStartX = 0, trayStartScroll = 0;
+  function inTray(y) { return y >= GameLib.TRAY_Y0 && y <= GameLib.TRAY_Y1; }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    ensureAudio();
+    e.preventDefault();
+    var p = toLogical(e);
+    if (G.phase === 'menu') { G.start(); return; }
+    if (G.phase === 'levelclear') { G.nextLevel(); return; }
+    if (G.phase === 'play') {
+      if (G.beginDrag(p.x, p.y)) {
+        itemDragging = true; canvas.setPointerCapture(e.pointerId);
+      } else if (inTray(p.y)) {
+        trayDragging = true; trayStartX = p.x; trayStartScroll = G.trayScrollX;
+        canvas.setPointerCapture(e.pointerId);
+      }
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!itemDragging && !trayDragging) return;
+    e.preventDefault();
+    var p = toLogical(e);
+    if (itemDragging) G.moveDrag(p.x, p.y);
+    else if (trayDragging) G.trayScrollX = G.clampTrayScroll(trayStartScroll + (p.x - trayStartX));
+  });
+  function endDrag(e) {
+    if (itemDragging) {
+      itemDragging = false;
+      var p = toLogical(e);
+      var res = G.endDrag(p.x, p.y);
+      if (res) chime(res.ok, res.perfect);
+    } else if (trayDragging) {
+      trayDragging = false;
+    }
+    try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', function (e) { itemDragging = false; trayDragging = false; G.drag = null; });
+
+  document.getElementById('mute').addEventListener('click', function () {
+    muted = !muted;
+    this.textContent = muted ? '🔇' : '🔊';
+  });
+
+  // ---------- 主循环 ----------
+  function loop() {
+    G.tick();
+    RenderLib.render(ctx, G);
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  // 测试钩子
+  window.__GLASSHAVEN = {
+    G: G,
+    start: function () { G.start(); },
+    begin: function (x, y) { return G.beginDrag(x, y); },
+    move: function (x, y) { G.moveDrag(x, y); },
+    end: function (x, y) { return G.endDrag(x, y); },
+    remaining: function () { return G.itemsRemaining(); },
+    shelfAt: function (x, y) { return G.shelfAt(x, y); }
+  };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>亮窗 · 整活（随便砸）</title>
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0a1024}
+canvas{display:block;touch-action:none;cursor:crosshair}
+#hud{position:fixed;left:14px;top:12px;color:rgba(214,222,240,.62);font:13px/1.7 "Microsoft YaHei",sans-serif;letter-spacing:1px;pointer-events:none;user-select:none;text-shadow:0 1px 6px rgba(0,0,0,.5)}
+#tip{position:fixed;left:0;right:0;top:30%;text-align:center;color:rgba(222,230,246,.62);font:14px/2 "Microsoft YaHei",sans-serif;letter-spacing:2px;pointer-events:none;user-select:none;transition:opacity 2.5s;text-shadow:0 1px 8px rgba(0,0,0,.5)}
+#poem{position:fixed;left:0;right:0;bottom:9%;text-align:center;color:rgba(244,232,214,0);font:15px/2.1 "Microsoft YaHei",serif;letter-spacing:2.5px;pointer-events:none;user-select:none;transition:color 6s;text-shadow:0 1px 10px rgba(0,0,0,.35)}
+#snd{position:fixed;right:14px;top:12px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(210,220,240,.22);background:rgba(16,24,44,.4);color:rgba(214,222,240,.55);font-size:15px;cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud"></div>
+<div id="tip">失眠？反正也睡不着。<br>抓起一束暖光，随便砸——<br>砸哪砸哪，砸着砸着就笑了。<br><span style="opacity:.7;font-size:12px">（每扇窗都是一个家，砸多了，它们也是有脾气的）</span></div>
+<div id="poem">你把这座城砸得挺亮——现在，轮到你睡了。</div>
+<button id="snd">♪</button>
+<script>
+'use strict';
+/* ============ 亮窗 · 整活（随便砸） ============
+   054 衍生：把那点暖光当弹弓，点哪砸哪，不穿透。
+   每扇窗是一个固定的家，有性格与情绪：和气、暴脾气、熟睡、闷声。
+   砸暗窗会亮、会吵醒、会骂人；砸亮窗有的陪你整活、有的直接发怒、灯被砸灭；
+   打到空白就噗一下消失。无目标、无输赢，纯整活。 */
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const hud=document.getElementById('hud'),tipEl=document.getElementById('tip'),poemEl=document.getElementById('poem'),sndBtn=document.getElementById('snd');
+let W=0,H=0,DPR=1,GROUND=0;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+function rgba(r,g,b,a){a=(a===undefined||isNaN(a))?0:a;a=+clamp(a,0,1).toFixed(3);return 'rgba('+Math.round(r)+','+Math.round(g)+','+Math.round(b)+','+a+')';}
+function mixC(c1,c2,t){return [lerp(c1[0],c2[0],t),lerp(c1[1],c2[1],t),lerp(c1[2],c2[2],t)];}
+let seed=20260726;
+function rnd(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}
+function rr(a,b){return a+Math.random()*(b-a);}
+function pick(arr){return arr[(Math.random()*arr.length)|0];}
+
+/* ---------- 状态 ---------- */
+const state={t:0,thrown:0,stories:0,won:false,poem:false,tipHidden:false};
+let lastLifeLine='';
+
+/* ---------- 文字池 ---------- */
+const STAR_LINES=['你礼貌吗','别砸我','哎哟','？','这光，它自己来的','星星：手贱'];
+const MOON_LINES=['月亮：别砸我脸','月亮：我在值班呢','月亮：文明观星哈','月亮：再砸报警了','月：你今晚挺闲啊','月亮：留点面子'];
+/* 和气型：就是原来的真·夜生活梗，越砸越有节目效果 */
+const LIFE_LINES=[
+'世界杯决赛夜，他蹦起来撞床头柜，全楼都醒了',
+'第三杯下肚，前任还是没回消息，猫嫌弃地走了',
+'对不住了哥——这束光，它自己飞进你窗户的',
+'老板说「不急」，翻译：现在就要',
+'肖四背了三遍，知识点比我还清醒',
+'520 抢票手速比工资涨得快，然后……没抢到',
+'又刷到两年前那条视频了，还是没看完',
+'人类幼崽，凌晨三点的暴君',
+'这把 Carry 了，女朋友说你别打了',
+'过午不食？现在过夜不食，烧烤真香',
+'家人们谁懂啊，凌晨买的面膜，早上发现买三箱',
+'线上又炸了，程序员和服务器一起失眠',
+'说好看一集，看了八集，天亮了',
+'深呼吸——然后打开了外卖软件',
+'朋友圈深夜 emo 小作文，删了又写',
+'抢茅台秒没，抢红包手速拉满',
+'班味太重，洗了三次澡没洗净',
+'city 不 city 啊，凌晨还在 city',
+'发疯文学写一半，睡着了',
+'电子榨菜追完了，空虚了'
+];
+/* 暴脾气：先压着，再发怒，最后灯被砸灭 */
+const HOT_CALM=['……谁？','大半夜的，轻点','哎我刚要睡','（翻了个身）'];
+const HOT_ANGRY=['你他妈大半夜砸我窗户？！','有完没完！','再砸我报警了！','我明天还要上班！','你跟我有仇是吧'];
+const HOT_SMASH=['灯被你砸灭了，满意了？','行，灭了，你清静了','（啪——灯碎了）','没光了，你高兴了？'];
+const HOT_DEAD=['没灯了还砸？','（黑暗中传来磨牙声）','真没完了是吧','灯都没了，省省吧'];
+/* 熟睡型：被吵醒开灯骂两句，一会儿又睡了 */
+const SLEEPY_WAKE=['谁啊！大半夜的！','我刚睡着……','干嘛呢干嘛呢！','（猛地开灯）你最好有事','困……谁砸的'];
+const SLEEPY_ANGRY=['还砸？！我明天要死要活的','把光扔了回去','你再砸我真起来了','（把枕头砸回来了）'];
+/* 闷声型：关着灯也回文字，砸够才不情不愿开灯 */
+const GRUMPY_DARK=['（灯没开，闷声骂了句）','别砸了，我都听见了','（黑暗里翻了个白眼）','砸吧砸吧，反正我不亮','大半夜的，烦不烦'];
+const GRUMPY_LIGHT=['行行行，开了还不行','（不情不愿亮了灯）','服了你了，亮了','（啪，灯亮了，还是骂）'];
+
+/* ---------- 城市 ---------- */
+const FAR=[],NEAR=[],WIN=[];
+const home={x:0,y:0,w:96,h:74};
+const PERSONAS=['cheerful','cheerful','cheerful','hothead','hothead','sleepy','sleepy','sleepy','grumpy','grumpy'];
+function buildCity(){
+  seed=20260726;FAR.length=0;NEAR.length=0;WIN.length=0;
+  let x=0;
+  while(x<1){const w=0.05+rnd()*0.09;FAR.push({nx:x,nw:w,nh:0.16+rnd()*0.22});x+=w+0.004+rnd()*0.02;}
+  x=-0.02;
+  while(x<1){
+    const w=0.07+rnd()*0.08,b={nx:x,nw:w,nh:0.2+rnd()*0.33,cols:2+((rnd()*4)|0),rows:3+((rnd()*6)|0),x:0,y:0,w:0,h:0};
+    NEAR.push(b);
+    for(let c=0;c<b.cols;c++)for(let r=0;r<b.rows;r++){
+      const persona=pick(PERSONAS);
+      const startsLit=(persona==='cheerful'||persona==='hothead');
+      WIN.push({b,c,r,x:0,y:0,sw:10,sh:14,lit:startsLit,hits:0,flash:0,cd:0,glow:0,phase:rnd()*6.28,
+                persona,mood:0,wakeTimer:0,smashed:false});
+    }
+    x+=w+0.012+rnd()*0.03;
+  }
+}
+function layout(){
+  GROUND=H-30;
+  for(const b of FAR){b.x=b.nx*W;b.w=b.nw*W;b.h=b.nh*H;b.y=GROUND-8-b.h;}
+  for(const b of NEAR){b.x=b.nx*W;b.w=Math.max(52,b.nw*W);b.h=b.nh*H;b.y=GROUND-b.h;}
+  for(const w of WIN){
+    const b=w.b,padX=b.w*0.16,padY=18;
+    const gw=(b.w-padX*2)/b.cols,gh=(b.h-padY-14)/b.rows;
+    w.x=b.x+padX+gw*(w.c+0.5);w.y=b.y+padY+gh*(w.r+0.5);
+    w.sw=Math.min(13,gw*0.5);w.sh=Math.min(16,gh*0.55);
+  }
+  home.x=W*0.5;home.y=GROUND;
+}
+function litCount(){let n=0;for(const w of WIN)if(w.lit)n++;return n;}
+
+/* ---------- 天空 ---------- */
+let stars=[],moon={x:0,y:0,r:24,flash:0,cd:0};
+function makeStars(){stars=[];const n=Math.floor(W*H/9000);for(let i=0;i<n;i++)stars.push({x:Math.random()*W,y:Math.random()*H*0.72,r:0.4+Math.random()*1.1,p:Math.random()*6.28,flash:0,cd:0});}
+function makeMoon(){moon.x=W*0.8;moon.y=H*0.16;moon.flash=0;moon.cd=0;}
+
+/* ---------- 粒子 ---------- */
+const ripples=[],floats=[],dusts=[],pellets=[];
+function ripple(x,y,col){ripples.push({x,y,r:4,vr:34,a:0.34,col:col||[240,228,200]});}
+function floatText(x,y,txt,warm){floats.push({x,y,txt,age:0,life:5.2,warm:!!warm});}
+function puff(x,y){for(let i=0;i<7;i++)dusts.push({x,y,vx:rr(-26,26),vy:rr(-34,-6),age:0,life:rr(0.5,1.1)});ripple(x,y,[170,182,210]);}
+function fire(x,y){
+  const sx=home.x,sy=home.y-home.h+18;
+  const tx=clamp(x,0,W),ty=clamp(y,0,H);
+  const dist=Math.hypot(tx-sx,ty-sy);
+  const dur=clamp(dist/720,0.34,0.82);
+  const arc=Math.min(170,dist*0.22)+30;
+  pellets.push({sx,sy,tx,ty,tau:0,dur,arc,trail:[],age:0});
+  state.thrown++;
+  if(!state.tipHidden){state.tipHidden=true;tipEl.style.opacity='0';}
+}
+
+/* ---------- 音效 ---------- */
+let ac=null,muted=true;
+function ensureAc(){try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume();}catch(e){}}
+function tone(freq,vol,dur,type){
+  if(muted)return;
+  try{
+    ensureAc();if(!ac)return;
+    const t0=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+    o.type=type||'sine';o.frequency.value=freq;
+    g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(vol,t0+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    o.connect(g).connect(ac.destination);o.start(t0);o.stop(t0+dur+0.02);
+  }catch(e){}
+}
+function noiseBurst(vol,dur){
+  if(muted)return;
+  try{
+    ensureAc();if(!ac)return;
+    const t0=ac.currentTime,n=Math.floor(ac.sampleRate*dur);
+    const buf=ac.createBuffer(1,n,ac.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,2);
+    const src=ac.createBufferSource();src.buffer=buf;
+    const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=900;
+    const g=ac.createGain();g.gain.value=vol;
+    src.connect(f).connect(g).connect(ac.destination);src.start(t0);
+  }catch(e){}
+}
+function playThunk(){if(muted)return;ensureAc();if(!ac)return;const t0=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='sine';o.frequency.setValueAtTime(200,t0);o.frequency.exponentialRampToValueAtTime(90,t0+0.12);g.gain.setValueAtTime(0.06,t0);g.gain.exponentialRampToValueAtTime(0.0001,t0+0.16);o.connect(g).connect(ac.destination);o.start(t0);o.stop(t0+0.18);}
+function playSwitch(){if(muted)return;ensureAc();if(!ac)return;const t0=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.setValueAtTime(420,t0);o.frequency.exponentialRampToValueAtTime(880,t0+0.06);g.gain.setValueAtTime(0.04,t0);g.gain.exponentialRampToValueAtTime(0.0001,t0+0.12);o.connect(g).connect(ac.destination);o.start(t0);o.stop(t0+0.14);}
+function playSmash(){if(muted)return;ensureAc();if(!ac)return;noiseBurst(0.12,0.25);const t0=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='sawtooth';o.frequency.setValueAtTime(300,t0);o.frequency.exponentialRampToValueAtTime(60,t0+0.3);g.gain.setValueAtTime(0.05,t0);g.gain.exponentialRampToValueAtTime(0.0001,t0+0.32);o.connect(g).connect(ac.destination);o.start(t0);o.stop(t0+0.34);}
+function playPuff(){if(muted)return;noiseBurst(0.05,0.18);}
+const NOTES=[523.25,587.33,659.25,783.99,880];
+function chime(i,vol){
+  if(muted)return;
+  try{
+    ensureAc();if(!ac)return;
+    const t0=ac.currentTime,f=NOTES[i%NOTES.length];
+    const o=ac.createOscillator(),g=ac.createGain();
+    o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(vol||0.05,t0+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t0+1.6);
+    o.connect(g).connect(ac.destination);o.start(t0);o.stop(t0+1.7);
+  }catch(e){}
+}
+sndBtn.addEventListener('click',e=>{e.stopPropagation();muted=!muted;sndBtn.textContent=muted?'♪':'♫';sndBtn.style.color=muted?'rgba(214,222,240,.55)':'rgba(255,224,170,.9)';if(!muted){tone(660,0.04,0.4);}});
+
+/* ---------- 命中结算（在落点精确判定一处，不穿透） ---------- */
+function resolveAt(tx,ty){
+  let bw=null,bd=1e9;
+  for(const w of WIN){const d=Math.hypot(w.x-tx,w.y-ty),r=Math.max(w.sw,w.sh)/2+6;if(d<r&&d<bd){bd=d;bw=w;}}
+  if(bw){hitWindow(bw);return;}
+  for(const s of stars){if(s.cd<=0&&Math.hypot(s.x-tx,s.y-ty)<s.r+10){hitStar(s);return;}}
+  if(moon.cd<=0&&Math.hypot(moon.x-tx,moon.y-ty)<moon.r+9){hitMoon();return;}
+  puff(tx,ty);playPuff();
+}
+function hitStar(s){s.flash=1;s.cd=0.4;if(Math.random()<0.3)floatText(s.x,s.y-8,pick(STAR_LINES),false);tone(1280,0.03,0.16,'triangle');}
+function hitMoon(){moon.flash=1;moon.cd=0.4;floatText(moon.x,moon.y-moon.r-10,pick(MOON_LINES),true);tone(820,0.035,0.22);}
+
+/* ---------- 窗户：固定的人家，有性格与情绪 ---------- */
+function hitWindow(w){
+  w.cd=0.5;w.flash=1;playThunk();
+  w.hits++;
+  switch(w.persona){
+    case 'cheerful':{ // 和气型：恒亮，怎么砸都陪你整活
+      let line;
+      if(w.hits<=2)line=pick(LIFE_LINES);
+      else if(w.hits<=6)line=pick(['还砸呀，灯都亮一宿了','行吧，反正我也睡不着','你比我还闲','砸够本了哈']);
+      else line=pick(['你这劲头，我服了','灯亮着呢，歇会儿吧','再砸天要亮了']);
+      w.glow=1;state.stories++;floatText(w.x,w.y-26,line,true);ripple(w.x,w.y,[255,220,160]);
+      break;}
+    case 'hothead':{ // 暴脾气：先压着，再发怒，最后灯被砸灭
+      if(w.lit&&!w.smashed){
+        if(w.hits<=2){w.mood=0;floatText(w.x,w.y-24,pick(HOT_CALM),false);}
+        else if(w.hits<=4){w.mood=1;floatText(w.x,w.y-24,pick(HOT_ANGRY),false);}
+        else{w.mood=2;w.lit=false;w.smashed=true;floatText(w.x,w.y-24,pick(HOT_SMASH),false);ripple(w.x,w.y,[255,120,90]);playSmash();}
+      }else{
+        floatText(w.x,w.y-22,pick(HOT_DEAD),false);
+      }
+      break;}
+    case 'sleepy':{ // 熟睡型：被吵醒开灯骂两句，一会儿自动睡回去
+      if(!w.lit){
+        w.lit=true;w.mood=1;w.wakeTimer=4+Math.random()*3;
+        floatText(w.x,w.y-24,pick(SLEEPY_WAKE),false);ripple(w.x,w.y,[255,214,150]);playSwitch();
+      }else{
+        w.wakeTimer=4+Math.random()*3;w.mood=2;
+        floatText(w.x,w.y-24,pick(SLEEPY_ANGRY),false);
+      }
+      break;}
+    case 'grumpy':{ // 闷声型：关着灯也回文字，砸够才不情不愿开灯
+      if(!w.lit){
+        if(w.hits<5){w.flash=1;floatText(w.x,w.y-22,pick(GRUMPY_DARK),false);}
+        else{w.lit=true;floatText(w.x,w.y-24,pick(GRUMPY_LIGHT),true);ripple(w.x,w.y,[255,214,150]);playSwitch();}
+      }else{
+        floatText(w.x,w.y-22,pick(GRUMPY_LIGHT),true);
+      }
+      break;}
+  }
+  checkWin();
+}
+function checkWin(){
+  if(state.won)return;
+  if(litCount()>=16||litCount()+state.stories>=42){
+    state.won=true;poemEl.style.color='rgba(255,228,180,.9)';
+    tone(523,0.05,0.6);setTimeout(()=>tone(784,0.05,0.6),300);
+  }
+}
+
+/* ---------- 输入 ---------- */
+let isDown=false,lastFire=0,downX=0,downY=0,dragging=false,lastDownT=0;
+cv.addEventListener('pointerdown',e=>{
+  isDown=true;dragging=false;downX=e.clientX;downY=e.clientY;
+  const now=performance.now();
+  if(now-lastDownT>70){fire(e.clientX,e.clientY);lastDownT=now;} // 单击只发一颗；70ms 防抖挡掉硬件偶发双触发
+});
+cv.addEventListener('pointermove',e=>{
+  if(!isDown)return;
+  if(!dragging){ // 只有在按下点附近真的拖动超过 8px，才算「拖拽连发」，单击的微抖动不触发
+    if(Math.hypot(e.clientX-downX,e.clientY-downY)>8){dragging=true;lastFire=state.t;}
+    else return;
+  }
+  if(state.t-lastFire>0.1){lastFire=state.t;fire(e.clientX,e.clientY);}
+});
+window.addEventListener('pointerup',()=>{isDown=false;});
+window.addEventListener('pointercancel',()=>{isDown=false;});
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  state.t+=dt;
+  for(let i=pellets.length-1;i>=0;i--){
+    const p=pellets[i];
+    p.age+=dt;p.tau+=dt/p.dur;
+    const t=clamp(p.tau,0,1);
+    const ex=lerp(p.sx,p.tx,t),ey=lerp(p.sy,p.ty,t)-p.arc*Math.sin(Math.PI*t);
+    p.x=ex;p.y=ey;
+    p.trail.push({x:ex,y:ey});if(p.trail.length>10)p.trail.shift();
+    if(p.tau>=1){resolveAt(p.tx,p.ty);pellets.splice(i,1);}
+  }
+  for(const s of stars)if(s.cd>0)s.cd-=dt;
+  if(moon.cd>0)moon.cd-=dt;
+  for(const w of WIN){
+    if(w.cd>0)w.cd-=dt;
+    if(w.flash>0)w.flash=Math.max(0,w.flash-dt*3);
+    if(w.glow>0)w.glow=Math.max(0.3,w.glow-dt*0.1);
+    if(w.persona==='sleepy'&&w.lit){
+      w.wakeTimer-=dt;
+      if(w.wakeTimer<=0){w.lit=false;w.mood=0;floatText(w.x,w.y-22,'(又睡了……)',false);}
+    }
+  }
+  for(const s of stars)if(s.flash>0)s.flash=Math.max(0,s.flash-dt*2.2);
+  if(moon.flash>0)moon.flash=Math.max(0,moon.flash-dt*1.8);
+  for(let i=ripples.length-1;i>=0;i--){const r=ripples[i];r.r+=r.vr*dt;r.a-=dt*0.22;if(r.a<=0)ripples.splice(i,1);}
+  for(let i=floats.length-1;i>=0;i--){const f=floats[i];f.age+=dt;f.y-=dt*8;if(f.age>=f.life)floats.splice(i,1);}
+  for(let i=dusts.length-1;i>=0;i--){const d=dusts[i];d.age+=dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy+=dt*30;if(d.age>=d.life)dusts.splice(i,1);}
+  if(floats.length>42)floats.splice(0,floats.length-42);
+}
+
+/* ---------- 绘制 ---------- */
+function winColor(w){
+  if(!w.lit)return null;
+  if(w.mood>=2)return [255,150,108];
+  if(w.mood===1)return [255,190,120];
+  return [255,214,144];
+}
+function draw(){
+  ctx.fillStyle='#0a1024';ctx.fillRect(0,0,W,H);
+  const g=ctx.createLinearGradient(0,0,0,GROUND);
+  g.addColorStop(0,rgba(8,13,32,1));
+  g.addColorStop(1,rgba(22,33,62,1));
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,GROUND+2);
+  const hg=ctx.createRadialGradient(W*0.5,GROUND,10,W*0.5,GROUND,W*0.65);
+  hg.addColorStop(0,rgba(255,204,150,0.05));
+  hg.addColorStop(1,rgba(255,204,150,0));
+  ctx.fillStyle=hg;ctx.fillRect(0,0,W,GROUND+2);
+  for(const s of stars){
+    const tw=0.5+0.5*Math.sin(state.t*1.4+s.p),fl=s.flash;
+    const a=clamp(0.25+0.5*tw+fl*0.6,0,1),r=s.r*(1+fl*1.4);
+    ctx.fillStyle=rgba(220,228,248,a);ctx.beginPath();ctx.arc(s.x,s.y,r,0,6.283);ctx.fill();
+    if(fl>0.2){ctx.fillStyle=rgba(255,240,200,fl*0.4);ctx.beginPath();ctx.arc(s.x,s.y,r+4,0,6.283);ctx.fill();}
+  }
+  const ma=moon.flash,mx=moon.x,my=moon.y;
+  ctx.fillStyle=rgba(235,238,225,0.85+ma*0.15);ctx.beginPath();ctx.arc(mx,my,moon.r,0,6.283);ctx.fill();
+  ctx.fillStyle=rgba(8,13,32,0.9);ctx.beginPath();ctx.arc(mx-9,my-5,moon.r-3,0,6.283);ctx.fill();
+  if(ma>0){ctx.fillStyle=rgba(255,245,210,ma*0.4);ctx.beginPath();ctx.arc(mx,my,moon.r+10,0,6.283);ctx.fill();}
+  ctx.fillStyle=rgba(13,21,48,1);
+  for(const b of FAR)ctx.fillRect(b.x,b.y,b.w,b.h+10);
+  ctx.fillStyle=rgba(7,11,24,1);
+  for(const b of NEAR)ctx.fillRect(b.x,b.y,b.w,b.h+10);
+  for(const w of WIN){
+    if(!w.lit){
+      if(w.smashed){ // 灯被砸灭：暗，偶尔残火红闪
+        ctx.fillStyle=rgba(26,26,40,0.7);ctx.fillRect(w.x-w.sw/2,w.y-w.sh/2,w.sw,w.sh);
+        if(w.flash>0){ctx.fillStyle=rgba(255,110,80,w.flash*0.45);ctx.fillRect(w.x-w.sw/2,w.y-w.sh/2,w.sw,w.sh);}
+      }else{
+        ctx.fillStyle=rgba(30,38,62,0.5);ctx.fillRect(w.x-w.sw/2,w.y-w.sh/2,w.sw,w.sh);
+        if(w.flash>0){ctx.fillStyle=rgba(255,220,150,w.flash*0.5);ctx.fillRect(w.x-w.sw/2,w.y-w.sh/2,w.sw,w.sh);}
+      }
+      continue;
+    }
+    const fl=0.86+0.14*Math.sin(state.t*2.1+w.phase),col=winColor(w);
+    const glowR=26+w.flash*20+w.glow*16;
+    const glow=ctx.createRadialGradient(w.x,w.y,1,w.x,w.y,glowR);
+    glow.addColorStop(0,rgba(col[0],col[1],col[2],0.3+w.flash*0.3+w.glow*0.2));
+    glow.addColorStop(1,rgba(col[0],col[1],col[2],0));
+    ctx.fillStyle=glow;ctx.beginPath();ctx.arc(w.x,w.y,glowR,0,6.283);ctx.fill();
+    ctx.fillStyle=rgba(col[0],col[1],col[2],(0.8+w.flash*0.2)*fl);
+    ctx.fillRect(w.x-w.sw/2,w.y-w.sh/2,w.sw,w.sh);
+  }
+  for(const p of pellets){
+    for(let i=0;i<p.trail.length;i++){const q=p.trail[i];const a=(i/p.trail.length)*0.4;ctx.fillStyle=rgba(255,226,170,a);ctx.beginPath();ctx.arc(q.x,q.y,1.4,0,6.283);ctx.fill();}
+    ctx.fillStyle=rgba(255,232,180,0.95);ctx.beginPath();ctx.arc(p.x,p.y,3,0,6.283);ctx.fill();
+    ctx.fillStyle=rgba(255,232,180,0.2);ctx.beginPath();ctx.arc(p.x,p.y,9,0,6.283);ctx.fill();
+  }
+  const hx=home.x,hy=home.y,pulse=0.8+0.2*Math.sin(state.t*1.1);
+  ctx.fillStyle=rgba(10,14,28,1);ctx.fillRect(hx-home.w/2,hy-home.h,home.w,home.h);
+  ctx.beginPath();ctx.moveTo(hx-home.w/2-8,hy-home.h);ctx.lineTo(hx,hy-home.h-30);ctx.lineTo(hx+home.w/2+8,hy-home.h);ctx.closePath();ctx.fill();
+  const wy=hy-home.h+18;
+  const hg2=ctx.createRadialGradient(hx,wy,2,hx,wy,40*pulse);
+  hg2.addColorStop(0,rgba(255,214,140,0.4));hg2.addColorStop(1,rgba(255,214,140,0));
+  ctx.fillStyle=hg2;ctx.beginPath();ctx.arc(hx,wy,40*pulse,0,6.283);ctx.fill();
+  ctx.fillStyle=rgba(255,220,150,0.92);ctx.fillRect(hx-8,wy-10,16,20);
+  ctx.strokeStyle=rgba(60,44,30,0.8);ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(hx,wy-10);ctx.lineTo(hx,wy+10);ctx.moveTo(hx-8,wy);ctx.lineTo(hx+8,wy);ctx.stroke();
+  ctx.fillStyle=rgba(6,9,20,1);ctx.fillRect(0,GROUND,W,H-GROUND);
+  for(const r of ripples){
+    ctx.strokeStyle=rgba(r.col[0],r.col[1],r.col[2],clamp(r.a,0,1));
+    ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(r.x,r.y,r.r,0,6.283);ctx.stroke();
+  }
+  for(const d of dusts){const a=clamp(1-d.age/d.life,0,1)*0.5;ctx.fillStyle=rgba(255,226,170,a);ctx.beginPath();ctx.arc(d.x,d.y,1.4,0,6.283);ctx.fill();}
+  ctx.textAlign='center';
+  for(const f of floats){
+    const k=f.age/f.life;
+    const a=k<0.12?k/0.12:(k>0.75?(1-k)/0.25:1);
+    ctx.font='13px "Microsoft YaHei",sans-serif';
+    if(f.warm)ctx.fillStyle=rgba(255,230,186,a*0.9);else ctx.fillStyle=rgba(206,216,238,a*0.72);
+    ctx.fillText(f.txt,clamp(f.x,90,W-90),f.y);
+  }
+}
+
+/* ---------- HUD ---------- */
+let hudT=0;
+function updateHud(dt){
+  hudT-=dt;if(hudT>0)return;hudT=0.3;
+  hud.innerHTML='甩出的暖光 · '+state.thrown+'<br><span style="opacity:.72">此刻亮着的窗 · '+litCount()+'　·　深夜众生相 · '+state.stories+'</span>';
+}
+
+/* ---------- 主循环 ---------- */
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth;H=window.innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  layout();makeStars();makeMoon();
+}
+window.addEventListener('resize',resize);
+let last=0;
+function frame(ts){
+  const dt=Math.min(0.05,(ts-last)/1000||0.016);
+  last=ts;
+  update(dt);draw();updateHud(dt);
+  requestAnimationFrame(frame);
+}
+buildCity();
+resize();
+requestAnimationFrame(frame);
+setTimeout(()=>{if(!state.tipHidden)tipEl.style.opacity='0.85';},500);
+setTimeout(()=>{if(!state.tipHidden){tipEl.style.opacity='0';state.tipHidden=true;}},16000);
+
+window.__G={state,WIN,stars,moon,pellets,fire,resolveAt,hitWindow,hitStar,hitMoon,litCount,update,draw,get thrown(){return state.thrown;},get stories(){return state.stories;},get muted(){return muted;}};
+</script>
+</body>
+</html>

@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>瞬光 · Snap Glow</title>
+<style>
+  :root{
+    --bg0:#241836; --bg1:#33203f; --bg2:#43273a;
+    --ink:#FFF3EC; --text2:#E2B9D2; --glass:rgba(255,255,255,.10);
+    --glassBd:rgba(255,200,225,.26); --warm:#FFD36E; --good:#8AE6B0; --bad:#FF7A6B;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg0);
+    font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink); -webkit-user-select:none; user-select:none; touch-action:none;}
+  #stage{position:fixed;inset:0;}
+  #cv{position:absolute;inset:0;display:block;touch-action:none;}
+
+  .hud{position:fixed;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;
+    padding:14px 16px;pointer-events:none;z-index:5;}
+  .hud .grp{display:flex;gap:8px;align-items:center;pointer-events:auto;flex-wrap:wrap;}
+  .pill{background:var(--glass);border:1px solid var(--glassBd);border-radius:14px;
+    padding:8px 14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    font-size:13px;line-height:1.25;box-shadow:0 4px 18px rgba(40,15,40,.35);}
+  .pill .nm{font-weight:700;letter-spacing:1px;}
+  .pill .sub{font-size:11px;color:var(--text2);margin-top:2px;}
+  .hearts{font-size:16px;letter-spacing:2px;color:var(--bad);}
+  .btn{pointer-events:auto;background:var(--glass);border:1px solid var(--glassBd);border-radius:14px;
+    width:42px;height:42px;display:flex;align-items:center;justify-content:center;cursor:pointer;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:18px;color:var(--ink);
+    box-shadow:0 4px 18px rgba(40,15,40,.35);transition:transform .12s ease,background .12s ease;}
+  .btn:active{transform:scale(.92);background:rgba(255,255,255,.16);}
+  #hint{position:fixed;left:0;right:0;bottom:18px;text-align:center;font-size:13px;color:var(--text2);
+    pointer-events:none;z-index:5;letter-spacing:.5px;}
+  #toast{position:fixed;left:50%;top:16%;transform:translateX(-50%) translateY(-8px);
+    background:var(--glass);border:1px solid var(--glassBd);border-radius:16px;padding:10px 20px;
+    font-size:16px;font-weight:700;letter-spacing:2px;color:var(--warm);opacity:0;pointer-events:none;
+    z-index:9;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:opacity .3s ease,transform .3s ease;
+    box-shadow:0 8px 30px rgba(40,15,40,.4);}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+
+  .ov{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;
+    background:rgba(24,14,40,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:24px;}
+  .ov.show{display:flex;animation:fade .35s ease;}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .card{background:linear-gradient(160deg,#2a1a3c,#3a2347);border:1px solid var(--glassBd);border-radius:22px;
+    padding:26px 26px 30px;max-width:560px;width:100%;box-shadow:0 24px 70px rgba(20,10,30,.5);
+    max-height:88vh;overflow:auto;text-align:center;}
+  .card h1{margin:0 0 4px;font-size:24px;letter-spacing:1px;}
+  .card .tag{font-size:12px;color:var(--warm);letter-spacing:2px;margin-bottom:14px;text-transform:uppercase;}
+  .card p{margin:8px 0;font-size:14px;line-height:1.7;color:var(--ink);text-align:left;}
+  .card .center{text-align:center;}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;}
+  .act{flex:1;min-width:120px;text-align:center;padding:13px 10px;border-radius:14px;cursor:pointer;
+    font-size:15px;font-weight:600;border:1px solid var(--glassBd);background:var(--glass);
+    transition:transform .12s ease,background .12s ease;}
+  .act.primary{background:var(--warm);color:#3a2347;border-color:var(--warm);}
+  .act:active{transform:scale(.96);}
+  .muted{color:var(--text2);}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px;}
+  .stat{background:rgba(255,255,255,.06);border:1px solid var(--glassBd);border-radius:14px;padding:12px;}
+  .stat .v{font-size:22px;font-weight:800;color:var(--warm);}
+  .stat .l{font-size:11px;color:var(--text2);margin-top:3px;}
+  ul.rules{text-align:left;font-size:13px;line-height:1.8;color:var(--ink);margin:8px 0;padding-left:18px;}
+  ul.rules li{margin:4px 0;}
+  html.autoshot .ov{display:none!important;}
+  html.autoshot #hint,#toast{display:none!important;}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<div class="hud" id="hud">
+  <div class="grp">
+    <div class="pill"><div class="nm" id="elScore">0</div><div class="sub">分数 · 最佳 <span id="elBest">0</span></div></div>
+    <div class="pill" id="comboPill" style="display:none"><div class="nm" id="elCombo">x1</div><div class="sub">连击</div></div>
+    <div class="pill"><div class="nm" id="elAcc">100%</div><div class="sub">命中率</div></div>
+  </div>
+  <div class="grp">
+    <div class="pill"><span class="hearts" id="elHearts">♥♥♥</span><div class="sub" id="elStage" style="margin-top:2px">第 1 阶</div></div>
+    <div class="btn" id="btnMute" title="静音">♪</div>
+    <div class="btn" id="btnRestart" title="重来">↻</div>
+    <div class="btn" id="btnHelp" title="说明">?</div>
+  </div>
+</div>
+<div id="hint">光点亮起时轻轻一点，送它们回家 · 别碰暗红的危险光</div>
+<div id="toast"></div>
+
+<!-- start / menu -->
+<div class="ov show" id="menuOv">
+  <div class="card">
+    <div class="tag">SNAP GLOW</div>
+    <h1>瞬光</h1>
+    <p class="center muted">夜灯小屋里，光点会悄悄亮起。</p>
+    <p>它们在熄灭前需要你轻轻一点，送它们回家——点得越准、越连贯，分数越高。<br/>
+       但暗红色的危险光别碰，让它自己熄灭就好。<br/>
+       漏接或误碰都会折损一盏「心」，三盏用尽今晚就收工。</p>
+    <p class="muted" style="font-size:13px">零倒计时 · 陪你越点越顺 · 最佳分与最高连击存本地可分享比拼</p>
+    <div class="row"><div class="act primary" id="btnStart">点亮今晚</div></div>
+  </div>
+</div>
+
+<!-- game over -->
+<div class="ov" id="overOv">
+  <div class="card">
+    <div class="tag">TONIGHT</div>
+    <h1>今晚收工</h1>
+    <div class="stats">
+      <div class="stat"><div class="v" id="ovScore">0</div><div class="l">得分</div></div>
+      <div class="stat"><div class="v" id="ovBest">0</div><div class="l">最佳</div></div>
+      <div class="stat"><div class="v" id="ovCombo">0</div><div class="l">最高连击</div></div>
+      <div class="stat"><div class="v" id="ovAcc">0%</div><div class="l">命中率</div></div>
+    </div>
+    <p class="center muted" id="ovNote" style="margin-top:14px"></p>
+    <div class="row"><div class="act primary" id="btnAgain">再来一晚</div></div>
+  </div>
+</div>
+
+<!-- help -->
+<div class="ov" id="helpOv">
+  <div class="card">
+    <div class="tag">怎么玩</div>
+    <h1>规则</h1>
+    <ul class="rules">
+      <li><b>点亮光点</b>：暖色光点亮起后，在它熄灭前点一下即得分数。</li>
+      <li><b>越快越准分越高</b>：刚亮起就点（反应快）与连续不中断（连击）都会放大分数。</li>
+      <li><b>金色光点</b>：三倍分，看到了别手软。</li>
+      <li><b>暗红危险光</b>：带刺、写着「!」，千万别点，让它自己暗下去。</li>
+      <li><b>三盏心</b>：漏接一个光点或误点危险光，都会折损一盏；三盏用尽今晚收工。</li>
+      <li>越往后光点亮得越密、熄灭越快（陪你慢慢变强）。</li>
+    </ul>
+    <div class="row"><div class="act primary" id="helpClose">明白了</div></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  // ====================== config ======================
+  const DPR_CAP = 2.6;
+  const AUTO = /[?&]auto=1/.test(location.search);
+  const KEY = 'snapglow_v1';
+  const NORMAL_HUES = [14, 28, 44, 352, 20]; // 暖色可爱色相
+
+  // ====================== save ======================
+  let save = { best:0, bestCombo:0, mute:false };
+  function loadSave(){
+    try{ const s = JSON.parse(localStorage.getItem(KEY)); if(s && typeof s==='object'){ save = Object.assign(save, s); } }catch(e){}
+  }
+  function persist(){ try{ localStorage.setItem(KEY, JSON.stringify(save)); }catch(e){} }
+
+  // ====================== audio ======================
+  let actx=null, master=null;
+  const PENTA=[0,2,4,7,9,12,14,16,19,21];
+  function ensureAudio(){
+    if(actx) return;
+    try{
+      actx = new (window.AudioContext||window.webkitAudioContext)();
+      master = actx.createGain(); master.gain.value = save.mute?0:0.5; master.connect(actx.destination);
+    }catch(e){ actx=null; }
+  }
+  function note(semi, when, dur, gain, type){
+    if(!actx) return;
+    const t = actx.currentTime + (when||0);
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type||'sine';
+    o.frequency.value = 261.63*Math.pow(2, semi/12);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain||0.25, t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+0.02);
+  }
+  function popSound(combo){ if(!actx) return; const i=Math.min(combo,16); const semi=PENTA[i%PENTA.length]+12*((i/PENTA.length)|0); note(semi,0,0.22,0.22,'sine'); }
+  function buzz(){ if(!actx) return; note(-6,0,0.18,0.22,'square'); note(-9,0.02,0.2,0.18,'square'); }
+  function missSound(){ if(!actx) return; note(-3,0,0.2,0.16,'triangle'); }
+  function overSound(){ if(!actx) return; [4,2,0,-3].forEach((s,k)=> note(s, k*0.09, 0.5, 0.18, 'sine')); }
+  function setMuted(m){ save.mute=m; if(master) master.gain.value=m?0:0.5; persist(); }
+
+  // ====================== canvas / layout ======================
+  const stageEl=document.getElementById('stage'), cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+  let W=0,H=0,dpr=1;
+  let state=null, geom={};
+
+  function resetState(){
+    state = {
+      phase: AUTO ? 'play' : 'menu',
+      orbs:[], particles:[], floats:[],
+      score:0, combo:0, maxCombo:0, hits:0, misses:0, taps:0, bombHits:0,
+      grace:3, spawnT:0.7, stage:1, t:0, shake:0, lastHitT:0
+    };
+  }
+  function topMargin(){ return 92; }
+  function layout(){
+    geom = { top: topMargin(), k: Math.min(W,H)/720 };
+  }
+  function resize(){
+    const w = stageEl.clientWidth||window.innerWidth, h = stageEl.clientHeight||window.innerHeight;
+    W=w; H=h; dpr=Math.min(DPR_CAP, (window.devicePixelRatio||1));
+    cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    if(state) layout();
+  }
+
+  // ====================== spawning ======================
+  function spawnInterval(){ return Math.max(0.42, 1.15 - state.stage*0.06) * (0.8 + Math.random()*0.4); }
+  function orbLife(){ return Math.max(0.8, 1.9 - state.stage*0.09); }
+  function maxOrbs(){ return Math.min(6, 3 + ((state.stage/2)|0)); }
+
+  function spawnOrb(o){
+    const s=state, k=geom.k;
+    let type = (o && o.type) ? o.type : 'normal';
+    if(!o || !o.type){
+      const rb=Math.random();
+      const bombP = Math.min(0.22, 0.10 + s.stage*0.008);
+      const goldP = 0.06;
+      if(rb < bombP) type='bomb';
+      else if(rb < bombP+goldP) type='gold';
+    }
+    const r = (type==='gold'?30:24 + Math.random()*10) * Math.max(0.7,k);
+    const tm = geom.top + r + 8;
+    let x = o&&o.x!=null ? o.x : (r+24 + Math.random()*(W - 2*(r+24)));
+    let y = o&&o.y!=null ? o.y : (tm + Math.random()*(H - tm - r - 24));
+    if(o&&o.x==null){
+      for(let t=0;t<10;t++){
+        let ok=true;
+        for(const ex of s.orbs){ if(Math.hypot(ex.x-x,ex.y-y) < ex.r+r+20){ ok=false; break; } }
+        if(ok) break;
+        x = r+24 + Math.random()*(W-2*(r+24));
+        y = tm + Math.random()*(H-tm-r-24);
+      }
+    }
+    const maxLife = o&&o.life!=null ? o.life : orbLife();
+    const hue = type==='bomb'? 350 : type==='gold'? 47 : NORMAL_HUES[(Math.random()*NORMAL_HUES.length)|0];
+    s.orbs.push({ x, y, r, type, life:maxLife, maxLife, hue, popping:false, popT:0, dead:false, phase:Math.random()*6.28 });
+  }
+
+  // ====================== actions ======================
+  function comboMult(){ return 1 + Math.min(state.combo,30)*0.1; }
+  function spawnBurst(x,y,hue,n){
+    for(let i=0;i<n;i++){
+      const a=Math.random()*6.283, sp=60+Math.random()*150;
+      state.particles.push({ x,y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp-30, g:40, life:0.4+Math.random()*0.4, t:0, hue, r:2+Math.random()*2.5 });
+    }
+  }
+  function showFloat(x,y,text,color,big){
+    state.floats.push({ x, y, text, color, t:0, dur:0.85, big:!!big });
+  }
+  function resolveTap(o){
+    const s=state; s.taps++;
+    if(o.type==='bomb'){
+      o.popping=true; o.popT=0; s.combo=0; s.grace--; s.bombHits++;
+      s.shake=Math.max(s.shake,11); spawnBurst(o.x,o.y,350,16); showFloat(o.x,o.y,'✕','#ff7a6b',true); buzz();
+      return;
+    }
+    const patience = Math.max(0, Math.min(1, o.life/o.maxLife));
+    const base = o.type==='gold'? 30 : 10;
+    const mult = comboMult() * (0.6 + 0.4*patience);
+    const gain = Math.max(1, Math.round(base*mult));
+    s.score += gain; s.combo++; s.maxCombo=Math.max(s.maxCombo,s.combo); s.hits++;
+    if(o.type==='gold'){ s.shake=Math.max(s.shake,4); spawnBurst(o.x,o.y,47,22); showFloat(o.x,o.y,'+'+gain,'#ffd86e',true); }
+    else { spawnBurst(o.x,o.y,o.hue,14); showFloat(o.x,o.y,'+'+gain,'hsl('+o.hue+',90%,78%)'); }
+    o.popping=true; o.popT=0; popSound(s.combo);
+  }
+  function tap(px,py){
+    const s=state; if(!s||s.phase!=='play') return;
+    ensureAudio(); if(actx&&actx.state==='suspended') actx.resume();
+    for(let i=s.orbs.length-1;i>=0;i--){ const o=s.orbs[i];
+      if(o.popping) continue;
+      if(Math.hypot(o.x-px,o.y-py) < o.r*1.14) return resolveTap(o);
+    }
+    // 空点不罚，只是没接到
+  }
+  function gameOver(){
+    const s=state; s.phase='over';
+    save.best = Math.max(save.best, s.score);
+    save.bestCombo = Math.max(save.bestCombo||0, s.maxCombo);
+    persist();
+    overSound();
+    el('ovScore').textContent = s.score;
+    el('ovBest').textContent = save.best;
+    el('ovCombo').textContent = s.maxCombo;
+    const acc = s.taps>0 ? Math.round(s.hits/s.taps*100) : 0;
+    el('ovAcc').textContent = acc+'%';
+    el('ovNote').textContent = s.score>=save.best && s.score>0 ? '刷新最佳！这晚的灯，被你点得很亮。' : '慢慢来，光不急着走。';
+    el('overOv').classList.add('show');
+  }
+
+  // ====================== update ======================
+  function update(dt){
+    if(dt>0.05) dt=0.05; if(dt<0) dt=0;
+    const s=state; if(!s) return;
+    s.t += dt;
+    if(s.phase==='play'){
+      s.spawnT -= dt;
+      if(s.spawnT<=0 && s.orbs.length < maxOrbs()){ spawnOrb(); s.spawnT = spawnInterval(); }
+    }
+    for(const o of s.orbs){
+      if(o.popping){ o.popT+=dt; if(o.popT>0.3) o.dead=true; continue; }
+      o.phase += dt;
+      if(s.phase==='play'){
+        o.life -= dt;
+        if(o.life<=0){
+          if(o.type==='bomb'){ o.dead=true; }
+          else { o.dead=true; s.misses++; s.combo=0; s.grace--; s.shake=Math.max(s.shake,5); showFloat(o.x,o.y,'✕','#ff9e8a'); missSound(); }
+        }
+      }
+    }
+    if(s.orbs.length) s.orbs = s.orbs.filter(o=>!o.dead);
+    // 陪练式进阶
+    while(s.hits >= s.stage*12) s.stage++;
+    if(s.grace<=0 && s.phase==='play') gameOver();
+    for(const p of s.particles){ p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=p.g*dt; p.life-=dt; }
+    if(s.particles.length) s.particles = s.particles.filter(p=>p.life>0);
+    for(const f of s.floats){ f.t+=dt; f.y-=34*dt; }
+    if(s.floats.length) s.floats = s.floats.filter(f=>f.t<f.dur);
+    if(s.shake>0) s.shake=Math.max(0, s.shake - dt*40);
+  }
+
+  // ====================== render ======================
+  const bokeh=[];
+  function initBokeh(){
+    bokeh.length=0;
+    for(let i=0;i<22;i++) bokeh.push({ x:Math.random(), y:Math.random(), r:18+Math.random()*54, hue:[300,330,20,280][(Math.random()*4)|0], a:0.04+Math.random()*0.05, sp:0.004+Math.random()*0.01, ph:Math.random()*6 });
+  }
+  function drawOrb(o){
+    const f=Math.max(0,o.life/o.maxLife);
+    const pop = o.popping ? 1+o.popT*1.8 : 1;
+    const r=o.r*pop;
+    if(o.type==='bomb'){
+      ctx.save(); ctx.globalCompositeOperation='lighter';
+      let g=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,r*2.2);
+      g.addColorStop(0,'hsla(350,90%,60%,0.5)'); g.addColorStop(1,'hsla(350,90%,60%,0)');
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(o.x,o.y,r*2.2,0,7); ctx.fill(); ctx.restore();
+      ctx.save();
+      ctx.strokeStyle='#ff5a4a'; ctx.lineWidth=Math.max(2,r*0.12);
+      for(let i=0;i<10;i++){ const a=i/10*6.283+o.phase; ctx.beginPath(); ctx.moveTo(o.x+Math.cos(a)*r*0.7,o.y+Math.sin(a)*r*0.7); ctx.lineTo(o.x+Math.cos(a)*r*1.28,o.y+Math.sin(a)*r*1.28); ctx.stroke(); }
+      ctx.fillStyle='#3a1020'; ctx.beginPath(); ctx.arc(o.x,o.y,r,0,7); ctx.fill();
+      ctx.fillStyle='#ffd0c8'; ctx.font='bold '+Math.round(r*1.05)+'px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('!',o.x,o.y+r*0.04);
+      ctx.restore();
+      return;
+    }
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    let g=ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,r*2.2);
+    const col = o.type==='gold'? '48,100%,65%' : (o.hue+',90%,62%');
+    g.addColorStop(0,'hsla('+col+',0.55)'); g.addColorStop(1,'hsla('+col+',0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(o.x,o.y,r*2.2,0,7); ctx.fill(); ctx.restore();
+    ctx.save();
+    let bg=ctx.createRadialGradient(o.x-r*0.3,o.y-r*0.3,r*0.1,o.x,o.y,r);
+    bg.addColorStop(0,'hsl('+o.hue+',95%,86%)');
+    bg.addColorStop(0.7,'hsl('+o.hue+',90%,68%)');
+    bg.addColorStop(1,'hsl('+o.hue+',85%,52%)');
+    ctx.fillStyle=bg; ctx.beginPath(); ctx.arc(o.x,o.y,r,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.55)'; ctx.beginPath(); ctx.ellipse(o.x-r*0.32,o.y-r*0.36,r*0.3,r*0.18,-0.5,0,7); ctx.fill();
+    if(o.type==='gold'){ ctx.strokeStyle='rgba(255,240,180,.9)'; ctx.lineWidth=Math.max(1.5,r*0.08); ctx.beginPath(); ctx.arc(o.x,o.y,r*0.55,0,6.283); ctx.stroke(); }
+    ctx.restore();
+    ctx.save();
+    ctx.lineWidth=Math.max(3,r*0.16);
+    ctx.strokeStyle = f>0.34 ? 'rgba(255,255,255,.38)' : 'rgba(255,120,100,.95)';
+    ctx.beginPath(); ctx.arc(o.x,o.y,r+ctx.lineWidth*0.9,-Math.PI/2, -Math.PI/2 + f*Math.PI*2); ctx.stroke();
+    ctx.restore();
+  }
+  function render(){
+    const s=state; if(!s) return;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    let sx=0, sy=0;
+    if(s.shake>0){ sx=(Math.random()-0.5)*s.shake; sy=(Math.random()-0.5)*s.shake; ctx.translate(sx,sy); }
+    // bg
+    const bg=ctx.createLinearGradient(0,0,0,H);
+    bg.addColorStop(0,'#241836'); bg.addColorStop(0.55,'#33203f'); bg.addColorStop(1,'#43273a');
+    ctx.fillStyle=bg; ctx.fillRect(-20,-20,W+40,H+40);
+    // bokeh
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    for(const b of bokeh){
+      const x=b.x*W, y=((b.y + s.t*b.sp)%1)*H;
+      const g=ctx.createRadialGradient(x,y,0,x,y,b.r);
+      g.addColorStop(0,'hsla('+b.hue+',80%,70%,'+b.a+')'); g.addColorStop(1,'hsla('+b.hue+',80%,70%,0)');
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,b.r,0,7); ctx.fill();
+    }
+    ctx.restore();
+    // orbs
+    for(const o of s.orbs) drawOrb(o);
+    // particles
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    for(const p of s.particles){ const a=Math.max(0,p.life/0.8); ctx.fillStyle='hsla('+p.hue+',95%,75%,'+a+')'; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,7); ctx.fill(); }
+    ctx.restore();
+    // floats
+    for(const f of s.floats){
+      const a=Math.max(0,1-f.t/f.dur);
+      ctx.save(); ctx.globalAlpha=a; ctx.fillStyle=f.color; ctx.font='bold '+(f.big?22:16)+'px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(f.text, f.x, f.y); ctx.restore();
+    }
+    // vignette
+    ctx.save();
+    const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*0.3,W/2,H/2,Math.max(W,H)*0.75);
+    vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,'rgba(15,8,25,.45)');
+    ctx.fillStyle=vg; ctx.fillRect(-20,-20,W+40,H+40); ctx.restore();
+  }
+
+  // ====================== HUD ======================
+  const el = id=>document.getElementById(id);
+  function updateHUD(){
+    const s=state; if(!s) return;
+    el('elScore').textContent = s.score;
+    el('elBest').textContent = Math.max(save.best, s.score);
+    const acc = s.taps>0 ? Math.round(s.hits/s.taps*100) : 100;
+    el('elAcc').textContent = acc+'%';
+    const cp=el('comboPill');
+    if(s.combo>1){ cp.style.display=''; el('elCombo').textContent='x'+s.combo; } else cp.style.display='none';
+    el('elHearts').textContent = '♥'.repeat(Math.max(0,s.grace)) + '♡'.repeat(Math.max(0,3-s.grace));
+    el('elStage').textContent = '第 '+s.stage+' 阶';
+    el('btnMute').textContent = save.mute ? '♩' : '♪';
+  }
+  let toastTimer=null;
+  function showToast(txt){
+    if(AUTO) return;
+    const t=el('toast'); t.textContent=txt; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'),1300);
+  }
+
+  // ====================== input ======================
+  function toCanvas(e){
+    const r=cv.getBoundingClientRect();
+    const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
+    const cy=(e.touches?e.touches[0].clientY:e.clientY)-r.top;
+    return {x:cx,y:cy};
+  }
+  function onDown(e){ if(!state||state.phase!=='play') return; const p=toCanvas(e); tap(p.x,p.y); }
+  cv.addEventListener('pointerdown', onDown);
+
+  function startGame(){ ensureAudio(); if(actx&&actx.state==='suspended') actx.resume(); resetState(); layout(); state.phase='play'; el('menuOv').classList.remove('show'); el('overOv').classList.remove('show'); }
+  el('btnStart').onclick=startGame;
+  el('btnAgain').onclick=startGame;
+  el('btnRestart').onclick=()=>{ if(state&&state.phase!=='menu') startGame(); };
+  el('btnHelp').onclick=()=> el('helpOv').classList.add('show');
+  el('helpClose').onclick=()=> el('helpOv').classList.remove('show');
+  el('btnMute').onclick=()=>{ ensureAudio(); const m=!save.mute; setMuted(m); };
+
+  // ====================== loop ======================
+  let last=performance.now();
+  function frame(now){
+    let dt=(now-last)/1000; last=now; if(dt>0.1) dt=0.1;
+    update(dt); render(); updateHUD();
+    requestAnimationFrame(frame);
+  }
+
+  // ====================== boot ======================
+  loadSave();
+  resetState(); initBokeh(); resize(); layout();
+  window.addEventListener('resize', resize);
+  if(AUTO){
+    document.documentElement.classList.add('autoshot');
+    // 预生成几个光点，让缩略图有内容
+    state.phase='play';
+    spawnOrb({x:W*0.5, y:H*0.42, type:'normal', life:1.6});
+    spawnOrb({x:W*0.28, y:H*0.62, type:'gold', life:1.6});
+    spawnOrb({x:W*0.72, y:H*0.6, type:'normal', life:1.4});
+    spawnOrb({x:W*0.5, y:H*0.74, type:'bomb', life:1.8});
+  }
+  requestAnimationFrame(frame);
+
+  // ====================== test hooks ======================
+  window.__SNAP = {
+    state:()=>({ phase:state.phase, score:state.score, combo:state.combo, maxCombo:state.maxCombo,
+      hits:state.hits, misses:state.misses, taps:state.taps, bombHits:state.bombHits||0,
+      grace:state.grace, stage:state.stage, orbs:state.orbs.map(o=>({x:o.x,y:o.y,type:o.type,life:o.life,maxLife:o.maxLife,r:o.r})),
+      best:save.best, bestCombo:save.bestCombo }),
+    start:()=> startGame(),
+    spawn:(o)=> spawnOrb(o||{}),
+    tapAt:(x,y)=> tap(x,y),
+    tapOrb:(i)=>{ const o=state.orbs[i]; if(o) tap(o.x,o.y); },
+    tick:(ms)=> update((ms||16)/1000),
+    expireAll:()=>{ for(const o of state.orbs){ if(o.type!=='bomb'){ o.life=0; } } },
+    forceOver:()=>{ state.grace=0; },
+    setMute:(m)=> setMuted(!!m),
+    reset:()=>{ try{ localStorage.removeItem(KEY); }catch(e){} save={best:0,bestCombo:0,mute:save.mute}; resetState(); }
+  };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>余 · 火没灭，就是小了</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#14100d;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    touch-action:none;overscroll-behavior:none;}
+  canvas{display:block;position:fixed;left:0;top:0;}
+
+  /* 合成层：火光 / 暗角 / 天亮 —— 全部走 CSS，不每帧整屏 Canvas 操作 */
+  #glow{position:fixed;inset:0;pointer-events:none;opacity:.42;mix-blend-mode:screen;
+    background:radial-gradient(52% 46% at 50% 62%, rgba(255,168,72,.50) 0%, rgba(232,120,40,.22) 38%, rgba(180,80,26,.06) 66%, rgba(0,0,0,0) 84%);
+    transition:opacity .9s linear;}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(120% 104% at 50% 60%, rgba(0,0,0,0) 34%, rgba(0,0,0,.42) 78%, rgba(0,0,0,.66) 100%);}
+  #dawn{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 6s linear;
+    background:linear-gradient(180deg, rgba(126,146,168,.40) 0%, rgba(108,124,146,.20) 38%, rgba(60,68,82,.04) 70%, rgba(0,0,0,0) 100%);}
+
+  /* 右上角固定控制区 */
+  #ui{position:fixed;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));
+    z-index:55;display:flex;gap:8px;}
+  #ui button{appearance:none;border:1px solid rgba(214,168,112,.24);background:rgba(46,34,26,.5);
+    color:#c8a985;font-size:13px;line-height:1;padding:9px 12px;border-radius:999px;cursor:pointer;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);letter-spacing:.06em;}
+  #ui button:active{background:rgba(78,56,40,.86);}
+
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:60;background:#17120e;
+    display:flex;align-items:center;justify-content:center;
+    opacity:1;transition:opacity 1.0s ease;}
+  #mbox{max-width:560px;padding:28px 30px;text-align:left;color:#c0a684;}
+  #mbox h1{font-size:22px;font-weight:500;letter-spacing:.1em;margin:0 0 20px;color:#e2c39a;}
+  #mbox p{font-size:14.5px;line-height:2.0;margin:0 0 16px;color:#a89179;}
+  #mbox .how{font-size:13.5px;line-height:2.1;color:#9b866f;
+    border-left:2px solid rgba(206,158,102,.26);padding-left:14px;margin:0 0 20px;}
+  #mbox .how b{font-weight:500;color:#d4b28a;}
+  #bStart{appearance:none;border:1px solid rgba(214,168,112,.34);background:rgba(60,42,30,.5);
+    color:#dcbc92;font-size:15px;padding:12px 34px;border-radius:999px;cursor:pointer;letter-spacing:.18em;}
+  #bStart:active{background:rgba(92,64,44,.9);}
+
+  /* 终章 */
+  #fin{position:fixed;inset:0;z-index:50;background:rgba(30,28,30,.94);
+    display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.4s ease;}
+  #fbox{max-width:600px;width:88%;padding:22px 26px;color:#c3ab8e;text-align:left;}
+  #fbox h2{font-size:18px;font-weight:500;letter-spacing:.12em;margin:0 0 16px;color:#e0c49e;}
+  #fbox .line{font-size:15px;line-height:2.05;margin:0 0 6px;}
+  #fbox .sub{font-size:13px;line-height:1.95;color:#8a7660;margin:14px 0 0;}
+  #fcv{display:block;margin:14px auto 6px;}
+  #bAgain{appearance:none;border:1px solid rgba(214,168,112,.34);background:rgba(60,42,30,.5);
+    color:#dcbc92;font-size:14px;padding:10px 26px;border-radius:999px;cursor:pointer;
+    letter-spacing:.16em;margin-top:18px;}
+  @media (max-width:520px){
+    #mbox{padding:22px 22px;}
+    #mbox h1{font-size:19px;}
+    #mbox p{font-size:13.5px;line-height:1.95;}
+    #mbox .how{font-size:12.5px;line-height:2.0;}
+    #fbox .line{font-size:14px;}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="glow"></div>
+<div id="vig"></div>
+<div id="dawn"></div>
+
+<div id="ui">
+  <button id="bSound" type="button">声音 开</button>
+  <button id="bReset" type="button">重来</button>
+</div>
+
+<div id="mask">
+  <div id="mbox">
+    <h1>余 · 火没灭，就是小了</h1>
+    <p>后半夜，炉子里的火看着快没了。<br>其实灰底下还有红的。</p>
+    <div class="how">
+      <b>拨一拨</b>　点炭堆，或在炭上划一下，把灰拨开<br>
+      <b>添一根</b>　点右下角那摞柴，放进去慢慢引着<br>
+      <b>烤会儿手</b>　在别处按住不动，把手伸过去
+    </div>
+    <p style="font-size:13px;color:#8d7a64;">不用把它烧旺。小火也在暖屋子。</p>
+    <button id="bStart" type="button">进屋</button>
+  </div>
+</div>
+
+<div id="fin">
+  <div id="fbox">
+    <h2>天亮了</h2>
+    <div class="line" id="fl1"></div>
+    <div class="line" id="fl2"></div>
+    <div class="line" id="fl3"></div>
+    <canvas id="fcv" width="300" height="70"></canvas>
+    <div class="sub" id="fsub"></div>
+    <div style="text-align:center;"><button id="bAgain" type="button">再守一夜</button></div>
+  </div>
+</div>
+
+<script>
+/* ========== 158 · 余 —— 守一盆快熄的炭火 ========== */
+"use strict";
+
+/* 顶层共享变量（必须先声明并给默认值） */
+let cv=null, ctx=null, W=0, H=0, DPR=1;
+let S=null, G=null;
+let mx=0, my=0, downX=0, downY=0, lastDownT=-1e9, dragging=false, pointerDown=false, downAt=0;
+let started=false, running=false, lastT=0, rafId=0;
+let AC=null, master=null, soundOn=true;
+
+/* ---------- 常量 ---------- */
+const WOODS=[
+  {k:"pine", name:"松", hz:261.63, hue:26, burn:1.00, life:52, note:"宫"},
+  {k:"bamb", name:"竹", hz:293.66, hue:38, burn:1.35, life:30, note:"商"},
+  {k:"plum", name:"梅", hz:329.63, hue:16, burn:0.78, life:66, note:"角"},
+  {k:"mulb", name:"桑", hz:392.00, hue:31, burn:0.88, life:58, note:"徵"},
+  {k:"juju", name:"枣", hz:440.00, hue:12, burn:0.70, life:74, note:"羽"}
+];
+/* 六件屋中之物，按暖度里程碑依次从黑暗里浮出来 */
+const THINGS=[
+  {at:0.14, k:"kettle", label:"水壶"},
+  {at:0.29, k:"chair",  label:"椅子"},
+  {at:0.44, k:"coat",   label:"外套"},
+  {at:0.59, k:"window", label:"窗"},
+  {at:0.74, k:"clock",  label:"挂钟"},
+  {at:0.89, k:"cat",    label:"猫"}
+];
+const SAY_POKE=["还有红的。","灰是它自己盖上的。","底下没凉。","一拨就亮。","还行，没灭。"];
+const SAY_HOLD=["手暖了。","不用做什么。","就烤会儿。","靠近点也行。"];
+const SAY_FEED=["慢慢引着。","不急，它自己会着。","放进去就行。"];
+const SAY_LOW =["小了，没灭。","小火也是火。","一整夜要慢慢烧。"];
+
+/* ---------- 工具 ---------- */
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const cl=(v,a,b)=>v<a?a:(v>b?b:v);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const ease=t=>t<0?0:(t>1?1:t*t*(3-2*t));
+function hsl(h,s,l,a){return "hsla("+h.toFixed(1)+","+s.toFixed(1)+"%,"+l.toFixed(1)+"%,"+(a===undefined?1:a).toFixed(3)+")";}
+
+/* ---------- 几何（每帧现算，resize 自适应） ---------- */
+function geo(){
+  const s=Math.min(W,H);
+  const port=H>W*1.06;                       /* 竖屏 */
+  const bx=W*0.5;
+  const by=port? H*0.60 : H*0.62;
+  const br=port? Math.min(W*0.40, H*0.24) : Math.min(W*0.24, H*0.34);
+  /* 屋中之物：用屏幕比例锚点，不用火盆半径当单位（否则竖屏会画到屏外） */
+  const u = port? Math.min(W*0.20, H*0.14) : Math.min(W*0.13, H*0.22);
+  const A = port
+    ? [[0.130,0.885],[0.330,0.875],[0.135,0.135],[0.500,0.045],[0.855,0.135],[0.520,0.955]]
+    : [[0.115,0.815],[0.235,0.780],[0.100,0.310],[0.475,0.085],[0.860,0.230],[0.300,0.895]];
+  const TH=A.map(p=>({x:p[0]*W, y:p[1]*H}));
+  return {
+    port:port, s:s, u:u, TH:TH,
+    bx:bx, by:by, br:br,                     /* 火盆中心与外半径 */
+    bry:br*0.42,                             /* 椭圆纵向半径（斜俯视） */
+    inr:br*0.80, inry:br*0.42*0.80,          /* 内腔 */
+    /* 柴堆：右下角 */
+    wx: port? W*0.80 : W*0.845,
+    wy: port? H*0.845 : H*0.80,
+    wr: Math.max(34, s*0.072),
+    floorY: by+br*0.46
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零外部依赖） ---------- */
+function initAudio(){
+  if(AC) return;
+  try{
+    const C=window.AudioContext||window.webkitAudioContext;
+    if(!C) return;
+    AC=new C();
+    master=AC.createGain(); master.gain.value=0.5; master.connect(AC.destination);
+  }catch(e){ AC=null; }
+}
+function noiseBuf(sec){
+  const n=Math.max(1,Math.floor(AC.sampleRate*sec));
+  const b=AC.createBuffer(1,n,AC.sampleRate); const d=b.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1);
+  return b;
+}
+function sTone(hz,dur,vol,type,detune){
+  if(!AC||!soundOn) return;
+  try{
+    const t=AC.currentTime, o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||"sine"; o.frequency.value=hz; if(detune) o.detune.value=detune;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol),t+0.035);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+0.05);
+  }catch(e){}
+}
+function sNoise(dur,vol,f0,f1,q){
+  if(!AC||!soundOn) return;
+  try{
+    const t=AC.currentTime, src=AC.createBufferSource(); src.buffer=noiseBuf(dur+0.05);
+    const bp=AC.createBiquadFilter(); bp.type="bandpass"; bp.Q=q||1.1;
+    bp.frequency.setValueAtTime(f0,t); bp.frequency.linearRampToValueAtTime(f1,t+dur);
+    const g=AC.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol,t+dur*0.22);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    src.connect(bp); bp.connect(g); g.connect(master); src.start(t); src.stop(t+dur+0.06);
+  }catch(e){}
+}
+const sndPoke =()=>{ sNoise(0.32,0.13,900,320,0.9); sTone(rnd(150,210),0.16,0.035,"triangle"); };
+const sndSpark=()=>{ sNoise(0.07,0.10,2600,1500,3.2); };
+const sndFeed =(hz)=>{ sTone(hz,1.5,0.075,"sine"); sTone(hz*0.5,1.9,0.045,"sine"); sNoise(0.22,0.07,420,180,1.4); };
+const sndWind =()=>{ sNoise(2.4,0.055,540,240,0.7); };
+const sndThing=(hz)=>{ sTone(hz,2.2,0.052,"sine"); sTone(hz*2,1.6,0.020,"sine"); };
+const sndHold =()=>{ sTone(174.6,1.8,0.026,"sine"); };
+
+/* ---------- 状态 ---------- */
+function makeCoals(){
+  const g=geo(), out=[];
+  const rings=[{n:1,rr:0.00},{n:6,rr:0.34},{n:10,rr:0.63},{n:13,rr:0.88}];
+  let seed=20260811;
+  const rr=()=>{ seed=(seed*1103515245+12345)&0x7fffffff; return (seed/0x7fffffff); };
+  for(const ring of rings){
+    for(let i=0;i<ring.n;i++){
+      const a=(i/ring.n)*Math.PI*2 + ring.rr*2.1;
+      const jit=1+(rr()-0.5)*0.18;
+      const ux=Math.cos(a)*ring.rr*jit, uy=Math.sin(a)*ring.rr*jit;
+      const nv=5+Math.floor(rr()*3), poly=[];
+      for(let k=0;k<nv;k++){
+        const pa=(k/nv)*Math.PI*2+rr()*0.5;
+        const pr=0.62+rr()*0.55;
+        poly.push([Math.cos(pa)*pr, Math.sin(pa)*pr*0.74]);
+      }
+      out.push({ ux:ux, uy:uy, sz:0.13+rr()*0.075, poly:poly,
+                 t:0.30+rr()*0.22, a:0.42+rr()*0.34,
+                 ph:rr()*6.283, x:0, y:0, r:0 });
+    }
+  }
+  return out;
+}
+function newState(){
+  return {
+    tm:0, idle:0, done:false, finT:0,
+    coals:makeCoals(),
+    logs:[], fly:[],                 /* 盆中柴 / 飞入中的柴 */
+    fl:[], sp:[], sm:[], notes:[],   /* 火苗 / 火星 / 烟 / 浮字 */
+    heat:0.30, warm:0.0, hold:0, holdX:0, holdY:0,
+    windT:26+Math.random()*14, windWarn:0, windGust:0,
+    usedWood:{}, woodCount:0, allWood:false,
+    shown:0, pokes:0, feeds:0, holdSec:0, milestone:-1,
+    lastSay:0, eggT:0, snow:[], nextWood:0
+  };
+}
+function coalGeom(){
+  const g=geo();
+  for(const c of S.coals){
+    c.x=g.bx+c.ux*g.inr;
+    c.y=g.by+c.uy*g.inry;
+    c.r=g.inr*c.sz;
+  }
+  return g;
+}
+function heatAvg(){
+  let s=0,n=0;
+  for(const c of S.coals){ s+=c.t*(1-c.a*0.55); n++; }
+  for(const L of S.logs){ if(L.ig>0.35) s+=L.ig*1.6, n+=1; }
+  return n? cl(s/n,0,1) : 0;
+}
+function say(txt,x,y){
+  if(S.tm-S.lastSay<2.4) return;
+  S.lastSay=S.tm;
+  S.notes.push({x:x,y:y,txt:txt,age:0,life:4.2,dy:0});
+  if(S.notes.length>4) S.notes.shift();
+}
+
+/* ---------- 三个动词 ---------- */
+function inBasin(x,y){
+  const g=geo();
+  const dx=(x-g.bx)/(g.br*1.02), dy=(y-g.by)/(g.bry*1.28);
+  return dx*dx+dy*dy<=1;
+}
+function onWoodPile(x,y){
+  const g=geo();
+  return Math.hypot(x-g.wx,y-g.wy)<g.wr*1.15;
+}
+function poke(x,y,manual){
+  const g=coalGeom();
+  let hit=0, best=null, bd=1e9;
+  for(const c of S.coals){
+    const d=Math.hypot(c.x-x,(c.y-y)/0.78);
+    if(d<c.r*2.3){
+      const f=cl(1-d/(c.r*2.3),0,1);
+      c.a=cl(c.a-0.52*f,0,1);
+      c.t=cl(c.t+0.15*f+0.03,0,1);
+      hit++;
+      /* 火星 */
+      const n=1+Math.floor(f*3);
+      for(let i=0;i<n;i++) addSpark(c.x+rnd(-c.r,c.r), c.y+rnd(-c.r*0.5,c.r*0.4));
+    }
+    if(d<bd){ bd=d; best=c; }
+  }
+  if(!hit && best){ best.a=cl(best.a-0.2,0,1); best.t=cl(best.t+0.06,0,1); addSpark(best.x,best.y); hit=1; }
+  if(hit){
+    if(manual){ S.pokes++; S.idle=0; sndPoke(); }
+    /* 扬灰 */
+    for(let i=0;i<3;i++) addSmoke(x+rnd(-14,14), y+rnd(-8,8), 0.5);
+    if(manual && Math.random()<0.34) say(SAY_POKE[(Math.random()*SAY_POKE.length)|0], x, y-g.br*0.42);
+  }
+  return hit;
+}
+function pokePath(x0,y0,x1,y1){
+  const n=Math.max(1,Math.min(5,Math.round(Math.hypot(x1-x0,y1-y0)/12)));
+  for(let i=1;i<=n;i++) poke(lerp(x0,x1,i/n), lerp(y0,y1,i/n), i===n);
+}
+function feed(manual){
+  if(S.logs.length+S.fly.length>=4){ say("先烧着这些。", geo().wx-60, geo().wy-40); return false; }
+  const g=geo();
+  const wi=S.nextWood % WOODS.length; S.nextWood++;
+  const wd=WOODS[wi];
+  const tx=g.bx+rnd(-g.inr*0.42,g.inr*0.42), ty=g.by+rnd(-g.inry*0.3,g.inry*0.3);
+  S.fly.push({ x:g.wx, y:g.wy-g.wr*0.3, x0:g.wx, y0:g.wy-g.wr*0.3, tx:tx, ty:ty,
+               p:0, w:wi, ang:rnd(-0.5,0.5), ang0:rnd(-1.2,1.2), len:g.inr*rnd(0.62,0.86) });
+  if(manual){ S.feeds++; S.idle=0; sndFeed(wd.hz);
+    if(!S.usedWood[wd.k]){ S.usedWood[wd.k]=1; S.woodCount++; }
+    say(SAY_FEED[(Math.random()*SAY_FEED.length)|0], g.bx, g.by-g.br*0.72);
+  }
+  return true;
+}
+function addSpark(x,y){
+  if(S.sp.length>130) return;
+  S.sp.push({x:x,y:y,vx:rnd(-26,26),vy:rnd(-96,-38),age:0,life:rnd(0.7,1.7),
+             hue:rnd(20,44),r:rnd(0.8,1.9)});
+}
+function addFlame(x,y,pw){
+  if(S.fl.length>210) return;
+  S.fl.push({x:x,y:y,vx:rnd(-9,9),vy:rnd(-52,-24)*(0.6+pw*0.7),age:0,
+             life:rnd(0.45,1.05)*(0.7+pw*0.5),r:rnd(3,9)*(0.7+pw*0.6),hue:rnd(16,42),ph:rnd(0,6.3)});
+}
+function addSmoke(x,y,pw){
+  if(S.sm.length>70) return;
+  S.sm.push({x:x,y:y,vx:rnd(-6,6),vy:rnd(-22,-9),age:0,life:rnd(1.8,3.4),r:rnd(6,16),pw:pw||1});
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(dt>0.05) dt=0.05;
+  S.tm+=dt; S.idle+=dt;
+  const g=coalGeom();
+
+  /* --- 按住不动 = 烤手 --- */
+  const holding = pointerDown && !dragging && (S.tm-S.holdStart>0.34);
+  if(holding){
+    S.hold=cl(S.hold+dt*1.5,0,1);
+    S.holdSec+=dt;
+    if(S.holdSec>1.1 && Math.random()<dt*0.5) say(SAY_HOLD[(Math.random()*SAY_HOLD.length)|0], S.holdX, S.holdY-40);
+  }else{
+    S.hold=cl(S.hold-dt*1.1,0,1);
+  }
+
+  /* --- 炭：自然降温、积灰；灰厚则闷火 --- */
+  const gust=S.windGust>0?1:0;
+  for(const c of S.coals){
+    const smother=0.55+c.a*0.85;
+    c.t=cl(c.t - dt*(0.0075+0.011*c.t)*smother*(1+gust*1.2), 0, 1);
+    c.a=cl(c.a + dt*(0.010+0.016*c.t), 0, 1);
+    if(gust) c.a=cl(c.a+dt*0.10,0,1);
+    /* 火苗从露出来的热炭上冒 */
+    const expose=(1-c.a)*c.t;
+    if(expose>0.18 && Math.random()<dt*expose*13) addFlame(c.x+rnd(-c.r,c.r), c.y+rnd(-c.r*0.4,c.r*0.2), expose);
+    if(c.a>0.55 && c.t>0.3 && Math.random()<dt*0.55) addSmoke(c.x+rnd(-6,6), c.y, 0.7);
+    if(expose>0.42 && Math.random()<dt*0.5) addSpark(c.x,c.y);
+  }
+
+  /* --- 飞入中的柴 --- */
+  for(let i=S.fly.length-1;i>=0;i--){
+    const f=S.fly[i]; f.p=cl(f.p+dt*1.05,0,1);
+    const e=ease(f.p);
+    f.x=lerp(f.x0,f.tx,e); f.y=lerp(f.y0,f.ty,e)-Math.sin(e*Math.PI)*g.br*0.55;
+    f.ang=lerp(f.ang0,f.ang,0.06);
+    if(f.p>=1){
+      S.logs.push({x:f.tx,y:f.ty,ang:rnd(-0.6,0.6),len:f.len,w:f.w,ig:0,burn:0,age:0});
+      S.fly.splice(i,1);
+      for(let k=0;k<5;k++) addSpark(f.tx+rnd(-18,18), f.ty+rnd(-6,6));
+      for(let k=0;k<3;k++) addSmoke(f.tx+rnd(-10,10), f.ty, 1.2);
+    }
+  }
+
+  /* --- 盆中柴：先冒烟，再引着，再慢慢烧完 --- */
+  for(let i=S.logs.length-1;i>=0;i--){
+    const L=S.logs[i], wd=WOODS[L.w]; L.age+=dt;
+    /* 周围炭越热引得越快 */
+    let near=0,cn=0;
+    for(const c of S.coals){ if(Math.hypot(c.x-L.x,c.y-L.y)<g.inr*0.62){ near+=c.t*(1-c.a*0.5); cn++; } }
+    near=cn?near/cn:0;
+    if(L.ig<1) L.ig=cl(L.ig + dt*(0.028+0.075*near)*wd.burn, 0, 1);
+    if(L.ig>0.28){
+      L.burn=cl(L.burn + dt/(wd.life), 0, 1);
+      /* 回哺周围的炭 */
+      for(const c of S.coals){
+        const d=Math.hypot(c.x-L.x,c.y-L.y);
+        if(d<g.inr*0.85){
+          const f=(1-d/(g.inr*0.85))*(L.ig)*(1-L.burn*0.55);
+          c.t=cl(c.t+dt*0.075*f,0,1);
+          c.a=cl(c.a-dt*0.045*f,0,1);
+        }
+      }
+      const pw=L.ig*(1-L.burn*0.6);
+      if(Math.random()<dt*pw*22) addFlame(L.x+rnd(-L.len*0.4,L.len*0.4), L.y-4, pw);
+      if(Math.random()<dt*pw*1.4) addSpark(L.x+rnd(-L.len*0.4,L.len*0.4), L.y);
+    }else{
+      if(Math.random()<dt*2.2) addSmoke(L.x+rnd(-8,8), L.y-2, 0.8);
+    }
+    if(L.burn>=1){
+      /* 烧完了：化成炭，不消失，只是并进灰里 */
+      for(const c of S.coals){
+        if(Math.hypot(c.x-L.x,c.y-L.y)<g.inr*0.5){ c.t=cl(c.t+0.10,0,1); }
+      }
+      S.logs.splice(i,1);
+    }
+  }
+
+  /* --- 火势 --- */
+  S.heat=heatAvg();
+
+  /* --- 暖度：只要还有一点红，就一直在涨（核心） --- */
+  const holdBoost = 1 + S.hold*1.15;
+  S.warm=cl(S.warm + dt*(0.0016+0.0062*S.heat)*holdBoost, 0, 1);
+
+  /* --- 屋里的东西一件件浮出来 --- */
+  while(S.shown<THINGS.length && S.warm>=THINGS[S.shown].at){
+    S.shown++;
+    sndThing(WOODS[(S.shown-1)%5].hz*1.5);
+    S.milestone=S.tm;
+  }
+  /* 五种柴齐套 */
+  if(!S.allWood && S.woodCount>=WOODS.length){
+    S.allWood=true;
+    say("五样柴都烧过了。", g.bx, g.by-g.br*0.9);
+    for(let i=0;i<5;i++) setTimeout(((h)=>()=>sTone(h,1.6,0.05,"sine"))(WOODS[i].hz), i*170);
+  }
+
+  /* --- 风：先有预兆，再吹一阵；不会吹灭 --- */
+  if(!S.done){
+    S.windT-=dt;
+    if(S.windT<=0 && S.windWarn<=0 && S.windGust<=0){
+      S.windWarn=1.5; sndWind();
+    }
+    if(S.windWarn>0){
+      S.windWarn-=dt;
+      if(S.windWarn<=0){ S.windGust=2.6; }
+    }else if(S.windGust>0){
+      S.windGust-=dt;
+      if(S.windGust<=0){ S.windT=30+Math.random()*22; if(S.heat<0.22) say(SAY_LOW[(Math.random()*SAY_LOW.length)|0], g.bx, g.by-g.br*0.8); }
+    }
+  }
+
+  /* --- 闲置彩蛋：它自己也在呼吸 --- */
+  if(S.idle>16 && !S.done){
+    S.idle=0;
+    const c=S.coals[(Math.random()*S.coals.length)|0];
+    c.a=cl(c.a-0.16,0,1); c.t=cl(c.t+0.05,0,1);
+    for(let i=0;i<4;i++) addSpark(c.x+rnd(-8,8), c.y);
+    sndSpark();
+    S.eggT=S.tm;
+  }
+
+  /* --- 粒子 --- */
+  const wind=(S.windGust>0? 42*Math.sin(S.tm*1.7)+34 : 6*Math.sin(S.tm*0.6));
+  for(let i=S.fl.length-1;i>=0;i--){
+    const p=S.fl[i]; p.age+=dt;
+    if(p.age>=p.life){ S.fl.splice(i,1); continue; }
+    p.x+=(p.vx+wind*0.5+Math.sin(S.tm*3+p.ph)*7)*dt; p.y+=p.vy*dt; p.vy-=dt*22;
+  }
+  for(let i=S.sp.length-1;i>=0;i--){
+    const p=S.sp[i]; p.age+=dt;
+    if(p.age>=p.life){ S.sp.splice(i,1); continue; }
+    p.x+=(p.vx+wind*0.8)*dt; p.y+=p.vy*dt; p.vy+=dt*34; p.vx*=(1-dt*0.6);
+  }
+  for(let i=S.sm.length-1;i>=0;i--){
+    const p=S.sm[i]; p.age+=dt;
+    if(p.age>=p.life){ S.sm.splice(i,1); continue; }
+    p.x+=(p.vx+wind*1.1)*dt; p.y+=p.vy*dt; p.vy*=(1-dt*0.25); p.r+=dt*9;
+  }
+  for(let i=S.notes.length-1;i>=0;i--){
+    const n=S.notes[i]; n.age+=dt; n.dy-=dt*11;
+    if(n.age>=n.life) S.notes.splice(i,1);
+  }
+
+  /* --- 终章 --- */
+  if(!S.done && S.warm>=1){ S.done=true; S.finT=S.tm; showFin(); }
+
+  /* --- CSS 合成层 --- */
+  const gl=document.getElementById("glow");
+  if(gl) gl.style.opacity=(0.16+S.heat*0.66+S.hold*0.06).toFixed(3);
+}
+
+/* ---------- 预渲染精灵（发光走 lighter，省算力） ---------- */
+let SPR_FLAME=null, SPR_SPARK=null;
+function buildSprites(){
+  const mk=(size,stops)=>{
+    const c=document.createElement("canvas"); c.width=c.height=size;
+    const x=c.getContext("2d");
+    const gr=x.createRadialGradient(size/2,size/2,0,size/2,size/2,size/2);
+    for(const s of stops) gr.addColorStop(s[0],s[1]);
+    x.fillStyle=gr; x.fillRect(0,0,size,size);
+    return c;
+  };
+  SPR_FLAME=mk(64,[[0,"rgba(255,228,168,1)"],[0.26,"rgba(255,168,72,.72)"],
+                   [0.58,"rgba(216,96,26,.24)"],[1,"rgba(160,54,10,0)"]]);
+  SPR_SPARK=mk(32,[[0,"rgba(255,244,210,1)"],[0.3,"rgba(255,190,96,.8)"],
+                   [1,"rgba(255,140,40,0)"]]);
+}
+
+/* ---------- 绘制 ---------- */
+function coalColor(t,glowUp){
+  const h=lerp(19,34,t*t), s=lerp(9,94,cl(t*1.25,0,1)), l=lerp(11,lerp(46,66,glowUp||0),Math.pow(t,1.15));
+  return hsl(h,s,l,1);
+}
+function drawThings(g){
+  const heat=S.heat;
+  for(let i=0;i<THINGS.length;i++){
+    const th=THINGS[i];
+    if(S.warm<th.at) continue;
+    let al=ease((S.warm-th.at)/0.085);
+    al*=0.30+0.55*cl(heat*1.5,0,1);
+    if(al<=0.01) continue;
+    ctx.save();
+    ctx.globalAlpha=al;
+    ctx.strokeStyle="rgba(226,166,102,.85)";
+    ctx.fillStyle="rgba(58,40,28,.62)";
+    ctx.lineWidth=Math.max(1,g.s*0.0022);
+    ctx.lineJoin="round"; ctx.lineCap="round";
+    const u=g.u, A=g.TH[i], ax=A.x, ay=A.y;
+    if(th.k==="kettle"){
+      const x=ax, y=ay;
+      ctx.beginPath(); ctx.ellipse(x,y,u*0.30,u*0.26,0,0,6.283); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+u*0.26,y-u*0.06); ctx.quadraticCurveTo(x+u*0.46,y-u*0.10,x+u*0.44,y-u*0.24); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x-u*0.16,y-u*0.24); ctx.quadraticCurveTo(x,y-u*0.50,x+u*0.16,y-u*0.24); ctx.stroke();
+      ctx.beginPath(); ctx.rect(x-u*0.07,y-u*0.32,u*0.14,u*0.09); ctx.fill(); ctx.stroke();
+    }else if(th.k==="chair"){
+      const x=ax, y=ay;
+      ctx.beginPath();
+      ctx.moveTo(x-u*0.34,y); ctx.lineTo(x-u*0.30,y-u*0.42); ctx.lineTo(x+u*0.30,y-u*0.42); ctx.lineTo(x+u*0.34,y);
+      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+u*0.30,y-u*0.42); ctx.lineTo(x+u*0.36,y-u*1.06); ctx.stroke();
+      for(let k=0;k<3;k++){ const yy=y-u*(0.56+k*0.16);
+        ctx.beginPath(); ctx.moveTo(x-u*0.16,yy); ctx.lineTo(x+u*0.34,yy-u*0.02); ctx.stroke(); }
+    }else if(th.k==="coat"){
+      const x=ax, y=ay;
+      ctx.beginPath(); ctx.moveTo(x-u*0.26,y); ctx.lineTo(x+u*0.26,y); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x,y+u*0.04);
+      ctx.lineTo(x-u*0.30,y+u*0.30); ctx.lineTo(x-u*0.24,y+u*0.96);
+      ctx.lineTo(x+u*0.24,y+u*0.96); ctx.lineTo(x+u*0.30,y+u*0.30); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    }else if(th.k==="window"){
+      const x=ax, y=ay, w=u*0.86, h=u*1.04;
+      ctx.beginPath(); ctx.rect(x-w/2,y,w,h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y+h);
+      ctx.moveTo(x-w/2,y+h/2); ctx.lineTo(x+w/2,y+h/2); ctx.stroke();
+      ctx.globalAlpha=al*(0.24+0.5*S.warm);
+      ctx.fillStyle="rgba(120,146,176,.30)"; ctx.fillRect(x-w/2,y,w,h);
+    }else if(th.k==="clock"){
+      const x=ax, y=ay, r=u*0.30;
+      ctx.beginPath(); ctx.arc(x,y,r,0,6.283); ctx.fill(); ctx.stroke();
+      const a1=-1.35+Math.sin(S.tm*0.10)*0.05, a2=S.tm*0.9;
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+Math.cos(a1)*r*0.52,y+Math.sin(a1)*r*0.52); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+Math.cos(a2)*r*0.76,y+Math.sin(a2)*r*0.76); ctx.stroke();
+    }else if(th.k==="cat"){
+      const x=ax, y=ay;
+      const br=1+Math.sin(S.tm*0.9)*0.035;
+      ctx.beginPath();
+      ctx.ellipse(x,y,u*0.44,u*0.25*br,0.04,0,6.283); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x-u*0.36,y-u*0.16,u*0.155,0,6.283); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x-u*0.46,y-u*0.24); ctx.lineTo(x-u*0.50,y-u*0.36); ctx.lineTo(x-u*0.38,y-u*0.30);
+      ctx.moveTo(x-u*0.30,y-u*0.28); ctx.lineTo(x-u*0.28,y-u*0.40); ctx.lineTo(x-u*0.20,y-u*0.28);
+      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+u*0.40,y+u*0.06);
+      ctx.quadraticCurveTo(x+u*0.66,y+u*0.02,x+u*0.58,y-u*0.20); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+function drawHands(g){
+  if(S.hold<=0.01) return;
+  const a=ease(S.hold);
+  /* 指尖停在盆前缘附近：两种屏比都要够得着火 */
+  const baseY=lerp(H+g.br*0.30, g.floorY+g.br*0.24, a);
+  const cx=g.bx;
+  ctx.save();
+  ctx.globalAlpha=cl(a*1.1,0,1);
+  const grd=ctx.createLinearGradient(0,baseY-g.br*0.5,0,H);
+  grd.addColorStop(0,"rgba(120,72,42,.94)");
+  grd.addColorStop(1,"rgba(38,24,16,.98)");
+  ctx.fillStyle=grd;
+  ctx.strokeStyle="rgba(255,178,104,.42)";
+  ctx.lineWidth=Math.max(1,g.s*0.0026);
+  for(const sgn of [-1,1]){
+    const hx=cx+sgn*g.br*0.52;
+    ctx.beginPath();
+    ctx.moveTo(hx-sgn*g.br*0.30, H+10);
+    ctx.lineTo(hx-sgn*g.br*0.26, baseY+g.br*0.34);
+    ctx.quadraticCurveTo(hx-sgn*g.br*0.24, baseY+g.br*0.04, hx-sgn*g.br*0.05, baseY-g.br*0.02);
+    /* 四指 */
+    for(let f=0;f<4;f++){
+      const t0=f/3;
+      const fx=hx-sgn*g.br*0.05 + sgn*g.br*0.10*f;
+      const fy=baseY-g.br*(0.055+0.030*Math.sin(t0*Math.PI));
+      ctx.quadraticCurveTo(fx+sgn*g.br*0.035, fy-g.br*0.055, fx+sgn*g.br*0.085, fy+g.br*0.006);
+    }
+    ctx.quadraticCurveTo(hx+sgn*g.br*0.34, baseY+g.br*0.16, hx+sgn*g.br*0.30, H+10);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawBasin(g){
+  const heat=S.heat;
+  /* 盆下的地面光晕 */
+  ctx.save();
+  ctx.globalCompositeOperation="lighter";
+  ctx.globalAlpha=0.10+heat*0.30;
+  ctx.drawImage(SPR_FLAME, g.bx-g.br*2.5, g.by-g.br*1.35, g.br*5.0, g.br*2.9);
+  ctx.restore();
+
+  /* 盆身 */
+  const bot=g.floorY;
+  ctx.beginPath();
+  ctx.moveTo(g.bx-g.br, g.by);
+  ctx.quadraticCurveTo(g.bx-g.br*0.92, bot, g.bx-g.br*0.50, bot+g.bry*0.30);
+  ctx.lineTo(g.bx+g.br*0.50, bot+g.bry*0.30);
+  ctx.quadraticCurveTo(g.bx+g.br*0.92, bot, g.bx+g.br, g.by);
+  ctx.closePath();
+  const bg=ctx.createLinearGradient(0,g.by,0,bot+g.bry*0.3);
+  bg.addColorStop(0, "rgb("+Math.round(78+heat*66)+","+Math.round(52+heat*28)+","+Math.round(38+heat*10)+")");
+  bg.addColorStop(1, "#241a14");
+  ctx.fillStyle=bg; ctx.fill();
+
+  /* 盆口 */
+  ctx.beginPath(); ctx.ellipse(g.bx,g.by,g.br,g.bry,0,0,6.283);
+  ctx.fillStyle="#2a1f18"; ctx.fill();
+  ctx.lineWidth=Math.max(1.5,g.br*0.030);
+  ctx.strokeStyle="rgb("+Math.round(96+heat*130)+","+Math.round(66+heat*74)+","+Math.round(48+heat*30)+")";
+  ctx.stroke();
+  /* 内壁 */
+  ctx.save(); ctx.beginPath(); ctx.ellipse(g.bx,g.by,g.br*0.955,g.bry*0.94,0,0,6.283); ctx.clip();
+  const ig=ctx.createLinearGradient(0,g.by-g.bry,0,g.by+g.bry);
+  ig.addColorStop(0,"#1a1310"); ig.addColorStop(1,"rgba("+Math.round(58+heat*60)+",30,18,1)");
+  ctx.fillStyle=ig; ctx.fillRect(g.bx-g.br,g.by-g.bry,g.br*2,g.bry*2);
+  ctx.restore();
+}
+function drawCoals(g){
+  for(const c of S.coals){
+    ctx.save();
+    ctx.translate(c.x,c.y);
+    ctx.beginPath();
+    for(let i=0;i<c.poly.length;i++){
+      const p=c.poly[i];
+      if(i===0) ctx.moveTo(p[0]*c.r,p[1]*c.r); else ctx.lineTo(p[0]*c.r,p[1]*c.r);
+    }
+    ctx.closePath();
+    const puls=0.5+0.5*Math.sin(S.tm*1.6+c.ph);
+    const glowUp=(1-c.a)*c.t*puls;
+    ctx.fillStyle=coalColor(c.t*(1-c.a*0.62), glowUp*0.5);
+    ctx.fill();
+    /* 灰 */
+    if(c.a>0.02){
+      ctx.fillStyle="rgba(174,166,154,"+(c.a*0.80).toFixed(3)+")";
+      ctx.fill();
+      ctx.fillStyle="rgba(228,224,216,"+(c.a*0.18).toFixed(3)+")";
+      ctx.beginPath();
+      for(let i=0;i<c.poly.length;i++){
+        const p=c.poly[i];
+        if(i===0) ctx.moveTo(p[0]*c.r*0.72,p[1]*c.r*0.72-c.r*0.2); else ctx.lineTo(p[0]*c.r*0.72,p[1]*c.r*0.72-c.r*0.2);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    /* 露出的热炭发光 */
+    const ex=(1-c.a)*c.t;
+    if(ex>0.10){
+      ctx.save(); ctx.globalCompositeOperation="lighter";
+      ctx.globalAlpha=cl(ex*0.62,0,0.85);
+      const rr=c.r*(3.0+ex*1.6);
+      ctx.drawImage(SPR_FLAME, c.x-rr, c.y-rr*0.72, rr*2, rr*1.44);
+      ctx.restore();
+    }
+  }
+}
+function drawLogs(g){
+  const all=S.logs.concat(S.fly.map(f=>({x:f.x,y:f.y,ang:f.ang,len:f.len,w:f.w,ig:0,burn:0,flying:1})));
+  for(const L of all){
+    const wd=WOODS[L.w];
+    ctx.save(); ctx.translate(L.x,L.y); ctx.rotate(L.ang);
+    const w=L.len, h=Math.max(5,g.br*0.115)*(1-L.burn*0.42);
+    const burnCol=L.ig>0.28
+      ? hsl(lerp(wd.hue,26,0.3), lerp(30,88,L.ig), lerp(16,42,L.ig*(1-L.burn*0.5)),1)
+      : hsl(wd.hue, 22, lerp(19,13,L.burn), 1);
+    ctx.fillStyle=burnCol;
+    ctx.beginPath();
+    if(ctx.roundRect) ctx.roundRect(-w/2,-h/2,w,h,h*0.42);
+    else ctx.rect(-w/2,-h/2,w,h);
+    ctx.fill();
+    /* 木纹 */
+    ctx.strokeStyle="rgba(0,0,0,.22)"; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(-w*0.4,-h*0.12); ctx.lineTo(w*0.4,-h*0.06); ctx.stroke();
+    /* 引燃：两端先红 */
+    if(L.ig>0.05 && !L.flying){
+      ctx.save(); ctx.globalCompositeOperation="lighter"; ctx.globalAlpha=cl(L.ig*0.8,0,0.9);
+      for(const sx of [-1,1]){
+        const rr=h*(1.6+L.ig*2.2);
+        ctx.drawImage(SPR_FLAME, sx*w*0.42-rr, -rr*0.7, rr*2, rr*1.4);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+function drawWoodPile(g){
+  const heat=S.heat, near=(S.tm-(S.lastFeedT||-9))<0.35;
+  ctx.save();
+  ctx.translate(g.wx,g.wy);
+  const full=cl(1-(S.logs.length+S.fly.length)/4,0,1);
+  ctx.globalAlpha=0.55+0.45*full;
+  for(let i=0;i<5;i++){
+    const a=(i*0.55-1.05), yy=-i*g.wr*0.20+g.wr*0.30;
+    ctx.save(); ctx.rotate(a*0.30); ctx.translate(0,yy);
+    ctx.fillStyle=hsl(WOODS[i].hue, 20, 15+heat*10+ (S.usedWood[WOODS[i].k]?4:0), 1);
+    ctx.beginPath();
+    const w=g.wr*1.5, h=g.wr*0.28;
+    if(ctx.roundRect) ctx.roundRect(-w/2,-h/2,w,h,h*0.45); else ctx.rect(-w/2,-h/2,w,h);
+    ctx.fill();
+    ctx.strokeStyle="rgba(226,166,102,"+(0.10+heat*0.22+(S.usedWood[WOODS[i].k]?0.14:0)).toFixed(3)+")";
+    ctx.lineWidth=1; ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalAlpha=1;
+  ctx.restore();
+  if(near){
+    ctx.save(); ctx.globalCompositeOperation="lighter"; ctx.globalAlpha=0.4;
+    ctx.drawImage(SPR_FLAME,g.wx-g.wr*1.4,g.wy-g.wr, g.wr*2.8,g.wr*2);
+    ctx.restore();
+  }
+}
+function drawParticles(){
+  ctx.save();
+  /* 烟：普通合成，暗淡 */
+  for(const p of S.sm){
+    const k=p.age/p.life;
+    ctx.globalAlpha=(1-k)*0.13*p.pw;
+    ctx.fillStyle="#9a8f83";
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r*(0.6+k*1.5),0,6.283); ctx.fill();
+  }
+  ctx.globalCompositeOperation="lighter";
+  for(const p of S.fl){
+    const k=p.age/p.life;
+    ctx.globalAlpha=(1-k)*(1-k)*0.52;
+    const r=p.r*(1.6-k*0.7)*3.2;
+    ctx.drawImage(SPR_FLAME,p.x-r,p.y-r,r*2,r*2);
+  }
+  for(const p of S.sp){
+    const k=p.age/p.life;
+    ctx.globalAlpha=(1-k)*0.85;
+    const r=p.r*4.2;
+    ctx.drawImage(SPR_SPARK,p.x-r,p.y-r,r*2,r*2);
+  }
+  ctx.restore();
+}
+function drawNotes(g){
+  ctx.save();
+  ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.font=Math.max(12,Math.round(g.s*0.026))+'px "PingFang SC","Microsoft YaHei",sans-serif';
+  for(const n of S.notes){
+    const k=n.age/n.life;
+    const a=k<0.16? k/0.16 : (k>0.72? (1-k)/0.28 : 1);
+    ctx.globalAlpha=cl(a,0,1)*0.78;
+    ctx.fillStyle="rgba(240,214,178,1)";
+    ctx.fillText(n.txt, cl(n.x,g.s*0.16,W-g.s*0.16), n.y+n.dy);
+  }
+  ctx.restore();
+}
+function draw(){
+  /* 硬清屏 */
+  const dawnK=S.done? cl((S.tm-S.finT)/8,0,1) : 0;
+  ctx.fillStyle= dawnK>0
+    ? "rgb("+Math.round(20+dawnK*32)+","+Math.round(16+dawnK*34)+","+Math.round(13+dawnK*40)+")"
+    : "#14100d";
+  ctx.fillRect(0,0,W,H);
+
+  const g=coalGeom();
+
+  /* 地面 */
+  const fg=ctx.createLinearGradient(0,g.floorY-g.br*0.4,0,H);
+  fg.addColorStop(0,"rgba(48,34,25,"+(0.34+S.heat*0.34).toFixed(3)+")");
+  fg.addColorStop(1,"rgba(14,11,9,0)");
+  ctx.fillStyle=fg; ctx.fillRect(0,g.floorY-g.br*0.4,W,H-(g.floorY-g.br*0.4));
+
+  drawThings(g);
+  drawBasin(g);
+  drawCoals(g);
+  drawLogs(g);
+  drawParticles();
+  drawWoodPile(g);
+  drawHands(g);
+  drawNotes(g);
+
+  /* 风：窗外一阵（极淡的斜线） */
+  if(S.windWarn>0 || S.windGust>0){
+    const k=S.windWarn>0? (1-S.windWarn/1.5)*0.5 : cl(S.windGust/2.6,0,1);
+    ctx.save(); ctx.globalAlpha=k*0.10; ctx.strokeStyle="#cfd8e2"; ctx.lineWidth=1;
+    for(let i=0;i<7;i++){
+      const yy=(S.tm*90+i*H/7)%H;
+      ctx.beginPath(); ctx.moveTo(0,yy); ctx.lineTo(W,yy-30); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/* ---------- 终章 ---------- */
+function showFin(){
+  const fin=document.getElementById("fin");
+  const dawn=document.getElementById("dawn");
+  if(dawn) dawn.style.opacity="1";
+  const mins=Math.floor(S.tm/60), secs=Math.round(S.tm%60);
+  const l1=document.getElementById("fl1"), l2=document.getElementById("fl2"),
+        l3=document.getElementById("fl3"), sub=document.getElementById("fsub");
+  if(l1) l1.textContent="火没灭。";
+  if(l2) l2.textContent="就是小了，小小的烧了一整夜。";
+  if(l3) l3.textContent="屋里的东西，是它一件一件照出来的。";
+  if(sub){
+    sub.textContent="守了 "+(mins?mins+" 分 ":"")+secs+" 秒　拨了 "+S.pokes+" 下　添了 "+S.feeds+" 根柴"
+      +(S.allWood?"（五样柴都烧过）":"")+"　烤手 "+Math.round(S.holdSec)+" 秒";
+  }
+  drawFinCanvas();
+  if(fin){ fin.style.opacity="1"; fin.style.pointerEvents="auto"; }
+  for(let i=0;i<5;i++) setTimeout(((h)=>()=>sTone(h,2.4,0.045,"sine"))(WOODS[i].hz*0.75), i*260);
+}
+function drawFinCanvas(){
+  const c=document.getElementById("fcv"); if(!c) return;
+  const x=c.getContext("2d"); if(!x) return;
+  x.clearRect(0,0,c.width,c.height);
+  const cx=c.width/2, cy=c.height*0.62;
+  x.strokeStyle="rgba(196,166,130,.5)"; x.lineWidth=1;
+  x.beginPath(); x.ellipse(cx,cy,96,16,0,0,6.283); x.stroke();
+  for(let i=0;i<11;i++){
+    const a=(i/11)*6.283+0.4, rr=0.35+((i*7)%5)/9;
+    const px=cx+Math.cos(a)*88*rr, py=cy+Math.sin(a)*14*rr;
+    const t=0.20+((i*13)%7)/9*0.7;
+    x.fillStyle="hsla("+(19+t*15)+","+(20+t*70)+"%,"+(14+t*40)+"%,1)";
+    x.beginPath(); x.ellipse(px,py,5.5,3.6,0,0,6.283); x.fill();
+  }
+  const gr=x.createRadialGradient(cx,cy-4,0,cx,cy-4,52);
+  gr.addColorStop(0,"rgba(255,176,86,.30)"); gr.addColorStop(1,"rgba(255,150,60,0)");
+  x.fillStyle=gr; x.beginPath(); x.ellipse(cx,cy-4,52,22,0,0,6.283); x.fill();
+}
+
+/* ---------- 尺寸 ---------- */
+function resize(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  cv.style.width=W+"px"; cv.style.height=H+"px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+
+/* ---------- 输入 ---------- */
+function pt(e){
+  const r=cv.getBoundingClientRect();
+  return {x:(e.clientX!==undefined?e.clientX:0)-r.left, y:(e.clientY!==undefined?e.clientY:0)-r.top};
+}
+function onDown(e){
+  if(!running||!S) return;
+  const now=(typeof performance!=="undefined"&&performance.now)?performance.now():Date.now();
+  if(now-lastDownT<70) return;
+  lastDownT=now;
+  const p=pt(e); mx=p.x; my=p.y; downX=p.x; downY=p.y;
+  pointerDown=true; dragging=false;
+  S.holdStart=S.tm; S.holdX=p.x; S.holdY=p.y;
+  S.holdOK=!onWoodPile(p.x,p.y);
+  if(onWoodPile(p.x,p.y)){ S.lastFeedT=S.tm; feed(true); return; }
+  if(inBasin(p.x,p.y)){ poke(p.x,p.y,true); return; }
+  /* 空处：只是把手伸过去（在 update 里按住判定） */
+  S.idle=0;
+  if(S.hold<0.05) sndHold();
+}
+function onMove(e){
+  if(!running||!S) return;
+  const p=pt(e); mx=p.x; my=p.y;
+  if(!pointerDown) return;
+  if(!dragging && Math.hypot(p.x-downX,p.y-downY)>8) dragging=true;
+  if(dragging){
+    if(inBasin(p.x,p.y)) pokePath(downX,downY,p.x,p.y);
+    downX=p.x; downY=p.y;
+  }
+  S.holdX=p.x; S.holdY=p.y;
+}
+function onUp(){ pointerDown=false; dragging=false; }
+
+/* ---------- 循环 ---------- */
+function loop(t){
+  rafId=requestAnimationFrame(loop);
+  if(!running) return;
+  if(!lastT) lastT=t;
+  let dt=(t-lastT)/1000; lastT=t;
+  if(!(dt>0)) dt=1/60;
+  if(dt>0.05) dt=0.05;
+  update(dt); draw();
+}
+
+/* ---------- 重来 ---------- */
+function restart(){
+  const fin=document.getElementById("fin"), dawn=document.getElementById("dawn"),
+        glow=document.getElementById("glow");
+  /* 带过渡的覆盖层必须瞬清零，否则残留数秒 */
+  for(const el of [fin,dawn,glow]){
+    if(!el) continue;
+    const old=el.style.transition;
+    el.style.transition="none";
+    if(el===fin){ el.style.opacity="0"; el.style.pointerEvents="none"; }
+    else el.style.opacity= (el===glow? "0.42":"0");
+    setTimeout(((e,o)=>()=>{ e.style.transition=o||""; })(el,old),40);
+  }
+  S=newState(); S.holdStart=-99; S.holdOK=false; S.lastFeedT=-9;
+  lastT=0; pointerDown=false; dragging=false;
+}
+
+/* ---------- 启动 ---------- */
+function boot(){
+  cv=document.getElementById("cv");
+  ctx=cv.getContext("2d");
+  buildSprites();
+  resize();
+  S=newState(); S.holdStart=-99; S.holdOK=false; S.lastFeedT=-9;
+
+  window.addEventListener("resize",resize);
+  window.addEventListener("orientationchange",()=>setTimeout(resize,120));
+  cv.addEventListener("pointerdown",onDown);
+  window.addEventListener("pointermove",onMove);
+  window.addEventListener("pointerup",onUp);
+  window.addEventListener("pointercancel",onUp);
+
+  const mask=document.getElementById("mask");
+  const bStart=document.getElementById("bStart");
+  if(bStart) bStart.addEventListener("pointerdown",(e)=>{
+    e.preventDefault();
+    initAudio();
+    if(AC&&AC.state==="suspended"&&AC.resume) AC.resume();
+    if(mask){ mask.style.opacity="0"; mask.style.pointerEvents="none";
+      setTimeout(()=>{ if(mask) mask.style.display="none"; },1100); }
+    started=true; running=true; lastT=0;
+    sTone(WOODS[0].hz,2.2,0.05,"sine");
+  });
+
+  const bS=document.getElementById("bSound");
+  if(bS) bS.addEventListener("pointerdown",(e)=>{
+    e.preventDefault(); e.stopPropagation();
+    soundOn=!soundOn; bS.textContent= soundOn? "声音 开":"声音 关";
+    if(master) master.gain.value= soundOn? 0.5:0.0;
+  });
+  const bR=document.getElementById("bReset");
+  if(bR) bR.addEventListener("pointerdown",(e)=>{ e.preventDefault(); e.stopPropagation(); restart(); });
+  const bA=document.getElementById("bAgain");
+  if(bA) bA.addEventListener("pointerdown",(e)=>{ e.preventDefault(); e.stopPropagation(); restart(); });
+
+  draw();
+  rafId=requestAnimationFrame(loop);
+}
+
+/* ---------- 测试探针（S 必须用 getter） ---------- */
+G={
+  get S(){ return S; },
+  get running(){ return running; },
+  geo:geo, update:update, draw:draw, poke:poke, feed:feed, restart:restart,
+  onDown:onDown, onMove:onMove, onUp:onUp, WOODS:WOODS, THINGS:THINGS,
+  start:function(){ running=true; started=true; },
+  setPointer:function(down,x,y){ pointerDown=down; if(x!==undefined){mx=x;my=y;downX=x;downY=y;} dragging=false; }
+};
+try{ Object.defineProperty(globalThis,"__G",{get:function(){return G;},configurable:true}); }catch(e){ globalThis.__G=G; }
+
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot); else boot();
+</script>
+</body>
+</html>

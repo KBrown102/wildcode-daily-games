@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>空 · 摊开手</title>
+<style>
+  html,body{margin:0;height:100%;background:#161a22;overflow:hidden;
+    font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;color:#d8d2c8;}
+  #c{display:block;touch-action:none;}
+  /* 顶部提示 */
+  .hint{position:fixed;left:0;right:0;top:24px;text-align:center;font-size:13px;
+    letter-spacing:3px;opacity:0;pointer-events:none;transition:opacity 1.6s;z-index:4;color:#cfc8bd;}
+  /* 右上角·重新摊开 */
+  .reset{position:fixed;right:16px;top:18px;z-index:6;
+    background:rgba(20,24,32,.5);color:#a8a297;border:1px solid rgba(190,182,168,.2);
+    border-radius:999px;padding:8px 16px;font-size:12px;letter-spacing:2px;cursor:pointer;
+    backdrop-filter:blur(6px);transition:.25s;}
+  .reset:hover{border-color:rgba(190,182,168,.5);}
+  /* 暗角·留白聚焦 */
+  #vig{position:fixed;inset:0;pointer-events:none;z-index:3;
+    background:radial-gradient(120% 120% at 50% 42%,rgba(0,0,0,0) 52%,rgba(8,10,14,.55) 100%);}
+  /* 终章·收尾句 */
+  #fin{position:fixed;left:0;right:0;bottom:16%;text-align:center;z-index:7;
+    opacity:0;transition:opacity 2.6s ease;pointer-events:none;padding:0 24px;}
+  #fin .line{font-size:19px;letter-spacing:4px;color:#e7e0d4;
+    text-shadow:0 0 22px rgba(180,200,210,.25);}
+  #fin .sub{margin-top:14px;font-size:12px;letter-spacing:3px;color:#9b958a;opacity:.8;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;
+    background:radial-gradient(120% 120% at 50% 38%,#1c2230 0%,#11151d 100%);
+    transition:opacity 1.1s ease;}
+  #mask h1{font-size:30px;font-weight:500;letter-spacing:8px;margin:0 0 6px;color:#e9e2d6;}
+  #mask .en{font-size:12px;letter-spacing:6px;color:#8a857b;margin-bottom:30px;}
+  #mask p{max-width:430px;line-height:2.1;font-size:14px;letter-spacing:1.5px;
+    color:#bdb6aa;margin:8px 26px;font-weight:300;}
+  #bStart{margin-top:34px;background:rgba(40,48,62,.6);color:#e6dfd3;
+    border:1px solid rgba(190,182,168,.35);border-radius:999px;
+    padding:13px 40px;font-size:15px;letter-spacing:4px;cursor:pointer;
+    backdrop-filter:blur(6px);transition:.3s;}
+  #bStart:hover{border-color:rgba(190,182,168,.7);background:rgba(52,62,78,.7);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+<div class="hint" id="hint"></div>
+<button class="reset" id="reset">重新摊开</button>
+<div id="fin"><div class="line">手空着的时候，风才能进来。</div>
+  <div class="sub">你没失去什么，只是终于能接住别的了。</div></div>
+<div id="mask">
+  <h1>空 · 摊开手</h1>
+  <div class="en">OPEN PALMS</div>
+  <p>心里总飘着一些想攥紧的东西——「证明」「被看见」「下次要做到更好」。</p>
+  <p>按住其中一个，它会暖在你手里；松手，它就轻轻升空，散成微光。</p>
+  <p>也可以什么都不做，让它们自己慢慢飘走。</p>
+  <button id="bStart">开始</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ---------- 顶层共享变量（带默认值，避免跨 handler 引用报错） ----------
+  var cv = document.getElementById('c');
+  var ctx = cv.getContext('2d');
+  var W = window.innerWidth, H = window.innerHeight, DPR = 1;
+  var mx = W/2, my = H/2;            // 当前指针
+  var down = false, downX = 0, downY = 0, lastDownT = 0;
+  var heldMote = null;              // 当前被按住的光点
+  var maskEl = document.getElementById('mask');
+  var hintEl = document.getElementById('hint');
+  var finEl  = document.getElementById('fin');
+  var resetEl= document.getElementById('reset');
+  var bStart = document.getElementById('bStart');
+
+  // ---------- 配置 ----------
+  var CAP = 8;                       // 画面最多光点数（留白）
+  var INITIAL = 7;                   // 初始投放数
+  var SPAWN_DT = 3.1;                // 投放间隔（秒）
+  var GRAB_R = 34;                   // 抓取命中半径
+  var WORDS = ['证明','被看见','下次','更好','安排','确定','赶上','够好','答案','认可','抓紧','怕落后','再快一点'];
+
+  // ---------- 状态 ----------
+  var S = null;
+  function initState(){
+    S = {
+      motes: [],
+      spawned: 0,
+      spawnTimer: 1.2,
+      idle: 0,
+      hintIdle: false,
+      closingShown: false,
+      t: 1,                          // 拥挤度 0(空)~1(满)，驱动天色
+      stars: [],
+      parts: [],                     // 释放时的微光粒子（capped）
+      started: false
+    };
+    // 静态星点（天色变清时浮现）
+    for (var i=0;i<46;i++){
+      S.stars.push({ x:Math.random(), y:Math.random()*0.62,
+        r:Math.random()*1.3+0.3, ph:Math.random()*6.28, sp:0.4+Math.random()*0.8 });
+    }
+  }
+  initState();
+
+  // ---------- 音频（WebAudio 合成，零依赖） ----------
+  var AC = null, master = null;
+  function initAudio(){
+    if (AC) return;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      AC = new Ctx();
+      master = AC.createGain();
+      master.gain.value = 0.16;
+      master.connect(AC.destination);
+    } catch(e){ AC = null; }
+  }
+  function tone(freq, dur, type, vol, atk, rel){
+    if (!AC) return;
+    var o = AC.createOscillator(), g = AC.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    var t = AC.currentTime;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + (atk||0.02));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+  function sndGrab(){ tone(196, 0.9, 'triangle', 0.12, 0.03, 0.4); }
+  function sndRelease(){ tone(523.25, 1.6, 'sine', 0.10, 0.02, 0.9); tone(784, 1.4, 'sine', 0.05, 0.05, 0.8); }
+  function sndDrift(){ tone(659.25, 1.1, 'sine', 0.045, 0.04, 0.7); }
+
+  // ---------- 尺寸 / 布局 ----------
+  function resize(){
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.floor(W * DPR); cv.height = Math.floor(H * DPR);
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- 光点 ----------
+  function spawnMote(){
+    if (S.spawned >= INITIAL) return;
+    S.spawned++;
+    var x = W*(0.18 + Math.random()*0.64);
+    var y = -30 - Math.random()*60;
+    S.motes.push({
+      x:x, y:y,
+      vx:(Math.random()-0.5)*10,
+      vy:-(9 + Math.random()*7),          // 缓缓上升
+      sway:Math.random()*6.28, swaySp:0.5+Math.random()*0.5,
+      r:11 + Math.random()*5,
+      word:WORDS[(Math.random()*WORDS.length)|0],
+      held:false, warm:0,
+      releasing:false, relT:0, alpha:0,
+      hue: 30 + Math.random()*20           // 暖色调
+    });
+  }
+
+  function nearestMote(px, py){
+    var best=null, bd=GRAB_R;
+    for (var i=0;i<S.motes.length;i++){
+      var m=S.motes[i];
+      if (m.releasing) continue;
+      var d=Math.hypot(m.x-px, m.y-py);
+      if (d<bd){ bd=d; best=m; }
+    }
+    return best;
+  }
+
+  function releaseMote(m){
+    if (!m || m.releasing) return;
+    m.releasing = true; m.relT = 0; m.held = false;
+    m.vy = -(46 + Math.random()*18);
+    heldMote = null;
+    sndRelease();
+    // 微光粒子（capped）
+    for (var i=0;i<10;i++){
+      if (S.parts.length>120) break;
+      var a=Math.random()*6.28, sp=0.5+Math.random()*1.6;
+      S.parts.push({ x:m.x, y:m.y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp-0.6,
+        life:1, size:1+Math.random()*1.8 });
+    }
+  }
+
+  // ---------- 交互 ----------
+  function pos(e){ var r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; }
+
+  cv.addEventListener('pointerdown', function(e){
+    if (!S.started) return;
+    var p = pos(e);
+    var now = performance.now();
+    if (now - lastDownT < 70) return;     // 防抖：避免单次点击被判两次
+    down = true; downX = p.x; downY = p.y; lastDownT = now;
+    mx = p.x; my = p.y;
+    var m = nearestMote(p.x, p.y);
+    if (m){ m.held = true; heldMote = m; sndGrab(); S.idle = 0; }
+  });
+
+  window.addEventListener('pointermove', function(e){
+    if (!S.started) return;
+    var p = pos(e);
+    // 8px 以上才算移动（避免轻微抖动）
+    if (down && Math.hypot(p.x-downX, p.y-downY) > 8) S.idle = 0;
+    mx = p.x; my = p.y;
+  });
+
+  function onUp(){
+    if (heldMote){ releaseMote(heldMote); }
+    else if (down){ /* 按空了，也松开手 */ }
+    down = false;
+    lastDownT = performance.now();
+  }
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+
+  // 重新摊开
+  resetEl.addEventListener('pointerdown', function(e){
+    e.stopPropagation();
+    initState();
+    finEl.style.opacity = 0;
+    setHint('重新摊开手，让它们再来一次。');
+  });
+
+  var hintTimer = null;
+  function setHint(txt){
+    hintEl.textContent = txt;
+    hintEl.style.opacity = 0.5;
+    if (hintTimer) clearTimeout(hintTimer);
+    hintTimer = setTimeout(function(){ hintEl.style.opacity = 0; }, 3200);
+  }
+
+  // ---------- 更新 ----------
+  function update(dt){
+    if (!S.started) return;
+    // 投放
+    if (S.spawned < INITIAL){
+      S.spawnTimer -= dt;
+      if (S.spawnTimer <= 0){ spawnMote(); S.spawnTimer = SPAWN_DT; }
+    }
+    // 光点
+    var alive = 0;
+    for (var i=S.motes.length-1;i>=0;i--){
+      var m = S.motes[i];
+      if (m.alpha < 1) m.alpha = Math.min(1, m.alpha + dt*1.4);
+      if (m.held){
+        m.warm = Math.min(1, m.warm + dt*1.8);
+        // 跟随指针（柔和）
+        m.x += (mx - m.x) * Math.min(1, dt*10);
+        m.y += (my - m.y) * Math.min(1, dt*10);
+        S.idle = 0;
+      } else if (m.releasing){
+        m.relT += dt;
+        m.y += m.vy * dt;
+        m.x += m.vx * dt;
+        m.alpha = Math.max(0, 1 - m.relT/1.5);
+        m.warm = Math.max(0, m.warm - dt*1.2);
+        if (m.alpha <= 0){ S.motes.splice(i,1); continue; }
+      } else {
+        // 自由飘
+        m.sway += dt * m.swaySp;
+        m.y += m.vy * dt;
+        m.x += m.vx * dt + Math.sin(m.sway)*8*dt;
+        if (m.y < -50){ S.motes.splice(i,1); sndDrift(); continue; }
+      }
+      alive++;
+    }
+    // 粒子
+    for (var k=S.parts.length-1;k>=0;k--){
+      var pt = S.parts[k];
+      pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.02; pt.life -= dt*0.9;
+      if (pt.life <= 0) S.parts.splice(k,1);
+    }
+    // 拥挤度 → 天色
+    var target = Math.max(0, Math.min(1, alive / CAP));
+    S.t += (target - S.t) * Math.min(1, dt*0.8);
+
+    // 闲置彩蛋
+    S.idle += dt;
+    if (!S.hintIdle && S.idle > 16 && alive > 0){
+      setHint('也可以只是看着它们飘走。');
+      S.hintIdle = true; S.idle = 0;   // 离场即归零，避免连刷
+    }
+    // 终章·收尾句（天色清空）
+    if (!S.closingShown && alive <= 1){
+      S.closingShown = true;
+      finEl.style.opacity = 1;
+    }
+  }
+
+  // ---------- 颜色 ----------
+  function mix(a, b, t){
+    return [ Math.round(a[0]+(b[0]-a[0])*t),
+             Math.round(a[1]+(b[1]-a[1])*t),
+             Math.round(a[2]+(b[2]-a[2])*t) ];
+  }
+  function rgb(c){ return 'rgb('+c[0]+','+c[1]+','+c[2]+')'; }
+  var DUSK_T=[46,42,58], DUSK_B=[78,62,58];
+  var CALM_T=[20,28,44], CALM_B=[30,46,60];
+
+  // ---------- 绘制 ----------
+  function draw(){
+    // 硬清屏：天色渐变（随拥挤度）
+    var t = S.t;                       // 1=满(黄昏) 0=空(静蓝)
+    var top = mix(DUSK_T, CALM_T, 1-t);
+    var bot = mix(DUSK_B, CALM_B, 1-t);
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, rgb(top));
+    g.addColorStop(1, rgb(bot));
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    // 星（天色越清越多）
+    var clear = 1 - t;
+    var ns = Math.floor(clear * S.stars.length);
+    for (var i=0;i<ns;i++){
+      var s = S.stars[i];
+      var tw = 0.4 + 0.6*Math.abs(Math.sin(performance.now()*0.001*s.sp + s.ph));
+      ctx.globalAlpha = clear * tw * 0.8;
+      ctx.fillStyle = '#dfe6ee';
+      ctx.beginPath(); ctx.arc(s.x*W, s.y*H, s.r, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 光点
+    for (var j=0;j<S.motes.length;j++){
+      var m = S.motes[j];
+      var glow = m.r * (2.0 + m.warm*1.4);
+      var grd = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, glow);
+      var a = 0.20 + m.warm*0.30;
+      grd.addColorStop(0, 'rgba(255,'+Math.round(222-m.warm*20)+',180,'+(a)+')');
+      grd.addColorStop(0.5, 'rgba(245,205,150,'+(a*0.5)+')');
+      grd.addColorStop(1, 'rgba(245,205,150,0)');
+      ctx.globalAlpha = m.alpha;
+      ctx.fillStyle = grd;
+      ctx.beginPath(); ctx.arc(m.x, m.y, glow, 0, 6.2832); ctx.fill();
+      // 核心
+      ctx.fillStyle = 'rgba(255,238,210,'+(0.85*m.alpha)+')';
+      ctx.beginPath(); ctx.arc(m.x, m.y, m.r*0.55, 0, 6.2832); ctx.fill();
+      // 被握住时浮现极淡的字
+      if (m.held && m.warm > 0.15){
+        ctx.globalAlpha = m.alpha * m.warm * 0.72;
+        ctx.fillStyle = '#fff3df';
+        ctx.font = '13px system-ui,sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(m.word, m.x, m.y + m.r + 16);
+        ctx.globalAlpha = m.alpha;
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 粒子（释放微光）
+    for (var p=0;p<S.parts.length;p++){
+      var pt = S.parts[p];
+      ctx.globalAlpha = Math.max(0, pt.life) * 0.8;
+      ctx.fillStyle = '#ffe6c0';
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 按住时·掌心柔环
+    if (down && S.started){
+      var pr = 26 + (heldMote? 6:0);
+      ctx.strokeStyle = 'rgba(255,230,190,0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(mx, my, pr, 0, 6.2832); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,230,190,0.14)';
+      ctx.beginPath(); ctx.arc(mx, my, pr+8, 0, 6.2832); ctx.stroke();
+    }
+  }
+
+  // ---------- 主循环 ----------
+  var last = performance.now();
+  function frame(){
+    var now = performance.now();
+    var dt = Math.min(0.05, (now - last)/1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- 开场 ----------
+  bStart.addEventListener('pointerdown', function(e){
+    e.stopPropagation();
+    initAudio();
+    if (AC && AC.state === 'suspended') AC.resume();
+    S.started = true;
+    maskEl.style.opacity = 0;
+    maskEl.style.pointerEvents = 'none';   // 关键：淡出后必须放行点击
+    setHint('按住一个光点，或只是看着。');
+  });
+
+  // ---------- 测试钩子（无头冒烟用，不影响游玩） ----------
+  if (typeof window !== 'undefined') {
+    window.__G = {
+      get S(){ return S; },
+      update: update, draw: draw,
+      spawnMote: spawnMote, nearestMote: nearestMote,
+      releaseMote: releaseMote,
+      setStarted: function(v){ S.started = v; },
+      grabAt: function(x,y){ var m=nearestMote(x,y); if(m){m.held=true;heldMote=m;} return m; },
+      initState: initState
+    };
+  }
+})();
+</script>
+</body>
+</html>

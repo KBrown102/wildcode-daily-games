@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>忘 · 落叶</title>
+<style>
+  html,body{margin:0;padding:0;background:#141020;overflow:hidden;height:100%;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  canvas{display:block;width:100vw;height:100vh;touch-action:none}
+  #sndBtn{position:fixed;right:14px;top:12px;z-index:9;width:38px;height:38px;border-radius:50%;
+    border:1px solid rgba(230,200,150,.22);background:rgba(30,24,44,.55);color:rgba(235,215,180,.75);
+    font-size:16px;line-height:36px;text-align:center;cursor:pointer;backdrop-filter:blur(2px)}
+  #sndBtn.off{color:rgba(160,150,150,.45);text-decoration:line-through}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="sndBtn" class="off" aria-label="声音">♪</button>
+<script>
+'use strict';
+/* ============ 忘 · 落叶 ============
+   心理需求：允许自己遗忘——忘记不是丢失，是心在给重要的东西腾位置。
+   动词：轻点枯叶=允许落下；拖动=唤风；金叶点了不落（心自己会留着）。
+   无分数、无失败。玩或只是看着都行。 */
+
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, MINL = 0, groundY = 0, baseX = 0;
+
+function rgba(r, g, b, a){ return 'rgba(' + (r|0) + ',' + (g|0) + ',' + (b|0) + ',' + (+a).toFixed(3) + ')'; }
+function lerp(a, b, t){ return a + (b - a) * t; }
+function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+function rand(a, b){ return a + Math.random() * (b - a); }
+function lerpC(c1, c2, t){ return [lerp(c1[0],c2[0],t), lerp(c1[1],c2[1],t), lerp(c1[2],c2[2],t)]; }
+
+/* ---------- 文案（克制，不引导） ---------- */
+const DRY_MEM = [
+  '那串再也用不上的门牌号', '那句让你难受了很久的话', '一次没考好的分数',
+  '早就过期的待办', '某个尴尬瞬间的细节', '争执里你说错的那个词',
+  '三年前弄丢的那把伞', '没抢到的那张票', '一个再没登录过的密码',
+  '那天没赶上的那班车', '别人无心的一个眼神', '一件反复回想的小事',
+  '某次没发出去的消息', '一个记不清脸的路人'
+];
+const GOLD_MEM = [
+  '妈妈喊你吃饭的声音', '朋友在雨里递来的伞', '第一次被夸「做得好」',
+  '那句「到家了」', '某个傍晚一起看过的天'
+];
+const LETGO = [ '忘了也好。', '土替你收着。', '腾出来的地方，留给重要的。',
+  '心记不住一切；它只留真心。', '落下，就轻了。' ];
+const POEM = '忘记不是丢失——是心，在给重要的东西腾位置。';
+
+/* ---------- 状态 ---------- */
+const state = {
+  t: 0, released: 0, warmth: 0, rootGlow: 0.12, poemA: 0, hintA: 1,
+  interacted: 0, lastNatFall: 0, sound: false
+};
+let anchors = [];   // 枝端锚点 {x,y,r}
+let branches = [];  // 画枝用 {x0,y0,cx,cy,x1,y1,w}
+let roots = [];     // 根线 {x0,y0,cx,cy,x1,y1,tipx,tipy}
+let leaves = [];    // 叶子
+let motes = [];     // 入土光尘
+let floats = [];    // 浮字
+let gusts = [];     // 风
+let stars = [];     // 星
+let flies = [];     // 萤火
+let regrowQ = [];   // 再生队列 {at, ai}
+let dryMemIdx = 0;
+
+/* ---------- 场景生成 ---------- */
+function buildTree(){
+  anchors = []; branches = []; roots = [];
+  const th = MINL * 0.44;                 // 树高
+  const topY = groundY - th;
+  // 主干（两段微曲）
+  branches.push({x0: baseX, y0: groundY + 4, cx: baseX - th*0.05, cy: groundY - th*0.5, x1: baseX + th*0.04, y1: topY + th*0.12, w: MINL*0.02});
+  // 分枝
+  const N = 7;
+  for(let i = 0; i < N; i++){
+    const hgt = 0.34 + 0.6 * (i / (N - 1));           // 沿干高度
+    const side = (i % 2 === 0) ? -1 : 1;
+    const sx = baseX + (baseX ? 0 : 0) - th*0.05*hgt + th*0.04*hgt; // 近似干上点
+    const sy = groundY - th * hgt;
+    const ang = -Math.PI/2 + side * rand(0.65, 1.1) * (1.15 - hgt*0.45);
+    const len = th * rand(0.3, 0.46) * (1.12 - hgt*0.3);
+    const ex = sx + Math.cos(ang) * len, ey = sy + Math.sin(ang) * len;
+    const cx = sx + Math.cos(ang - side*0.28) * len * 0.5, cy = sy + Math.sin(ang - side*0.28) * len * 0.5;
+    branches.push({x0: sx, y0: sy, cx: cx, cy: cy, x1: ex, y1: ey, w: MINL*0.008});
+    // 每枝 2~3 个叶锚
+    const tips = 2 + (i % 2);
+    for(let k = 0; k < tips; k++){
+      const tt = 0.55 + 0.45 * (k / tips) + rand(-0.06, 0.06);
+      const ax = lerp(lerp(sx,cx,tt), lerp(cx,ex,tt), tt) + rand(-8, 8);
+      const ay = lerp(lerp(sy,cy,tt), lerp(cy,ey,tt), tt) + rand(-8, 4);
+      anchors.push({x: ax, y: ay});
+    }
+  }
+  // 树冠上部补锚
+  for(let k = 0; k < 5; k++){
+    anchors.push({x: baseX + rand(-th*0.3, th*0.34), y: topY + rand(-th*0.04, th*0.22)});
+  }
+  // 根
+  for(let i = 0; i < 5; i++){
+    const side = i - 2;
+    const ex = baseX + side * MINL * rand(0.08, 0.16);
+    const ey = groundY + MINL * rand(0.1, 0.2);
+    roots.push({x0: baseX + side*4, y0: groundY, cx: baseX + side*MINL*0.05, cy: groundY + MINL*0.07,
+                x1: ex, y1: ey, tipx: ex, tipy: ey});
+  }
+}
+
+function newLeaf(ai, kind, ripe){
+  const a = anchors[ai];
+  return {
+    ai: ai, kind: kind,                        // 'dry' | 'gold' | 'green'
+    ripe: (ripe !== undefined) ? ripe : 1,     // green→dry 熟成度
+    ox: rand(-6, 6), oy: rand(-2, 8),
+    size: MINL * rand(0.014, 0.02),
+    phase: rand(0, 6.28), swaySpd: rand(0.9, 1.5),
+    st: 'on',                                  // on | falling | gone
+    x: a.x, y: a.y, rot: rand(-0.7, 0.7),
+    vy: 0, swayT: 0, fallAmp: rand(16, 30),
+    pulse: rand(0, 6.28), memText: '', shake: 0
+  };
+}
+
+function buildLeaves(){
+  leaves = [];
+  const order = anchors.map(function(_, i){ return i; });
+  for(let i = order.length - 1; i > 0; i--){ const j = (Math.random()*(i+1))|0; const tmp = order[i]; order[i] = order[j]; order[j] = tmp; }
+  let gi = 0;
+  for(let i = 0; i < order.length; i++){
+    const ai = order[i];
+    let kind = 'dry';
+    if(i < 4){ kind = 'gold'; }
+    else if(i < 9){ kind = 'green'; }
+    const lf = newLeaf(ai, kind, kind === 'green' ? rand(0.1, 0.5) : 1);
+    if(kind === 'gold'){ lf.memText = GOLD_MEM[gi % GOLD_MEM.length]; gi++; lf.size *= 1.15; }
+    if(kind === 'dry'){ lf.memText = DRY_MEM[(dryMemIdx++) % DRY_MEM.length]; }
+    leaves.push(lf);
+    // 部分锚点挂第二片
+    if(Math.random() < 0.4){
+      const lf2 = newLeaf(ai, 'dry', 1);
+      lf2.memText = DRY_MEM[(dryMemIdx++) % DRY_MEM.length];
+      lf2.oy += 8; lf2.ox += rand(-8, 8);
+      leaves.push(lf2);
+    }
+  }
+}
+
+function buildStars(){
+  stars = [];
+  for(let i = 0; i < 60; i++){
+    stars.push({x: Math.random()*W, y: Math.random()*groundY*0.75, r: rand(0.5, 1.4), tw: rand(0, 6.28), sp: rand(0.4, 1.2)});
+  }
+}
+
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  MINL = Math.min(W, H);
+  groundY = H * 0.74; baseX = W * 0.5;
+  const keepFalling = leaves.filter(function(l){ return l.st === 'falling'; });
+  buildTree();
+  if(leaves.length === 0){ buildLeaves(); }
+  else{
+    // 重排仍挂着的叶到新锚点
+    for(let i = 0; i < leaves.length; i++){
+      const l = leaves[i];
+      if(l.st === 'on'){ l.ai = l.ai % anchors.length; }
+    }
+    leaves = leaves.filter(function(l){ return l.st !== 'falling'; }).concat(keepFalling);
+  }
+  buildStars();
+}
+window.addEventListener('resize', resize);
+
+/* ---------- 声音（默认静音） ---------- */
+let ac = null;
+const PENTA = [523.25, 587.33, 659.25, 783.99, 880];
+function ensureAC(){ if(!ac){ try{ ac = new (window.AudioContext || window.webkitAudioContext)(); }catch(e){ ac = null; } } }
+function ding(i, vol){
+  if(!state.sound || !ac){ return; }
+  try{
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine'; o.frequency.value = PENTA[i % 5];
+    const t0 = ac.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol || 0.05, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.2);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t0); o.stop(t0 + 1.3);
+  }catch(e){}
+}
+const sndBtn = document.getElementById('sndBtn');
+sndBtn.addEventListener('click', function(){
+  state.sound = !state.sound;
+  sndBtn.className = state.sound ? '' : 'off';
+  if(state.sound){ ensureAC(); if(ac && ac.state === 'suspended'){ ac.resume(); } }
+});
+
+/* ---------- 交互 ---------- */
+let lastDownT = 0, dragging = false, lastGust = 0;
+
+function leafPos(l){
+  if(l.st !== 'on'){ return {x: l.x, y: l.y}; }
+  const a = anchors[l.ai];
+  const wind = windAt(a.x + l.ox, a.y + l.oy);
+  const sw = Math.sin(state.t * l.swaySpd + l.phase) * (2.4 + wind * 14);
+  return {x: a.x + l.ox + sw, y: a.y + l.oy + Math.cos(state.t * l.swaySpd * 0.7 + l.phase) * 1.5};
+}
+
+function windAt(x, y){
+  let p = 0.06 + 0.05 * Math.sin(state.t * 0.4);
+  for(let i = 0; i < gusts.length; i++){
+    const g = gusts[i];
+    const d = Math.hypot(x - g.x, y - g.y);
+    const fall = Math.max(0, 1 - d / (MINL * 0.35));
+    p += g.power * fall * (1 - g.age / g.life);
+  }
+  return p;
+}
+
+function releaseLeaf(l, showMem){
+  const p = leafPos(l);
+  l.st = 'falling'; l.x = p.x; l.y = p.y; l.vy = rand(18, 30); l.swayT = rand(0, 6.28);
+  state.released++;
+  state.warmth = clamp(state.released / 16, 0, 1);
+  if(showMem && l.memText){
+    floats.push({x: p.x, y: p.y - 14, txt: l.memText, age: 0, life: 3.4, size: 13, col: [235, 205, 160], vy: -12});
+  }
+  ding(state.released % 5, 0.045);
+  regrowQ.push({at: state.t + rand(7, 13), ai: l.ai});
+  if(state.released >= 14){ /* 诗渐显由 update 驱动 */ }
+}
+
+function tapAt(x, y){
+  state.interacted = 1;
+  // 找最近的叶
+  let best = null, bd = MINL * 0.06;
+  for(let i = 0; i < leaves.length; i++){
+    const l = leaves[i];
+    if(l.st !== 'on'){ continue; }
+    const p = leafPos(l);
+    const d = Math.hypot(x - p.x, y - p.y);
+    if(d < bd){ bd = d; best = l; }
+  }
+  if(best){
+    if(best.kind === 'gold'){
+      best.shake = 1; best.pulse = 0;
+      floats.push({x: leafPos(best).x, y: leafPos(best).y - 16, txt: best.memText + ' —— 这片，心自己会留着。',
+                   age: 0, life: 3.6, size: 13, col: [245, 214, 140], vy: -10});
+      ding(4, 0.05);
+      ripple(x, y, [245, 214, 140]);
+      return;
+    }
+    if(best.kind === 'green' && best.ripe < 0.85){
+      best.shake = 1;
+      floats.push({x: leafPos(best).x, y: leafPos(best).y - 14, txt: '这片还嫩着，再让它长一会儿。',
+                   age: 0, life: 2.8, size: 12, col: [180, 215, 170], vy: -10});
+      ding(2, 0.035);
+      return;
+    }
+    releaseLeaf(best, true);
+    ripple(x, y, [225, 185, 130]);
+  }else{
+    // 空处：一阵小风 + 涟漪
+    gustAt(x, y, 0.5);
+    ripple(x, y, [200, 190, 210]);
+  }
+}
+
+function gustAt(x, y, power){
+  if(gusts.length > 10){ gusts.shift(); }
+  gusts.push({x: x, y: y, power: power, age: 0, life: 1.4});
+}
+
+function ripple(x, y, col){
+  if(motes.length > 200){ return; }
+  motes.push({x: x, y: y, vx: 0, vy: 0, age: 0, life: 0.9, r0: 4, r1: MINL*0.05, col: col, type: 'ring'});
+}
+
+cv.addEventListener('pointerdown', function(e){
+  const now = performance.now();
+  if(now - lastDownT < 80){ return; }
+  lastDownT = now;
+  dragging = true;
+  if(state.sound && !ac){ ensureAC(); }
+  tapAt(e.clientX, e.clientY);
+});
+cv.addEventListener('pointermove', function(e){
+  if(!dragging){ return; }
+  if(state.t - lastGust > 0.09){
+    lastGust = state.t;
+    gustAt(e.clientX, e.clientY, 0.85);
+    state.interacted = 1;
+  }
+});
+window.addEventListener('pointerup', function(){ dragging = false; });
+window.addEventListener('pointercancel', function(){ dragging = false; });
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  state.t += dt;
+  state.hintA = state.interacted ? Math.max(0, state.hintA - dt * 0.5) : Math.min(1, state.hintA + dt);
+  if(state.released >= 14){ state.poemA = Math.min(1, state.poemA + dt * 0.25); }
+
+  // 风衰减
+  for(let i = gusts.length - 1; i >= 0; i--){
+    gusts[i].age += dt;
+    if(gusts[i].age >= gusts[i].life){ gusts.splice(i, 1); }
+  }
+
+  // 自然落叶（风大时，限频）
+  if(state.t - state.lastNatFall > 0.55){
+    for(let i = 0; i < leaves.length; i++){
+      const l = leaves[i];
+      if(l.st !== 'on' || l.kind === 'gold'){ continue; }
+      if(l.kind === 'green' && l.ripe < 0.85){ continue; }
+      const p = leafPos(l);
+      const w = windAt(p.x, p.y);
+      if(w > 0.55 && Math.random() < 0.4){
+        releaseLeaf(l, true);
+        state.lastNatFall = state.t;
+        break;
+      }
+    }
+  }
+
+  // 叶子
+  for(let i = 0; i < leaves.length; i++){
+    const l = leaves[i];
+    if(l.shake > 0){ l.shake = Math.max(0, l.shake - dt * 1.6); }
+    if(l.kind === 'green' && l.st === 'on'){
+      l.ripe = Math.min(1, l.ripe + dt / 28);
+      if(l.ripe >= 1){ l.kind = 'dry'; l.memText = DRY_MEM[(dryMemIdx++) % DRY_MEM.length]; }
+    }
+    if(l.st === 'falling'){
+      l.swayT += dt * 2.2;
+      l.x += Math.cos(l.swayT) * l.fallAmp * dt;
+      l.vy = Math.min(l.vy + 26 * dt, 60);
+      l.y += l.vy * dt;
+      l.rot += Math.sin(l.swayT * 0.8) * 1.6 * dt;
+      if(l.y >= groundY - 2){
+        l.st = 'gone';
+        // 化作光尘入土
+        const n = 6;
+        for(let k = 0; k < n; k++){
+          if(motes.length > 200){ break; }
+          motes.push({x: l.x + rand(-6, 6), y: groundY + rand(0, 4), vx: (baseX - l.x) * 0.02 + rand(-3, 3),
+                      vy: rand(8, 16), age: 0, life: rand(2.2, 3.4), r0: rand(1, 2.2), r1: 0.4,
+                      col: [235, 200, 140], type: 'mote'});
+        }
+        floats.push({x: l.x, y: groundY - 10, txt: LETGO[state.released % LETGO.length],
+                     age: 0, life: 2.6, size: 12, col: [215, 190, 165], vy: -9});
+        state.rootGlow = clamp(state.rootGlow + 0.055, 0, 1);
+        ding((state.released + 2) % 5, 0.03);
+      }
+    }
+  }
+  // 清 gone
+  for(let i = leaves.length - 1; i >= 0; i--){
+    if(leaves[i].st === 'gone'){ leaves.splice(i, 1); }
+  }
+
+  // 再生
+  for(let i = regrowQ.length - 1; i >= 0; i--){
+    if(state.t >= regrowQ[i].at){
+      const lf = newLeaf(regrowQ[i].ai % anchors.length, 'green', 0.05);
+      leaves.push(lf);
+      regrowQ.splice(i, 1);
+    }
+  }
+
+  // 光尘
+  for(let i = motes.length - 1; i >= 0; i--){
+    const m = motes[i];
+    m.age += dt;
+    if(m.type === 'mote'){ m.x += m.vx * dt; m.y += m.vy * dt; m.vy *= (1 - dt * 0.4); }
+    if(m.age >= m.life){ motes.splice(i, 1); }
+  }
+
+  // 浮字
+  for(let i = floats.length - 1; i >= 0; i--){
+    const f = floats[i];
+    f.age += dt; f.y += f.vy * dt;
+    if(f.age >= f.life){ floats.splice(i, 1); }
+  }
+
+  // 萤火（released>=6 起，至多5只）
+  const wantFlies = state.released >= 6 ? Math.min(5, 1 + ((state.released - 6) / 3 | 0)) : 0;
+  while(flies.length < wantFlies){
+    flies.push({a: rand(0, 6.28), r: MINL * rand(0.18, 0.3), sp: rand(0.2, 0.45),
+                cy: groundY - MINL * rand(0.2, 0.4), tw: rand(0, 6.28)});
+  }
+  for(let i = 0; i < flies.length; i++){
+    flies[i].a += flies[i].sp * dt;
+    flies[i].tw += dt * rand(2, 4);
+  }
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  // 硬清屏（铁律1）
+  ctx.fillStyle = '#141020';
+  ctx.fillRect(0, 0, W, H);
+  const wm = state.warmth;
+
+  // 天空：暮色 → 星夜
+  const top = lerpC([58, 47, 76], [16, 20, 40], wm);
+  const hor = lerpC([112, 74, 84], [42, 36, 66], wm);
+  const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+  sky.addColorStop(0, rgba(top[0], top[1], top[2], 1));
+  sky.addColorStop(1, rgba(hor[0], hor[1], hor[2], 1));
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, groundY);
+
+  // 星（随夜色渐现）
+  if(wm > 0.08){
+    for(let i = 0; i < stars.length; i++){
+      const s = stars[i];
+      const a = wm * (0.35 + 0.3 * Math.sin(state.t * s.sp + s.tw));
+      if(a <= 0.02){ continue; }
+      ctx.fillStyle = rgba(230, 228, 245, a);
+      ctx.fillRect(s.x, s.y, s.r, s.r);
+    }
+  }
+
+  // 土壤剖面
+  const soil = ctx.createLinearGradient(0, groundY, 0, H);
+  soil.addColorStop(0, '#241b2a');
+  soil.addColorStop(1, '#120d1a');
+  ctx.fillStyle = soil;
+  ctx.fillRect(0, groundY, W, H - groundY);
+  ctx.fillStyle = rgba(200, 170, 140, 0.1 + wm * 0.06);
+  ctx.fillRect(0, groundY, W, 1.5);
+
+  // 根（随 rootGlow 渐亮）
+  const rg = state.rootGlow;
+  ctx.lineCap = 'round';
+  for(let i = 0; i < roots.length; i++){
+    const r = roots[i];
+    ctx.strokeStyle = rgba(235, 195, 130, 0.08 + rg * 0.4);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(r.x0, r.y0);
+    ctx.quadraticCurveTo(r.cx, r.cy, r.x1, r.y1);
+    ctx.stroke();
+    // 根尖光点
+    const g = ctx.createRadialGradient(r.tipx, r.tipy, 0, r.tipx, r.tipy, 8 + rg * 10);
+    g.addColorStop(0, rgba(245, 210, 150, 0.12 + rg * 0.4));
+    g.addColorStop(1, rgba(245, 210, 150, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(r.tipx, r.tipy, 8 + rg * 10, 0, 6.283); ctx.fill();
+  }
+
+  // 干与枝
+  for(let i = 0; i < branches.length; i++){
+    const b = branches[i];
+    ctx.strokeStyle = '#2c2133';
+    ctx.lineWidth = b.w;
+    ctx.beginPath();
+    ctx.moveTo(b.x0, b.y0);
+    ctx.quadraticCurveTo(b.cx, b.cy, b.x1, b.y1);
+    ctx.stroke();
+  }
+
+  // 叶子（每片按各自坐标，铁律2）
+  for(let i = 0; i < leaves.length; i++){
+    const l = leaves[i];
+    const p = leafPos(l);
+    let col, glowA = 0;
+    if(l.kind === 'gold'){
+      const pu = 0.5 + 0.5 * Math.sin(state.t * 1.6 + l.pulse);
+      col = [244, 208, 122];
+      glowA = 0.18 + pu * (0.14 + wm * 0.22) + l.shake * 0.3;
+    }else if(l.kind === 'green'){
+      col = lerpC([118, 158, 96], [205, 150, 66], l.ripe);
+    }else{
+      col = [205, 148, 64];
+    }
+    const shk = l.shake > 0 ? Math.sin(state.t * 30) * l.shake * 3 : 0;
+    if(glowA > 0){
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, l.size * 3.2);
+      g.addColorStop(0, rgba(250, 220, 140, glowA));
+      g.addColorStop(1, rgba(250, 220, 140, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, l.size * 3.2, 0, 6.283); ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(p.x + shk, p.y);
+    ctx.rotate(l.rot + Math.sin(state.t * l.swaySpd + l.phase) * 0.12);
+    ctx.fillStyle = rgba(col[0], col[1], col[2], l.kind === 'gold' ? 0.95 : 0.82);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, l.size * 0.55, l.size, 0, 0, 6.283);
+    ctx.fill();
+    ctx.strokeStyle = rgba(col[0]*0.7, col[1]*0.7, col[2]*0.7, 0.5);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(0, -l.size); ctx.lineTo(0, l.size * 0.8); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 光尘 / 涟漪
+  for(let i = 0; i < motes.length; i++){
+    const m = motes[i];
+    const k = m.age / m.life;
+    if(m.type === 'ring'){
+      const r = lerp(m.r0, m.r1, k);
+      ctx.strokeStyle = rgba(m.col[0], m.col[1], m.col[2], 0.35 * (1 - k));
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(m.x, m.y, r, 0, 6.283); ctx.stroke();
+    }else{
+      const r = lerp(m.r0, m.r1, k);
+      ctx.fillStyle = rgba(m.col[0], m.col[1], m.col[2], 0.5 * (1 - k));
+      ctx.beginPath(); ctx.arc(m.x, m.y, Math.max(0.3, r), 0, 6.283); ctx.fill();
+    }
+  }
+
+  // 萤火
+  for(let i = 0; i < flies.length; i++){
+    const f = flies[i];
+    const fx = baseX + Math.cos(f.a) * f.r;
+    const fy = f.cy + Math.sin(f.a * 1.7) * MINL * 0.05;
+    const a = 0.3 + 0.35 * Math.sin(f.tw);
+    if(a <= 0.05){ continue; }
+    const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, 6);
+    g.addColorStop(0, rgba(220, 240, 160, a));
+    g.addColorStop(1, rgba(220, 240, 160, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(fx, fy, 6, 0, 6.283); ctx.fill();
+  }
+
+  // 浮字
+  ctx.textAlign = 'center';
+  for(let i = 0; i < floats.length; i++){
+    const f = floats[i];
+    const k = f.age / f.life;
+    const a = k < 0.15 ? k / 0.15 : (1 - k) / 0.85;
+    ctx.font = f.size + 'px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = rgba(f.col[0], f.col[1], f.col[2], clamp(a, 0, 1) * 0.85);
+    ctx.fillText(f.txt, clamp(f.x, 90, W - 90), f.y);
+  }
+
+  // HUD
+  ctx.textAlign = 'left';
+  ctx.font = '13px "Microsoft YaHei", sans-serif';
+  ctx.fillStyle = rgba(225, 205, 175, 0.6);
+  ctx.fillText('安心放下的记忆 · ' + state.released, 16, 28);
+  ctx.textAlign = 'center';
+  ctx.font = '15px "Microsoft YaHei", serif';
+  ctx.fillStyle = rgba(230, 215, 190, 0.4);
+  ctx.fillText('忘 · 落叶', W / 2, 30);
+
+  // 提示（未交互时）
+  if(state.hintA > 0.02){
+    ctx.font = '13px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = rgba(210, 195, 180, 0.42 * state.hintA);
+    ctx.fillText('轻点一片枯黄的叶子，允许它落下 · 拖动可唤一阵风', W / 2, H - 26);
+  }
+
+  // 诗
+  if(state.poemA > 0.02){
+    ctx.font = '15px "Microsoft YaHei", serif';
+    ctx.fillStyle = rgba(240, 220, 185, 0.75 * state.poemA);
+    ctx.fillText(POEM, W / 2, H - 52);
+  }
+}
+
+/* ---------- 主循环 ---------- */
+let lastT = 0;
+function frame(ts){
+  if(!lastT){ lastT = ts; }
+  const dt = clamp((ts - lastT) / 1000, 0, 0.05);
+  lastT = ts;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+document.addEventListener('visibilitychange', function(){ if(!document.hidden){ lastT = 0; } });
+
+resize();
+requestAnimationFrame(frame);
+
+/* 烟雾测试钩子 */
+window.__G = { state: state, leaves: function(){ return leaves; }, update: update, draw: draw,
+               tapAt: tapAt, gustAt: gustAt, leafPos: leafPos, anchors: function(){ return anchors; } };
+</script>
+</body>
+</html>

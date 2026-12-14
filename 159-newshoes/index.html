@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>鞋 · 它在认你的脚</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#dfe3e2;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    touch-action:none;overscroll-behavior:none;}
+  canvas{display:block;position:fixed;left:0;top:0;}
+
+  /* 合成层：暖光 / 暗角 / 过夜 —— 全部走 CSS，不每帧整屏 Canvas 操作 */
+  #warm{position:fixed;inset:0;pointer-events:none;opacity:.22;mix-blend-mode:multiply;
+    background:radial-gradient(130% 90% at 26% 22%, rgba(255,244,222,0) 40%, rgba(196,186,168,.30) 100%);}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(120% 106% at 50% 56%, rgba(0,0,0,0) 46%, rgba(72,72,66,.10) 80%, rgba(60,58,52,.20) 100%);}
+  #night{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .14s linear;
+    background:linear-gradient(180deg,#1d2530 0%,#232b33 60%,#1a2028 100%);
+    display:flex;align-items:center;justify-content:center;}
+  #nlab{color:rgba(226,232,236,.80);font-size:15px;letter-spacing:.34em;}
+
+  /* 右上角固定控制区 */
+  #ui{position:fixed;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));
+    z-index:55;display:flex;gap:8px;}
+  #ui button{appearance:none;border:1px solid rgba(96,100,96,.22);background:rgba(250,250,246,.55);
+    color:#5d6360;font-size:13px;line-height:1;padding:9px 12px;border-radius:999px;cursor:pointer;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);letter-spacing:.06em;}
+  #ui button:active{background:rgba(228,228,220,.9);}
+
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:60;background:#e7e9e4;
+    display:flex;align-items:center;justify-content:center;
+    opacity:1;transition:opacity 1.0s ease;}
+  #mbox{max-width:560px;padding:28px 30px;text-align:left;color:#5f645f;}
+  #mbox h1{font-size:22px;font-weight:500;letter-spacing:.1em;margin:0 0 20px;color:#454a47;}
+  #mbox p{font-size:14.5px;line-height:2.0;margin:0 0 16px;color:#6d726d;}
+  #mbox .how{font-size:13.5px;line-height:2.1;color:#71766f;
+    border-left:2px solid rgba(120,126,116,.26);padding-left:14px;margin:0 0 20px;}
+  #mbox .how b{font-weight:500;color:#4b5049;}
+  #bStart{appearance:none;border:1px solid rgba(110,116,108,.34);background:rgba(255,255,252,.6);
+    color:#4e534d;font-size:15px;padding:12px 34px;border-radius:999px;cursor:pointer;letter-spacing:.18em;}
+  #bStart:active{background:rgba(226,228,220,.95);}
+
+  /* 终章 */
+  #fin{position:fixed;inset:0;z-index:50;background:rgba(232,234,229,.95);
+    display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.2s ease;}
+  #fbox{max-width:600px;width:88%;padding:22px 26px;color:#5c615c;text-align:left;}
+  #fbox h2{font-size:18px;font-weight:500;letter-spacing:.12em;margin:0 0 16px;color:#454a46;}
+  #fbox .line{font-size:15px;line-height:2.05;margin:0 0 6px;}
+  #fbox .sub{font-size:13px;line-height:1.95;color:#83887f;margin:14px 0 0;}
+  #fcv{display:block;margin:14px auto 6px;}
+  #bAgain{appearance:none;border:1px solid rgba(110,116,108,.34);background:rgba(255,255,252,.6);
+    color:#4e534d;font-size:14px;padding:10px 26px;border-radius:999px;cursor:pointer;
+    letter-spacing:.16em;margin-top:18px;}
+  @media (max-width:520px){
+    #mbox{padding:22px 22px;}
+    #mbox h1{font-size:19px;}
+    #mbox p{font-size:13.5px;line-height:1.95;}
+    #mbox .how{font-size:12.5px;line-height:2.0;}
+    #fbox .line{font-size:14px;}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="warm"></div>
+<div id="vig"></div>
+<div id="night"><div id="nlab"></div></div>
+
+<div id="ui">
+  <button id="bSound" type="button">声音 开</button>
+  <button id="bReset" type="button">重来</button>
+</div>
+
+<div id="mask">
+  <div id="mbox">
+    <h1>鞋 · 它在认你的脚</h1>
+    <p>新鞋磨脚。头几天走哪儿都硌得慌。</p>
+    <div class="how">
+      <b>走</b>　点一下路面走一步，按住不放就一直走<br>
+      <b>贴</b>　鞋上哪儿泛红就点哪儿，贴一片创可贴<br>
+      <b>捏</b>　按住鞋不放，把硬邦邦的鞋帮捏软<br>
+      <b>歇</b>　路边有长椅，走近了点一下，坐会儿
+    </div>
+    <p style="font-size:13px;color:#7c817a;">不用走快。走上五天，它就认得你的脚了。</p>
+    <button id="bStart" type="button">出门</button>
+  </div>
+</div>
+
+<div id="fin">
+  <div id="fbox">
+    <h2>第五天</h2>
+    <div class="line" id="fl1"></div>
+    <div class="line" id="fl2"></div>
+    <div class="line" id="fl3"></div>
+    <canvas id="fcv" width="300" height="76"></canvas>
+    <div class="sub" id="fsub"></div>
+    <div style="text-align:center;"><button id="bAgain" type="button">再走一遍</button></div>
+  </div>
+</div>
+
+<script>
+/* ========== 159 · 鞋 —— 穿一双新鞋走五天 ========== */
+"use strict";
+
+/* 顶层共享变量（必须先声明并给默认值） */
+let cv=null, ctx=null, W=0, H=0, DPR=1;
+let S=null;
+let mx=0, my=0, downX=0, downY=0, lastDownT=-1e9, pointerDown=false, downAt=0, downKind="";
+let started=false, running=false, lastT=0, rafId=0;
+let AC=null, master=null, soundOn=true, rubNode=null, rubGain=null;
+
+/* ---------- 常量 ---------- */
+const STEPS_PER_DAY = 22, DAYS = 5, TOTAL = STEPS_PER_DAY*DAYS;
+const SPOTS = [
+  {k:"heel", x:0.17, y:-0.60, r:0.30},
+  {k:"toe",  x:2.58, y:-0.32, r:0.28},
+  {k:"top",  x:1.28, y:-0.79, r:0.26}
+];
+/* 一天之内的天色关键帧（清晨 → 上午 → 午后 → 黄昏） */
+const SKY = [
+  {t:0.00, top:[176,190,198], bot:[226,231,228], sun:[250,242,226], amb:0.72},
+  {t:0.28, top:[196,212,220], bot:[238,241,236], sun:[255,252,242], amb:0.92},
+  {t:0.62, top:[204,214,214], bot:[242,240,231], sun:[255,250,232], amb:1.00},
+  {t:0.86, top:[214,186,164], bot:[244,222,198], sun:[255,226,186], amb:0.86},
+  {t:1.00, top:[176,152,146], bot:[232,200,178], sun:[250,208,166], amb:0.70}
+];
+const C = {
+  road:  [214,209,198],
+  road2: [193,188,176],
+  far:   [178,188,188],
+  mid:   [150,160,158],
+  print: [148,142,128],
+  soleN: [206,202,192], soleO: [196,188,172],
+  bodyN: [244,243,238], bodyO: [232,224,206],
+  lineN: [198,195,186], lineO: [186,176,158],
+  sore:  [206,116,104],
+  patch: [230,204,168]
+};
+
+/* ---------- 小工具 ---------- */
+function cl(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function ease(t){ return t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2; }
+function rgb(c,a){ return "rgba("+(c[0]|0)+","+(c[1]|0)+","+(c[2]|0)+","+(a===undefined?1:a)+")"; }
+function mix(a,b,t){ return [lerp(a[0],b[0],t), lerp(a[1],b[1],t), lerp(a[2],b[2],t)]; }
+function shade(c,f){ return [cl(c[0]*f,0,255), cl(c[1]*f,0,255), cl(c[2]*f,0,255)]; }
+function rnd(seed){ const x=Math.sin(seed*127.1+311.7)*43758.5453; return x-Math.floor(x); }
+function now(){ return (typeof performance!=="undefined"&&performance.now)?performance.now():Date.now(); }
+
+function skyAt(t){
+  t = cl(t,0,1);
+  let i=0; while(i<SKY.length-2 && t>SKY[i+1].t) i++;
+  const a=SKY[i], b=SKY[i+1];
+  const u = (t-a.t)/Math.max(1e-6,(b.t-a.t));
+  return { top:mix(a.top,b.top,u), bot:mix(a.bot,b.bot,u), sun:mix(a.sun,b.sun,u), amb:lerp(a.amb,b.amb,u) };
+}
+
+/* ---------- 音频 ---------- */
+function initAudio(){
+  if(AC) return;
+  try{
+    const AK = window.AudioContext || window.webkitAudioContext;
+    if(!AK) return;
+    AC = new AK();
+    master = AC.createGain();
+    master.gain.value = 0.9;
+    master.connect(AC.destination);
+  }catch(e){ AC=null; }
+}
+function noiseBuf(dur){
+  const n = Math.max(1, Math.floor(AC.sampleRate*dur));
+  const b = AC.createBuffer(1,n,AC.sampleRate);
+  const d = b.getChannelData(0);
+  for(let i=0;i<n;i++) d[i] = (Math.random()*2-1);
+  return b;
+}
+function sfxStep(hard, vol){
+  if(!AC || !soundOn) return;
+  try{
+    const t = AC.currentTime;
+    const src = AC.createBufferSource(); src.buffer = noiseBuf(0.14);
+    const bp = AC.createBiquadFilter(); bp.type="bandpass";
+    bp.frequency.value = lerp(520, 1650, hard); bp.Q.value = 0.9;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.075*(vol===undefined?1:vol), t+0.008);
+    g.gain.exponentialRampToValueAtTime(0.0007, t+0.13);
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(t); src.stop(t+0.16);
+  }catch(e){}
+}
+function sfxTone(f1, f2, dur, vol, type){
+  if(!AC || !soundOn) return;
+  try{
+    const t = AC.currentTime;
+    const o = AC.createOscillator(); o.type = type||"sine";
+    o.frequency.setValueAtTime(f1,t);
+    if(f2) o.frequency.exponentialRampToValueAtTime(f2, t+dur);
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(vol===undefined?0.05:vol, t+dur*0.18);
+    g.gain.exponentialRampToValueAtTime(0.0005, t+dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+dur+0.03);
+  }catch(e){}
+}
+function rubOn(){
+  if(!AC || !soundOn || rubNode) return;
+  try{
+    const src = AC.createBufferSource(); src.buffer = noiseBuf(1.2); src.loop = true;
+    const lp = AC.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=420;
+    const g = AC.createGain(); g.gain.value = 0;
+    g.gain.linearRampToValueAtTime(0.018, AC.currentTime+0.18);
+    src.connect(lp); lp.connect(g); g.connect(master);
+    src.start();
+    rubNode = src; rubGain = g;
+  }catch(e){}
+}
+function rubOff(){
+  if(!rubNode) return;
+  try{
+    const t = AC.currentTime;
+    rubGain.gain.cancelScheduledValues(t);
+    rubGain.gain.setValueAtTime(rubGain.gain.value, t);
+    rubGain.gain.linearRampToValueAtTime(0, t+0.14);
+    rubNode.stop(t+0.2);
+  }catch(e){}
+  rubNode=null; rubGain=null;
+}
+
+/* ---------- 几何（每帧现算，resize 安全） ---------- */
+function geo(){
+  const port = H > W*1.04;
+  const m = Math.min(W,H);
+  const horizon = H*(port?0.50:0.585);
+  const groundY = H*(port?0.795:0.815);
+  const s = m*(port?0.062:0.052);
+  const shoeX = W*(port?0.44:0.375);
+  const stride = s*3.1*0.60;
+  return {port, m, horizon, groundY, s, shoeX, stride};
+}
+
+/* ---------- 世界物件 ---------- */
+function buildProps(){
+  const out = [];
+  let at = 2.2, i = 0, sinceBench = 0;
+  while(at < TOTAL + 8){
+    const r = rnd(i*3.7+1.3);
+    let type;
+    sinceBench++;
+    if(sinceBench >= 5 && r > 0.42){ type="bench"; sinceBench = 0; }
+    else if(r < 0.30) type="grass";
+    else if(r < 0.52) type="stone";
+    else if(r < 0.78) type="tree";
+    else type="pole";
+    out.push({at:at, type:type, seed:i*1.7+0.4, used:false});
+    at += 2.4 + rnd(i*5.1+7.7)*3.2;
+    i++;
+  }
+  return out;
+}
+function buildFar(){
+  const out = [];
+  for(let i=0;i<46;i++){
+    out.push({at: i*3.1 - 6 + rnd(i*2.3)*2.0, h: 0.5+rnd(i*9.1)*0.9, seed:i*4.3});
+  }
+  return out;
+}
+
+/* ---------- 状态 ---------- */
+function initState(){
+  return {
+    step:0, dayStep:0, day:1, pos:0,
+    walkReq:false, walkT:0, anim:0, moving:0,
+    stiff:1, callus:0,
+    v:{heel:0, toe:0, top:0},
+    patched:{heel:false, toe:false, top:false},
+    patches:0, rests:0,
+    rubbing:false, rubHeat:0,
+    sitting:false, sitT:0, sitBench:null,
+    night:0, nightPhase:"none", nightT:0,
+    idle:0, bird:null,
+    hint:"", hintT:0, hintDone:{},
+    prints:[], props:buildProps(), far:buildFar(), clouds:[],
+    dust:[], done:false, finT:0, t:0
+  };
+}
+function seedClouds(){
+  S.clouds = [];
+  for(let i=0;i<5;i++){
+    S.clouds.push({at: i*7.5 + rnd(i*3.3)*5, y: 0.10+rnd(i*7.1)*0.26, w: 0.9+rnd(i*11.3)*1.3, o:0.30+rnd(i*5.5)*0.28});
+  }
+}
+
+/* ---------- 命中判定（只用实体核心，别吞空白） ---------- */
+function shoeAnchor(){
+  const g = geo();
+  return {x: g.shoeX, y: g.groundY, s: g.s};
+}
+function shoeCoreHit(px,py){
+  const a = shoeAnchor();
+  /* 鞋身核心椭圆：中心在鞋中段偏上 */
+  const cx = a.x + a.s*1.45, cy = a.y - a.s*0.42;
+  const rx = a.s*1.62, ry = a.s*0.66;
+  const dx = (px-cx)/rx, dy=(py-cy)/ry;
+  return dx*dx+dy*dy <= 1;
+}
+function spotHit(px,py){
+  const a = shoeAnchor();
+  const R = Math.max(24, a.s*0.58);
+  for(let i=0;i<SPOTS.length;i++){
+    const sp = SPOTS[i];
+    if(S.patched[sp.k]) continue;
+    if(S.v[sp.k] < 0.20) continue;
+    const x = a.x + sp.x*a.s, y = a.y + sp.y*a.s;
+    if((px-x)*(px-x)+(py-y)*(py-y) <= R*R) return sp.k;
+  }
+  return null;
+}
+function benchHit(px,py){
+  const g = geo();
+  for(let i=0;i<S.props.length;i++){
+    const p = S.props[i];
+    if(p.type!=="bench") continue;
+    const d = p.at - S.pos;
+    if(d < -1.6 || d > 2.6) continue;
+    const x = g.shoeX + d*g.stride;
+    const y = g.groundY - (g.groundY-g.horizon)*0.20;
+    const bw = g.s*2.1, bh = g.s*1.5;
+    if(px>x-bw*0.62 && px<x+bw*0.62 && py>y-bh && py<y+g.s*0.3) return p;
+  }
+  return null;
+}
+
+/* ---------- 动作 ---------- */
+function showHint(key, text){
+  if(S.hintDone[key]) return;
+  S.hintDone[key] = true;
+  S.hint = text; S.hintT = 3.4;
+}
+function stepOnce(manual){
+  if(S.done || S.sitting || S.nightPhase!=="none") return;
+  S.step++; S.dayStep++;
+  if(manual) S.idle = 0;
+
+  const hard = cl(S.stiff,0,1);
+  sfxStep(hard, 0.85 - soreLevel()*0.25);
+
+  /* 鞋自己会走软一点点 */
+  S.stiff = cl(S.stiff - 0.0042 - (S.rubHeat>0?0.0012:0), 0, 1);
+
+  /* 磨出疼点：鞋越硬越容易，起了茧之后后跟不太疼了 */
+  if(hard > 0.22){
+    const pool = [];
+    for(let i=0;i<SPOTS.length;i++){
+      const k = SPOTS[i].k;
+      if(!S.patched[k]) pool.push(k);
+    }
+    if(pool.length){
+      const k = pool[Math.floor(rnd(S.step*2.7+S.day)*pool.length) % pool.length];
+      let inc = hard*0.075 + 0.012;
+      if(k==="heel") inc *= (1 - S.callus*0.75);
+      S.v[k] = cl(S.v[k] + inc, 0, 1);
+      if(S.v[k] > 0.22) showHint("spot", "泛红的地方 —— 点它");
+    }
+  }
+  /* 脚印 */
+  S.prints.push({at: S.pos - 0.35, side: S.step%2, a: 1});
+  if(S.prints.length > 46) S.prints.shift();
+
+  if(S.dayStep >= STEPS_PER_DAY){
+    if(S.day >= DAYS){ finish(); }
+    else { S.nightPhase = "in"; S.nightT = 0; }
+  }
+}
+function soreLevel(){
+  return cl((S.v.heel + S.v.toe + S.v.top)/1.9, 0, 1);
+}
+function putPatch(k){
+  if(S.patched[k]) return;
+  S.patched[k] = true;
+  S.v[k] = 0;
+  S.patches++;
+  S.idle = 0;
+  sfxTone(720, 1180, 0.16, 0.045, "sine");
+  showHint("patch", "好点了");
+}
+function sitDown(p){
+  if(S.sitting || S.done) return;
+  S.sitting = true; S.sitT = 0; S.sitBench = p; S.rests++;
+  S.idle = 0;
+  S.walkReq = false;
+  rubOff();
+  sfxTone(174, 138, 0.9, 0.05, "sine");
+  showHint("sit", "坐一会儿");
+}
+function nextDay(){
+  S.day++;
+  S.dayStep = 0;
+  S.stiff = cl(S.stiff - 0.055, 0, 1);
+  S.v.heel *= 0.35; S.v.toe *= 0.35; S.v.top *= 0.35;
+  if(S.day >= 3) S.callus = cl(S.callus + 0.42, 0, 1);
+}
+function finish(){
+  if(S.done) return;
+  S.done = true; S.finT = 0;
+  S.walkReq = false;
+  rubOff();
+  sfxTone(392, 523, 1.5, 0.045, "sine");
+  setTimeout(function(){ sfxTone(523, 587, 1.9, 0.035, "sine"); }, 420);
+  showFinal();
+}
+
+/* ---------- 输入 ---------- */
+function pos(e){
+  const r = cv.getBoundingClientRect();
+  return {x: (e.clientX - r.left), y: (e.clientY - r.top)};
+}
+function onDown(e){
+  if(!started || S.done) return;
+  const t = now();
+  if(t - lastDownT < 70) return;
+  lastDownT = t;
+  const p = pos(e);
+  mx = p.x; my = p.y; downX = p.x; downY = p.y;
+  pointerDown = true; downAt = t;
+  S.idle = 0;
+
+  if(S.nightPhase !== "none"){ downKind="none"; return; }
+
+  /* 泛红处：点一下贴创可贴；手指不抬起就顺势变成"捏" */
+  const sk = spotHit(p.x, p.y);
+  if(sk) putPatch(sk);
+
+  /* 按住鞋 = 捏软它（优先于长椅，免得在长椅边上捏不了鞋） */
+  if(shoeCoreHit(p.x, p.y)){
+    downKind = "rub";
+    S.rubbing = true;
+    rubOn();
+    if(!sk) showHint("rub", "按住不放，把它捏软");
+    return;
+  }
+  if(sk){ downKind = "spot"; return; }
+
+  if(S.sitting){ downKind="none"; S.sitT = Math.max(S.sitT, 2.9); return; }
+
+  const b = benchHit(p.x, p.y);
+  if(b){ downKind="bench"; sitDown(b); return; }
+  /* 点一下就先迈一步（不能等下一帧，快点快抬会漏掉），按住则继续走 */
+  downKind = "walk";
+  stepOnce(true);
+  S.walkReq = true;
+  S.walkT = 0;
+}
+function onMove(e){
+  if(!started) return;
+  const p = pos(e);
+  mx = p.x; my = p.y;
+  if(pointerDown && downKind==="rub"){
+    /* 手指滑出鞋面就停止揉 */
+    if(!shoeCoreHit(p.x, p.y)){ S.rubbing = false; rubOff(); downKind="none"; }
+  }
+}
+function onUp(){
+  pointerDown = false;
+  if(!S) return;
+  S.walkReq = false;
+  if(S.rubbing){ S.rubbing = false; rubOff(); }
+  downKind = "";
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  dt = Math.min(dt, 1/24);
+  S.t += dt;
+  S.idle += dt;
+  if(S.hintT > 0) S.hintT -= dt;
+
+  /* 过夜 */
+  if(S.nightPhase === "in"){
+    S.nightT += dt;
+    S.night = cl(S.nightT/1.2, 0, 1);
+    if(S.nightT >= 1.25){
+      nextDay();
+      setNightLabel("第 " + ["一","二","三","四","五"][S.day-1] + " 天");
+      S.nightPhase = "hold"; S.nightT = 0;
+    }
+  } else if(S.nightPhase === "hold"){
+    S.nightT += dt;
+    if(S.nightT >= 1.5){ S.nightPhase = "out"; S.nightT = 0; setNightLabel(""); }
+  } else if(S.nightPhase === "out"){
+    S.nightT += dt;
+    S.night = cl(1 - S.nightT/1.2, 0, 1);
+    if(S.nightT >= 1.25){ S.nightPhase = "none"; S.night = 0; }
+  }
+  applyNight();
+
+  /* 坐着歇 */
+  if(S.sitting){
+    S.sitT += dt;
+    const heal = dt*0.42;
+    S.v.heel = cl(S.v.heel - heal,0,1);
+    S.v.toe  = cl(S.v.toe  - heal,0,1);
+    S.v.top  = cl(S.v.top  - heal,0,1);
+    S.stiff  = cl(S.stiff - dt*0.008, 0, 1);
+    if(S.sitT > 3.6){ S.sitting = false; S.sitBench = null; }
+  }
+
+  /* 揉（坐着也能揉，那样更顺手） */
+  if(S.rubbing && S.nightPhase==="none"){
+    S.rubHeat = cl(S.rubHeat + dt*1.6, 0, 1);
+    S.stiff = cl(S.stiff - dt*0.075, 0, 1);
+    /* 揉的时候疼也慢慢缓 */
+    S.v.heel = cl(S.v.heel - dt*0.05,0,1);
+    S.v.toe  = cl(S.v.toe  - dt*0.05,0,1);
+    S.v.top  = cl(S.v.top  - dt*0.05,0,1);
+  } else {
+    S.rubHeat = cl(S.rubHeat - dt*1.1, 0, 1);
+  }
+
+  /* 走 */
+  const interval = lerp(0.50, 0.76, soreLevel());
+  if(S.walkReq && !S.sitting && S.nightPhase==="none" && !S.done){
+    S.walkT += dt;
+    if(S.walkT >= interval){ S.walkT = 0; stepOnce(true); }
+    S.moving = cl(S.moving + dt*4, 0, 1);
+  } else {
+    S.moving = cl(S.moving - dt*3, 0, 1);
+  }
+
+  /* 位置平滑跟随步数 */
+  const d = S.step - S.pos;
+  S.pos += d * Math.min(1, dt*7.5);
+  if(Math.abs(d) < 0.0015) S.pos = S.step;
+
+  /* 腿的摆动相位 */
+  const spd = cl(Math.abs(d)*2.2, 0, 1) * (S.sitting?0:1);
+  S.anim = (S.anim + dt*(0.75 + spd*1.5)*S.moving) % 1;
+  if(S.moving < 0.02) S.anim = S.anim*(1 - Math.min(1,dt*3));
+
+  /* 脚印淡出 */
+  for(let i=S.prints.length-1;i>=0;i--){
+    const pr = S.prints[i];
+    pr.a -= dt*0.035;
+    if(pr.a <= 0 || (S.pos - pr.at) > 12) S.prints.splice(i,1);
+  }
+
+  /* 云 */
+  const cs = S.sitting ? 5.5 : 1;
+  for(let i=0;i<S.clouds.length;i++){
+    S.clouds[i].at -= dt*0.055*cs;
+    if(S.clouds[i].at < S.pos/6 - 14) S.clouds[i].at += 30;
+  }
+
+  /* 闲置彩蛋：一只麻雀落下来 */
+  if(!S.bird && S.idle > 16 && !S.done && S.nightPhase==="none"){
+    S.bird = {ph:"in", t:0, at: S.pos + 2.6, y:-0.5, peck:0};
+  }
+  if(S.bird){
+    const b = S.bird;
+    b.t += dt;
+    if(b.ph==="in"){
+      b.y = lerp(-0.5, 0, cl(b.t/1.4,0,1));
+      if(b.t >= 1.4){ b.ph="stay"; b.t = 0; }
+    } else if(b.ph==="stay"){
+      b.peck = Math.max(0, Math.sin(b.t*3.1))*(b.t<4.6?1:0);
+      if(b.t > 6.4 || S.idle < 0.4){ b.ph="out"; b.t=0; }
+    } else {
+      b.y = lerp(0, -0.7, cl(b.t/1.2,0,1));
+      b.at += dt*1.4;
+      if(b.t >= 1.2){ S.bird = null; S.idle = 0; }
+    }
+  }
+
+  /* 终章淡入 */
+  if(S.done){ S.finT += dt; }
+}
+function setNightLabel(txt){
+  const el = document.getElementById("nlab");
+  if(el) el.textContent = txt;
+}
+function applyNight(){
+  const el = document.getElementById("night");
+  if(!el) return;
+  const want = S.night > 0.01 ? String(Math.round(S.night*100)/100) : "0";
+  if(el.dataset.o !== want){ el.style.opacity = want; el.dataset.o = want; }
+}
+
+/* ================= 绘制 ================= */
+function dayT(){
+  /* 一天之内的时刻：清晨 → 黄昏 */
+  const base = S.dayStep / STEPS_PER_DAY;
+  const sit = S.sitting ? cl(S.sitT/3.6,0,1)*0.10 : 0;
+  return cl(base*0.92 + sit + 0.04, 0, 1);
+}
+function draw(){
+  const g = geo();
+  const sk = skyAt(dayT());
+
+  /* —— 硬清屏：天空渐变铺满 —— */
+  const grd = ctx.createLinearGradient(0,0,0,g.horizon+2);
+  grd.addColorStop(0, rgb(sk.top));
+  grd.addColorStop(1, rgb(sk.bot));
+  ctx.fillStyle = grd;
+  ctx.fillRect(0,0,W,g.horizon+2);
+  const gg = ctx.createLinearGradient(0,g.horizon,0,H);
+  gg.addColorStop(0, rgb(mix(C.road, sk.bot, 0.42)));
+  gg.addColorStop(0.42, rgb(C.road));
+  gg.addColorStop(1, rgb(C.road2));
+  ctx.fillStyle = gg;
+  ctx.fillRect(0,g.horizon-1,W,H-g.horizon+1);
+
+  drawSun(g, sk);
+  drawClouds(g, sk);
+  drawFar(g, sk);
+  drawMid(g, sk);
+  drawRoad(g, sk);
+  drawProps(g, sk);
+  drawPrints(g, sk);
+  drawShoes(g, sk);
+  drawBird(g, sk);
+  drawDots(g);
+  drawHint(g);
+}
+
+function drawSun(g, sk){
+  const t = dayT();
+  const x = W*(0.78 - t*0.52);
+  const y = g.horizon - (Math.sin(Math.PI*cl(t*0.92+0.06,0,1))) * g.horizon*0.72;
+  const r = g.m*0.055;
+  const gr = ctx.createRadialGradient(x,y,0,x,y,r*4.2);
+  gr.addColorStop(0, rgb(sk.sun, 0.55));
+  gr.addColorStop(0.22, rgb(sk.sun, 0.22));
+  gr.addColorStop(1, rgb(sk.sun, 0));
+  ctx.fillStyle = gr;
+  ctx.beginPath(); ctx.arc(x,y,r*4.2,0,6.2832); ctx.fill();
+  ctx.fillStyle = rgb(sk.sun, 0.62);
+  ctx.beginPath(); ctx.arc(x,y,r*0.72,0,6.2832); ctx.fill();
+}
+
+function drawClouds(g, sk){
+  for(let i=0;i<S.clouds.length;i++){
+    const c = S.clouds[i];
+    const x = ((c.at - S.pos*0.06) % 30 + 30) % 30 / 30 * (W*1.5) - W*0.25;
+    const y = g.horizon * c.y;
+    const w = g.m*0.30*c.w, h = w*0.22;
+    ctx.fillStyle = rgb(mix([255,255,255], sk.bot, 0.25), c.o*0.55);
+    ctx.beginPath();
+    ctx.ellipse(x, y, w*0.5, h*0.62, 0, 0, 6.2832); ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(x - w*0.24, y + h*0.16, w*0.30, h*0.42, 0, 0, 6.2832); ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(x + w*0.26, y + h*0.12, w*0.26, h*0.38, 0, 0, 6.2832); ctx.fill();
+  }
+}
+
+function drawFar(g, sk){
+  /* 远处矮丘 + 树影，贴地平线 */
+  const par = 0.22;
+  ctx.fillStyle = rgb(mix(C.far, sk.bot, 0.42), 0.55);
+  ctx.beginPath();
+  ctx.moveTo(-10, g.horizon+1);
+  for(let x=-10;x<=W+10;x+=14){
+    const u = (x + S.pos*g.stride*par*0.35)/ (g.m*0.9);
+    const y = g.horizon - (Math.sin(u*0.7)*0.5+Math.sin(u*1.9+1.3)*0.3+0.9) * g.m*0.035;
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(W+10, g.horizon+1);
+  ctx.closePath(); ctx.fill();
+
+  for(let i=0;i<S.far.length;i++){
+    const f = S.far[i];
+    const d = f.at - S.pos*par;
+    const x = g.shoeX + d*g.stride*0.5;
+    if(x < -60 || x > W+60) continue;
+    const h = g.m*0.030*f.h;
+    ctx.fillStyle = rgb(mix(C.far, sk.bot, 0.30), 0.42);
+    ctx.beginPath();
+    ctx.moveTo(x, g.horizon+1);
+    ctx.lineTo(x - h*0.34, g.horizon - h*0.55);
+    ctx.lineTo(x, g.horizon - h);
+    ctx.lineTo(x + h*0.34, g.horizon - h*0.55);
+    ctx.closePath(); ctx.fill();
+  }
+}
+
+function drawMid(g, sk){
+  const par = 0.55;
+  const baseY = g.horizon + (g.groundY-g.horizon)*0.24;
+  for(let i=0;i<S.props.length;i++){
+    const p = S.props[i];
+    if(p.type!=="tree" && p.type!=="pole") continue;
+    const d = p.at - S.pos*par - S.pos*(1-par)*0;
+    const x = g.shoeX + (p.at - S.pos)*g.stride*par;
+    if(x < -90 || x > W+90) continue;
+    const sc = g.m*0.0012;
+    if(p.type==="pole"){
+      const h = g.m*0.22*(0.85+rnd(p.seed)*0.3);
+      ctx.strokeStyle = rgb(mix(C.mid, sk.bot, 0.35), 0.42);
+      ctx.lineWidth = Math.max(1.4, g.m*0.0035);
+      ctx.beginPath(); ctx.moveTo(x, baseY); ctx.lineTo(x, baseY-h); ctx.stroke();
+      ctx.lineWidth = Math.max(1, g.m*0.0022);
+      ctx.beginPath();
+      ctx.moveTo(x-h*0.10, baseY-h*0.90); ctx.lineTo(x+h*0.10, baseY-h*0.90);
+      ctx.stroke();
+      /* 电线：向两边轻轻下垂 */
+      ctx.strokeStyle = rgb(mix(C.mid, sk.bot, 0.42), 0.28);
+      ctx.beginPath();
+      ctx.moveTo(x, baseY-h*0.92);
+      ctx.quadraticCurveTo(x + g.stride*1.4, baseY-h*0.74, x + g.stride*2.8, baseY-h*0.92);
+      ctx.stroke();
+    } else {
+      const h = g.m*0.15*(0.8+rnd(p.seed*1.9)*0.6);
+      ctx.strokeStyle = rgb(mix(C.mid, sk.bot, 0.25), 0.45);
+      ctx.lineWidth = Math.max(1.6, g.m*0.004);
+      ctx.beginPath(); ctx.moveTo(x, baseY); ctx.lineTo(x, baseY-h*0.55); ctx.stroke();
+      ctx.fillStyle = rgb(mix(C.mid, sk.bot, 0.30), 0.40);
+      ctx.beginPath();
+      ctx.ellipse(x, baseY-h*0.78, h*0.40, h*0.34, 0, 0, 6.2832); ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(x - h*0.24, baseY-h*0.62, h*0.26, h*0.22, 0, 0, 6.2832); ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(x + h*0.26, baseY-h*0.64, h*0.24, h*0.20, 0, 0, 6.2832); ctx.fill();
+    }
+  }
+}
+
+function drawRoad(g, sk){
+  /* 路面：几条随镜头滚动的淡纹理 */
+  const n = 12;
+  for(let i=0;i<n;i++){
+    const phase = ((S.pos*0.5 + i*0.7) % n) / n;
+    const y = g.horizon + Math.pow(phase, 2.1)*(H - g.horizon);
+    const a = 0.05 * (1 - Math.abs(phase-0.55)*1.2);
+    if(a <= 0) continue;
+    ctx.strokeStyle = rgb(C.road2, a);
+    ctx.lineWidth = Math.max(1, g.m*0.002);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  /* 路肩：一条极淡的边 */
+  ctx.strokeStyle = rgb(C.road2, 0.22);
+  ctx.lineWidth = Math.max(1, g.m*0.0018);
+  const ey = g.horizon + (g.groundY-g.horizon)*0.40;
+  ctx.beginPath(); ctx.moveTo(0, ey); ctx.lineTo(W, ey); ctx.stroke();
+}
+
+function drawProps(g, sk){
+  const baseY = g.groundY - (g.groundY-g.horizon)*0.20;
+  for(let i=0;i<S.props.length;i++){
+    const p = S.props[i];
+    if(p.type==="tree" || p.type==="pole") continue;
+    const d = p.at - S.pos;
+    const x = g.shoeX + d*g.stride;
+    if(x < -140 || x > W+140) continue;
+    if(p.type==="bench"){
+      const near = (d > -1.6 && d < 2.6);
+      const w = g.s*2.1, h = g.s*0.98;
+      const wood = near ? [176,158,130] : [186,174,152];
+      ctx.strokeStyle = rgb(mix(wood, sk.bot, 0.18), near?0.72:0.5);
+      ctx.lineWidth = Math.max(2, g.s*0.11);
+      ctx.lineCap = "round";
+      /* 座面 */
+      ctx.beginPath(); ctx.moveTo(x-w*0.5, baseY-h*0.42); ctx.lineTo(x+w*0.5, baseY-h*0.42); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x-w*0.5, baseY-h*0.55); ctx.lineTo(x+w*0.5, baseY-h*0.55); ctx.stroke();
+      /* 靠背 */
+      ctx.lineWidth = Math.max(1.6, g.s*0.085);
+      ctx.beginPath(); ctx.moveTo(x-w*0.46, baseY-h*1.02); ctx.lineTo(x+w*0.46, baseY-h*1.02); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x-w*0.46, baseY-h*0.86); ctx.lineTo(x+w*0.46, baseY-h*0.86); ctx.stroke();
+      /* 腿 */
+      ctx.beginPath(); ctx.moveTo(x-w*0.36, baseY-h*0.42); ctx.lineTo(x-w*0.36, baseY); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+w*0.36, baseY-h*0.42); ctx.lineTo(x+w*0.36, baseY); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x-w*0.40, baseY-h*1.02); ctx.lineTo(x-w*0.36, baseY-h*0.42); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+w*0.40, baseY-h*1.02); ctx.lineTo(x+w*0.36, baseY-h*0.42); ctx.stroke();
+      ctx.lineCap = "butt";
+      /* 走近了：椅面上一圈很淡的呼吸光 */
+      if(near && !S.sitting && !S.done){
+        const pulse = 0.16 + 0.10*Math.sin(S.t*2.0);
+        ctx.fillStyle = rgb([255,250,232], pulse);
+        ctx.beginPath();
+        ctx.ellipse(x, baseY-h*0.50, w*0.52, h*0.34, 0, 0, 6.2832);
+        ctx.fill();
+      }
+      /* 坐着的时候，椅子上多一点影 */
+      if(S.sitting && S.sitBench===p){
+        ctx.fillStyle = rgb([120,112,98], 0.14);
+        ctx.beginPath();
+        ctx.ellipse(x, baseY-h*0.40, w*0.30, h*0.16, 0, 0, 6.2832);
+        ctx.fill();
+      }
+    } else if(p.type==="stone"){
+      const r = g.s*(0.24+rnd(p.seed)*0.20);
+      ctx.fillStyle = rgb(mix([172,168,158], sk.bot, 0.22), 0.62);
+      ctx.beginPath();
+      ctx.ellipse(x, baseY, r*1.5, r, 0, 0, 6.2832); ctx.fill();
+    } else {
+      const h = g.s*(0.42+rnd(p.seed*2.1)*0.36);
+      ctx.strokeStyle = rgb(mix([158,166,140], sk.bot, 0.20), 0.5);
+      ctx.lineWidth = Math.max(1, g.s*0.045);
+      for(let k=-2;k<=2;k++){
+        const bx = x + k*g.s*0.14;
+        const sw = (k*0.16 + Math.sin(S.t*0.7+p.seed+k)*0.06)*h;
+        ctx.beginPath();
+        ctx.moveTo(bx, baseY);
+        ctx.quadraticCurveTo(bx+sw*0.4, baseY-h*0.6, bx+sw, baseY-h);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+function drawPrints(g, sk){
+  for(let i=0;i<S.prints.length;i++){
+    const pr = S.prints[i];
+    const x = g.shoeX + (pr.at - S.pos)*g.stride;
+    if(x < -40 || x > W+40) continue;
+    const y = g.groundY + (pr.side? g.s*0.10 : -g.s*0.02);
+    ctx.fillStyle = rgb(C.print, 0.16*pr.a);
+    ctx.beginPath();
+    ctx.ellipse(x, y, g.s*0.72, g.s*0.16, 0, 0, 6.2832);
+    ctx.fill();
+    ctx.fillStyle = rgb(C.print, 0.10*pr.a);
+    ctx.beginPath();
+    ctx.ellipse(x + g.s*0.62, y - g.s*0.02, g.s*0.30, g.s*0.11, 0, 0, 6.2832);
+    ctx.fill();
+  }
+}
+
+/* ---------- 鞋 ---------- */
+function footPose(t, g){
+  const A = g.stride*0.55;
+  if(t < 0.5){
+    const u = t/0.5;
+    return {dx:-A + 2*A*ease(u), dy:-g.s*0.30*Math.sin(Math.PI*u),
+            rot:-0.24*Math.sin(Math.PI*u), pv:0.25, flex:0.18+0.55*Math.sin(Math.PI*u)};
+  }
+  const u = (t-0.5)/0.5;
+  const heel = cl((u-0.60)/0.40, 0, 1);
+  return {dx:A - 2*A*u, dy:0, rot:-0.30*heel, pv:2.92, flex:0.62*heel};
+}
+function shoeBodyPath(s, up){
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(1.90*s, 0.01*s);
+  ctx.quadraticCurveTo(2.60*s, -0.02*s - up*0.4, 3.02*s, -0.26*s - up);
+  ctx.quadraticCurveTo(3.17*s, -0.46*s - up, 2.86*s, -0.57*s - up*0.9);
+  ctx.bezierCurveTo(2.30*s, -0.74*s - up*0.5, 1.80*s, -0.82*s, 1.42*s, -0.87*s);
+  ctx.lineTo(1.26*s, -1.11*s);
+  ctx.lineTo(0.97*s, -1.07*s);
+  ctx.lineTo(1.05*s, -0.91*s);
+  ctx.bezierCurveTo(0.76*s, -1.01*s, 0.44*s, -1.05*s, 0.24*s, -0.97*s);
+  ctx.bezierCurveTo(0.04*s, -0.89*s, 0, -0.50*s, 0, -0.12*s);
+  ctx.closePath();
+}
+function shoeSolePath(s, up){
+  ctx.beginPath();
+  ctx.moveTo(-0.03*s, -0.02*s);
+  ctx.lineTo(1.90*s, 0.01*s);
+  ctx.quadraticCurveTo(2.60*s, -0.02*s - up*0.4, 3.02*s, -0.26*s - up);
+  ctx.lineTo(3.10*s, -0.40*s - up);
+  ctx.quadraticCurveTo(2.60*s, -0.18*s - up*0.4, 1.90*s, -0.15*s);
+  ctx.lineTo(-0.03*s, -0.20*s);
+  ctx.closePath();
+}
+function drawOneShoe(g, sk, ax, ay, pose, near){
+  const s = g.s;
+  const old = 1 - S.stiff;
+  const dim = near ? 1 : 0.90;
+  const body = shade(mix(C.bodyN, C.bodyO, old), dim);
+  const sole = shade(mix(C.soleN, C.soleO, old), dim);
+  const line = shade(mix(C.lineN, C.lineO, old), dim);
+  const up = pose.flex*0.20*s;
+
+  ctx.save();
+  ctx.translate(ax + pose.pv*s, ay + pose.dy);
+  ctx.rotate(pose.rot);
+  ctx.translate(-pose.pv*s, 0);
+
+  /* 影子 */
+  const lift = cl(-pose.dy/(s*0.30), 0, 1);
+  ctx.fillStyle = rgb([120,116,104], 0.14*(1-lift*0.7));
+  ctx.beginPath();
+  ctx.ellipse(1.5*s, 0.10*s + lift*s*0.30, s*(1.5-lift*0.2), s*0.14, 0, 0, 6.2832);
+  ctx.fill();
+
+  /* 鞋底 */
+  shoeSolePath(s, up);
+  ctx.fillStyle = rgb(sole);
+  ctx.fill();
+  ctx.strokeStyle = rgb(shade(line,0.94), 0.55);
+  ctx.lineWidth = Math.max(1, s*0.022);
+  ctx.stroke();
+
+  /* 鞋面 */
+  shoeBodyPath(s, up);
+  ctx.fillStyle = rgb(body);
+  ctx.fill();
+  ctx.strokeStyle = rgb(line, 0.75);
+  ctx.lineWidth = Math.max(1, s*0.026);
+  ctx.stroke();
+
+  /* 鞋口内影 */
+  ctx.save();
+  shoeBodyPath(s, up);
+  ctx.clip();
+  ctx.fillStyle = rgb(shade(line,0.86), 0.35);
+  ctx.beginPath();
+  ctx.ellipse(0.66*s, -0.98*s, 0.44*s, 0.12*s, -0.10, 0, 6.2832);
+  ctx.fill();
+  /* 走软之后的折痕 */
+  if(old > 0.18){
+    ctx.strokeStyle = rgb(shade(line,0.90), cl((old-0.15)*0.8,0,0.5));
+    ctx.lineWidth = Math.max(1, s*0.020);
+    for(let i=0;i<3;i++){
+      const bx = (1.85+i*0.28)*s;
+      ctx.beginPath();
+      ctx.moveTo(bx, -0.10*s - up*0.3);
+      ctx.quadraticCurveTo(bx+0.10*s, -0.42*s - up*0.5, bx-0.04*s, -0.62*s - up*0.6);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  /* 鞋带 */
+  ctx.strokeStyle = rgb(shade(line,0.88), 0.62);
+  ctx.lineWidth = Math.max(1, s*0.030);
+  for(let i=0;i<3;i++){
+    const bx = 1.30*s + i*0.20*s;
+    ctx.beginPath();
+    ctx.moveTo(bx, -0.90*s + i*0.035*s);
+    ctx.lineTo(bx + 0.20*s, -0.74*s + i*0.045*s);
+    ctx.stroke();
+  }
+  /* 鞋头缝线 */
+  ctx.strokeStyle = rgb(line, 0.42);
+  ctx.lineWidth = Math.max(1, s*0.018);
+  ctx.beginPath();
+  ctx.moveTo(2.44*s, -0.60*s - up*0.7);
+  ctx.quadraticCurveTo(2.70*s, -0.48*s - up*0.8, 2.80*s, -0.30*s - up*0.9);
+  ctx.stroke();
+
+  if(near){
+    /* 创可贴 */
+    for(let i=0;i<SPOTS.length;i++){
+      const sp = SPOTS[i];
+      if(!S.patched[sp.k]) continue;
+      drawPatch(s, sp);
+    }
+    /* 起茧的地方：一点点暖色 */
+    if(S.callus > 0.05){
+      ctx.fillStyle = rgb([222,196,158], 0.22*S.callus);
+      ctx.beginPath();
+      ctx.ellipse(0.18*s, -0.58*s, 0.20*s, 0.26*s, 0, 0, 6.2832);
+      ctx.fill();
+    }
+    /* 泛红的疼点 */
+    for(let i=0;i<SPOTS.length;i++){
+      const sp = SPOTS[i];
+      const v = S.v[sp.k];
+      if(S.patched[sp.k] || v < 0.06) continue;
+      const pulse = 0.72 + 0.28*Math.sin(S.t*2.6 + i*1.7);
+      const x = sp.x*s, y = sp.y*s, r = sp.r*s*1.7;
+      const gr = ctx.createRadialGradient(x,y,0,x,y,r);
+      gr.addColorStop(0, rgb(C.sore, 0.42*v*pulse));
+      gr.addColorStop(0.5, rgb(C.sore, 0.16*v*pulse));
+      gr.addColorStop(1, rgb(C.sore, 0));
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.fill();
+      if(v > 0.20){
+        ctx.fillStyle = rgb(C.sore, 0.42*pulse*cl(v,0,1));
+        ctx.beginPath(); ctx.arc(x,y,s*0.075,0,6.2832); ctx.fill();
+      }
+    }
+    /* 正在捏软：一圈呼吸 */
+    if(S.rubHeat > 0.02){
+      const rr = s*(1.1 + 0.18*Math.sin(S.t*3.0));
+      ctx.strokeStyle = rgb([255,248,228], 0.30*S.rubHeat);
+      ctx.lineWidth = Math.max(1.4, s*0.05);
+      ctx.beginPath();
+      ctx.ellipse(1.45*s, -0.44*s, rr*1.32, rr*0.62, 0, 0, 6.2832);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawPatch(s, sp){
+  ctx.save();
+  ctx.translate(sp.x*s, sp.y*s);
+  ctx.rotate(sp.k==="toe" ? 0.42 : (sp.k==="heel" ? -0.28 : -0.16));
+  const w = s*0.62, h = s*0.28, r = h*0.42;
+  ctx.fillStyle = rgb(C.patch, 0.94);
+  ctx.beginPath();
+  if(ctx.roundRect) ctx.roundRect(-w/2,-h/2,w,h,r);
+  else {
+    ctx.moveTo(-w/2+r,-h/2); ctx.lineTo(w/2-r,-h/2);
+    ctx.quadraticCurveTo(w/2,-h/2,w/2,-h/2+r); ctx.lineTo(w/2,h/2-r);
+    ctx.quadraticCurveTo(w/2,h/2,w/2-r,h/2); ctx.lineTo(-w/2+r,h/2);
+    ctx.quadraticCurveTo(-w/2,h/2,-w/2,h/2-r); ctx.lineTo(-w/2,-h/2+r);
+    ctx.quadraticCurveTo(-w/2,-h/2,-w/2+r,-h/2);
+  }
+  ctx.fill();
+  /* 中间那块纱布 + 两侧细纹 */
+  ctx.fillStyle = rgb([243,236,220], 0.88);
+  ctx.fillRect(-w*0.17, -h*0.30, w*0.34, h*0.60);
+  ctx.strokeStyle = rgb([206,176,136], 0.55);
+  ctx.lineWidth = Math.max(1, s*0.014);
+  for(let i=-1;i<=1;i+=2){
+    for(let j=0;j<2;j++){
+      const px = i*(w*0.28 + j*w*0.10);
+      ctx.beginPath();
+      ctx.moveTo(px, -h*0.22);
+      ctx.lineTo(px,  h*0.22);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawShoes(g, sk){
+  const ax = g.shoeX, ay = g.groundY;
+  let tA = S.anim % 1, tB = (S.anim + 0.5) % 1;
+  if(S.sitting){
+    /* 坐着：脚跟着地、鞋尖翘起来 */
+    const p = {dx:-g.stride*0.20, dy:0, rot:-0.30, pv:0.25, flex:0.55};
+    const q = {dx: g.stride*0.16, dy:0, rot:-0.24, pv:0.25, flex:0.45};
+    drawOneShoe(g, sk, ax + q.dx, ay, q, false);
+    drawOneShoe(g, sk, ax + p.dx, ay, p, true);
+    return;
+  }
+  const pa = footPose(tA, g), pb = footPose(tB, g);
+  /* 远脚先画 */
+  drawOneShoe(g, sk, ax + pb.dx, ay - g.s*0.06, pb, false);
+  drawOneShoe(g, sk, ax + pa.dx, ay, pa, true);
+}
+
+function drawBird(g, sk){
+  if(!S.bird) return;
+  const b = S.bird;
+  const x = g.shoeX + (b.at - S.pos)*g.stride;
+  const y = g.groundY + g.s*0.10 + b.y*g.m*0.30;
+  const s = g.s*0.52;
+  const pk = b.peck ? b.peck*0.42 : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(pk*0.5);
+  const col = [138,126,110];
+  ctx.fillStyle = rgb(col, 0.80);
+  ctx.beginPath(); ctx.ellipse(0, -s*0.42, s*0.52, s*0.38, -0.12, 0, 6.2832); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-s*0.42, -s*0.72, s*0.26, s*0.24, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = rgb([96,88,76], 0.85);
+  ctx.beginPath();
+  ctx.moveTo(-s*0.64, -s*0.74); ctx.lineTo(-s*0.92, -s*0.66); ctx.lineTo(-s*0.62, -s*0.62);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = rgb(col, 0.62);
+  ctx.beginPath();
+  ctx.moveTo(s*0.42, -s*0.50); ctx.lineTo(s*0.96, -s*0.34); ctx.lineTo(s*0.44, -s*0.28);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = rgb([110,100,88], 0.7);
+  ctx.lineWidth = Math.max(1, s*0.06);
+  ctx.beginPath(); ctx.moveTo(-s*0.08,-s*0.06); ctx.lineTo(-s*0.10, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo( s*0.10,-s*0.06); ctx.lineTo( s*0.12, 0); ctx.stroke();
+  ctx.restore();
+}
+
+function drawDots(g){
+  /* 底部五个小点：走过几天了。很淡，不催 */
+  const n = DAYS, r = Math.max(2, g.m*0.0055), gap = g.m*0.030;
+  const cx = W*0.5, cy = H - Math.max(22, g.m*0.045);
+  for(let i=0;i<n;i++){
+    const x = cx + (i-(n-1)/2)*gap;
+    const doneD = (i+1) < S.day;
+    const curr = (i+1) === S.day;
+    ctx.fillStyle = rgb([110,110,102], doneD?0.26:0.10);
+    ctx.beginPath(); ctx.arc(x, cy, r, 0, 6.2832); ctx.fill();
+    if(curr){
+      const p = S.dayStep/STEPS_PER_DAY;
+      ctx.fillStyle = rgb([110,110,102], 0.24);
+      ctx.beginPath();
+      ctx.arc(x, cy, r, -Math.PI/2, -Math.PI/2 + Math.PI*2*p);
+      ctx.lineTo(x, cy); ctx.closePath(); ctx.fill();
+    }
+  }
+}
+
+function drawHint(g){
+  if(S.hintT <= 0 || !S.hint) return;
+  const a = cl(S.hintT/0.8, 0, 1) * 0.72;
+  ctx.fillStyle = rgb([92,96,90], a);
+  ctx.font = Math.round(Math.max(12, g.m*0.026)) + "px 'PingFang SC','Microsoft YaHei',sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(S.hint, W*0.5, g.groundY + Math.max(26, g.m*0.062));
+  ctx.textAlign = "start";
+}
+
+/* ---------- 终章 ---------- */
+function showFinal(){
+  const soft = Math.round((1-S.stiff)*100);
+  document.getElementById("fl1").textContent = "鞋帮软了，前掌那儿有了折痕。";
+  document.getElementById("fl2").textContent = S.callus>0.2 ? "后跟起了个小茧，不疼了。" : "疼过的地方，现在不疼了。";
+  document.getElementById("fl3").textContent = "不是你的脚有问题，是新鞋要走几天才认得你。";
+  document.getElementById("fsub").textContent =
+    "走了 " + S.step + " 步　贴了 " + S.patches + " 片创可贴　坐下歇过 " + S.rests + " 回　鞋软了 " + soft + "%";
+  drawFinalArt();
+  const fin = document.getElementById("fin");
+  fin.style.pointerEvents = "auto";
+  fin.style.opacity = "1";
+}
+function drawFinalArt(){
+  const c = document.getElementById("fcv");
+  if(!c || !c.getContext) return;
+  const q = c.getContext("2d");
+  const w = c.width, h = c.height;
+  q.clearRect(0,0,w,h);
+  q.fillStyle = "rgba(0,0,0,0)";
+  q.fillRect(0,0,w,h);
+  /* 一行淡淡的脚印 */
+  q.fillStyle = "rgba(150,142,128,0.20)";
+  for(let i=0;i<7;i++){
+    const x = 16 + i*26, y = h-14 + (i%2?4:0);
+    q.beginPath(); q.ellipse(x, y, 8, 2.6, 0, 0, 6.2832); q.fill();
+  }
+  /* 一只走软了的鞋 */
+  const s = 22, ox = w*0.62, oy = h-16;
+  q.save(); q.translate(ox, oy);
+  const P = [[0,0],[1.90*s,0.01*s]];
+  q.beginPath();
+  q.moveTo(-0.03*s,-0.02*s); q.lineTo(1.90*s,0.01*s);
+  q.quadraticCurveTo(2.60*s,-0.02*s,3.02*s,-0.26*s);
+  q.lineTo(3.10*s,-0.40*s);
+  q.quadraticCurveTo(2.60*s,-0.18*s,1.90*s,-0.15*s);
+  q.lineTo(-0.03*s,-0.20*s); q.closePath();
+  q.fillStyle = "#c4bca8"; q.fill();
+  q.beginPath();
+  q.moveTo(0,0); q.lineTo(1.90*s,0.01*s);
+  q.quadraticCurveTo(2.60*s,-0.02*s,3.02*s,-0.26*s);
+  q.quadraticCurveTo(3.17*s,-0.46*s,2.86*s,-0.57*s);
+  q.bezierCurveTo(2.30*s,-0.74*s,1.80*s,-0.82*s,1.42*s,-0.87*s);
+  q.lineTo(1.26*s,-1.11*s); q.lineTo(0.97*s,-1.07*s); q.lineTo(1.05*s,-0.91*s);
+  q.bezierCurveTo(0.76*s,-1.01*s,0.44*s,-1.05*s,0.24*s,-0.97*s);
+  q.bezierCurveTo(0.04*s,-0.89*s,0,-0.50*s,0,-0.12*s);
+  q.closePath();
+  q.fillStyle = "#e6ddc9"; q.fill();
+  q.strokeStyle = "rgba(168,158,136,0.85)"; q.lineWidth = 1.1; q.stroke();
+  q.strokeStyle = "rgba(176,166,144,0.55)"; q.lineWidth = 1;
+  for(let i=0;i<3;i++){
+    const bx = (1.85+i*0.28)*s;
+    q.beginPath(); q.moveTo(bx,-0.10*s);
+    q.quadraticCurveTo(bx+0.10*s,-0.42*s,bx-0.04*s,-0.60*s); q.stroke();
+  }
+  q.restore();
+  void P;
+}
+
+/* ---------- 布局 / 主循环 ---------- */
+function layout(){
+  W = window.innerWidth; H = window.innerHeight;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(W*DPR);
+  cv.height = Math.round(H*DPR);
+  cv.style.width = W + "px";
+  cv.style.height = H + "px";
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+function loop(t){
+  rafId = requestAnimationFrame(loop);
+  const dt = lastT ? Math.min(0.05, (t-lastT)/1000) : 1/60;
+  lastT = t;
+  if(!running) return;
+  update(dt);
+  draw();
+}
+
+/* ---------- 启动 / 重来 ---------- */
+function start(){
+  if(started) return;
+  started = true;
+  initAudio();
+  if(AC && AC.state === "suspended"){ try{ AC.resume(); }catch(e){} }
+  const mask = document.getElementById("mask");
+  mask.style.opacity = "0";
+  mask.style.pointerEvents = "none";   /* 关键：淡出期间别再吃点击 */
+  setTimeout(function(){ mask.style.display = "none"; }, 1100);
+  running = true;
+  S.hint = "点一下路面，走一步"; S.hintT = 4.2; S.hintDone.walk = true;
+}
+function restart(){
+  rubOff();
+  S = initState();
+  seedClouds();
+  pointerDown = false; downKind = ""; lastDownT = -1e9;
+  const fin = document.getElementById("fin");
+  fin.style.transition = "none";
+  fin.style.opacity = "0";
+  fin.style.pointerEvents = "none";
+  setTimeout(function(){ fin.style.transition = "opacity 2.2s ease"; }, 40);
+  const nt = document.getElementById("night");
+  nt.style.transition = "none";
+  nt.style.opacity = "0";
+  nt.dataset.o = "0";
+  setNightLabel("");
+  setTimeout(function(){ nt.style.transition = "opacity .14s linear"; }, 40);
+  S.hint = "点一下路面，走一步"; S.hintT = 4.2; S.hintDone.walk = true;
+}
+
+/* ---------- 绑定 ---------- */
+function boot(){
+  cv = document.getElementById("cv");
+  ctx = cv.getContext("2d");
+  S = initState();
+  seedClouds();
+  layout();
+  window.addEventListener("resize", layout);
+  window.addEventListener("orientationchange", function(){ setTimeout(layout, 120); });
+
+  cv.addEventListener("pointerdown", onDown);
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+  window.addEventListener("blur", onUp);
+
+  document.getElementById("bStart").addEventListener("pointerdown", function(e){ e.preventDefault(); start(); });
+  document.getElementById("bAgain").addEventListener("pointerdown", function(e){ e.preventDefault(); restart(); });
+  document.getElementById("bReset").addEventListener("pointerdown", function(e){ e.preventDefault(); restart(); });
+  document.getElementById("bSound").addEventListener("pointerdown", function(e){
+    e.preventDefault();
+    soundOn = !soundOn;
+    this.textContent = soundOn ? "声音 开" : "声音 关";
+    if(!soundOn) rubOff();
+  });
+
+  lastT = 0;
+  rafId = requestAnimationFrame(loop);
+  draw();
+}
+
+/* 测试探针（S 必须用 getter，restart 后仍读到最新引用） */
+globalThis.__G = {
+  get S(){ return S; },
+  get started(){ return started; },
+  get running(){ return running; },
+  geo:geo, update:update, draw:draw, stepOnce:stepOnce, footPose:footPose,
+  soreLevel:soreLevel, putPatch:putPatch, sitDown:sitDown, finish:finish,
+  spotHit:spotHit, shoeCoreHit:shoeCoreHit, benchHit:benchHit,
+  start:start, restart:restart, onDown:onDown, onUp:onUp, onMove:onMove,
+  layout:layout, initState:initState, skyAt:skyAt, dayT:dayT,
+  STEPS_PER_DAY:STEPS_PER_DAY, DAYS:DAYS, TOTAL:TOTAL, SPOTS:SPOTS
+};
+
+if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+else boot();
+</script>
+</body>
+</html>
+
+
+

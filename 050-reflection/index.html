@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>映 · 有我陪我</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1220;overflow:hidden;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;}
+  #c{display:block;width:100vw;height:100vh;touch-action:none;}
+  .lbl{position:fixed;left:20px;top:16px;color:rgba(226,230,244,.5);
+    font-size:13px;letter-spacing:2px;pointer-events:none;user-select:none;
+    font-weight:300;transition:color 1.6s;}
+  #cnt{position:fixed;left:0;right:0;bottom:26px;text-align:center;
+    color:rgba(238,236,246,.58);font-size:14px;letter-spacing:3px;
+    pointer-events:none;user-select:none;font-weight:300;}
+  #snd{position:fixed;right:16px;top:18px;color:rgba(226,230,244,.34);
+    font-size:12px;letter-spacing:1px;cursor:pointer;user-select:none;
+    padding:6px 10px;border:1px solid rgba(226,230,244,.16);border-radius:20px;
+    transition:color .4s,border-color .4s;z-index:5;}
+  #snd:hover{color:rgba(226,230,244,.7);border-color:rgba(226,230,244,.4);}
+  #hint{position:fixed;left:0;right:0;top:44%;text-align:center;
+    color:rgba(226,230,244,.4);font-size:15px;letter-spacing:2px;
+    pointer-events:none;user-select:none;font-weight:300;transition:opacity 1.8s;padding:0 30px;}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="lbl" id="lbl">一个人，有点空</div>
+<div id="hint">把光慢慢移向水面，靠近水里的自己 · 轻点，和它相视一下</div>
+<div id="cnt"></div>
+<div id="snd">♪ 声音</div>
+<script>
+(function(){
+"use strict";
+var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+var W=0,H=0,DPR=1,waterY=0;
+function rgba(r,g,b,a){return 'rgba('+(r|0)+','+(g|0)+','+(b|0)+','+a+')';}
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+var TAU=Math.PI*2;
+
+// ---- state ----
+var accompany=0, accTarget=0, calm=0;
+var timeWith=0, greets=0, timeSec=0, last=0, frame=0;
+var pX=0,pY=0, ptrX=0,ptrY=0, hasPtr=false;   // player light
+var rX=0,rY=0, rph=Math.random()*TAU;          // reflection light
+var stars=[], streaks=[], ripples=[], dust=[], floats=[], flies=[];
+var moveAmt=0;
+
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=cv.clientWidth; H=cv.clientHeight;
+  cv.width=W*DPR; cv.height=H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  waterY=H*0.50;
+  if(pX===0&&pY===0){ pX=W*0.5; pY=waterY-Math.max(70,H*0.14); ptrX=pX; ptrY=pY; rX=pX; rY=waterY+(waterY-pY); }
+  buildStars();
+}
+function buildStars(){
+  stars=[]; var n=Math.round(W*H/16000); if(n>90)n=90;
+  for(var i=0;i<n;i++){
+    stars.push({x:Math.random()*W, y:Math.random()*waterY*0.92, r:0.5+Math.random()*1.4,
+      ph:Math.random()*TAU, sp:0.5+Math.random()*1.2});
+  }
+}
+
+// ---- audio (lazy, muted by default) ----
+var AC=null, sound=false;
+function initAudio(){ if(AC) return; try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } }
+var PENTA=[523.25,587.33,659.25,783.99,880.0];
+function ding(warm){
+  if(!sound||!AC) return;
+  var t=AC.currentTime, o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.value=PENTA[(Math.random()*PENTA.length)|0];
+  g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.085,t+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+1.3);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t+1.32);
+  if(warm){ // 相视更近时，倒影替你应一声（低八度）
+    var o2=AC.createOscillator(), g2=AC.createGain();
+    o2.type='sine'; o2.frequency.value=PENTA[(Math.random()*PENTA.length)|0]*0.5;
+    g2.gain.setValueAtTime(0,t+0.06); g2.gain.linearRampToValueAtTime(0.05,t+0.12);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+1.1);
+    o2.connect(g2); g2.connect(AC.destination); o2.start(t+0.06); o2.stop(t+1.15);
+  }
+}
+document.getElementById('snd').addEventListener('click',function(){
+  sound=!sound; if(sound) initAudio();
+  this.textContent = sound? '♪ 声音 · 开' : '♪ 声音';
+});
+
+// ---- pointer ----
+function pos(e){ var r=cv.getBoundingClientRect(); var t=e.touches?e.touches[0]:e; return {x:t.clientX-r.left, y:t.clientY-r.top}; }
+function greet(x){
+  // 隔水相视：水面漾开、双方一亮、计数
+  var gx=clamp(x,0,W);
+  ripples.push({x:gx,y:waterY,r:4,life:1,w:1.6});
+  var near=clamp(1-(rY-pY)/(H*0.66),0,1);
+  greets++; accTarget=Math.min(1,accTarget+0.03+0.05*near);
+  for(var k=0;k<7;k++){
+    dust.push({x:pX,y:pY,vx:(Math.random()-0.5)*14,vy:-10-Math.random()*16,life:1,r:1+Math.random()*1.6});
+  }
+  if(near>0.4) floats.push({x:pX,y:(pY+rY)/2,text: near>0.7?'你看它，它也在看你':'隔着水，你和你相望',life:1});
+  ding(near>0.55); hideHint();
+}
+cv.addEventListener('pointerdown',function(e){ hasPtr=true; var p=pos(e); ptrX=p.x; ptrY=p.y; greet(p.x); });
+cv.addEventListener('pointermove',function(e){ var p=pos(e); ptrX=p.x; ptrY=p.y; if(e.pointerType==='mouse') hasPtr=true; });
+window.addEventListener('pointerup',function(){ /* light stays where it is */ });
+
+var hintGone=false;
+function hideHint(){ if(hintGone)return; hintGone=true; var h=document.getElementById('hint'); if(h) h.style.opacity='0'; }
+
+var mileMarks=[{a:0.30,t:'原来，你一直在'},{a:0.55,t:'一个人，也可以是圆满的'}];
+function checkMiles(){
+  for(var i=0;i<mileMarks.length;i++){ var m=mileMarks[i];
+    if(!m.done && accompany>=m.a){ m.done=true; floats.push({x:W*0.5,y:waterY-40,text:m.t,life:1.3}); }
+  }
+}
+
+// ---- update ----
+function update(dt){
+  timeSec+=dt; frame++;
+  // 玩家光带惯性、慢半拍；限制在水面上方
+  var ny=clamp(ptrY, H*0.10, waterY-14);
+  pX+=(ptrX-pX)*Math.min(1,dt*2.6);
+  pY+=(ny-pY)*Math.min(1,dt*2.6);
+  moveAmt=lerp(moveAmt, Math.abs(ptrX-pX)+Math.abs(ny-pY), Math.min(1,dt*6));
+  var still=clamp(1-moveAmt/70,0,1);
+
+  // 倒影：镜像玩家、随羁绊越同步；带水波轻晃与自己的微生命
+  var tx=pX, ty=waterY+(waterY-pY);
+  var rate=Math.min(1,dt*(2.0+accompany*3.2));
+  rX+=(tx-rX)*rate; rY+=(ty-rY)*rate;
+  rX+=Math.sin(timeSec*1.2+rph)*(2.6*(1-calm))*dt*60*0.016;
+  // 靠得越近（越低、越靠水面），羁绊长得越快
+  var closeness=clamp(1-(rY-pY)/(H*0.66),0,1);
+  accTarget=Math.min(1, accTarget + dt*(0.018 + 0.14*closeness*still) );
+  accompany += (accTarget-accompany)*Math.min(1,dt*0.7);
+  calm += (Math.min(1,accompany+still*0.3)-calm)*Math.min(1,dt*0.5);
+  if(hasPtr) timeWith+=dt;
+  checkMiles();
+
+  // 倒影随移动漾开极淡涟漪（缓慢弧线的一部分）
+  if(frame%22===0 && moveAmt>8 && ripples.length<20){
+    ripples.push({x:rX,y:waterY,r:3,life:0.7,w:1.0});
+  }
+  // 高羁绊：几只萤火慢慢来陪
+  var wantFlies=Math.round(accompany*7);
+  if(flies.length<wantFlies && Math.random()<dt*1.2){
+    flies.push({x:Math.random()*W, y:waterY*(0.3+Math.random()*0.55), ph:Math.random()*TAU, sp:0.3+Math.random()*0.5, r:1.2+Math.random()*1.4, drift:(Math.random()-0.5)*10});
+  }
+  for(var i=0;i<flies.length;i++){ var F=flies[i];
+    F.x+=Math.sin(timeSec*F.sp+F.ph)*8*dt + F.drift*dt; F.y+=Math.cos(timeSec*F.sp*0.8+F.ph)*6*dt;
+    if(F.x<-10)F.x=W+10; if(F.x>W+10)F.x=-10;
+  }
+
+  for(var r=ripples.length-1;r>=0;r--){ var Rp=ripples[r]; Rp.r+=dt*54; Rp.life-=dt*0.9; if(Rp.life<=0) ripples.splice(r,1); }
+  for(var d=dust.length-1;d>=0;d--){ var D=dust[d]; D.x+=D.vx*dt; D.y+=D.vy*dt; D.vy+=7*dt; D.life-=dt*0.7; if(D.life<=0) dust.splice(d,1); }
+  for(var f=floats.length-1;f>=0;f--){ var Ff=floats[f]; Ff.y-=dt*9; Ff.life-=dt*0.26; if(Ff.life<=0) floats.splice(f,1); }
+}
+
+// ---- draw ----
+function draw(){
+  ctx.fillStyle='#0d1220'; ctx.fillRect(0,0,W,H); // hard clear
+  var w=accompany;
+
+  // 夜空渐变（随陪伴由冷靛转暖）
+  var sg=ctx.createLinearGradient(0,0,0,waterY);
+  sg.addColorStop(0, rgba(lerp(14,40,w),lerp(20,30,w),lerp(40,48,w),1));
+  sg.addColorStop(1, rgba(lerp(28,64,w),lerp(34,44,w),lerp(56,54,w),1));
+  ctx.fillStyle=sg; ctx.fillRect(0,0,W,waterY);
+
+  // 星
+  for(var i=0;i<stars.length;i++){ var S=stars[i];
+    var tw=0.35+0.4*(0.5+0.5*Math.sin(timeSec*S.sp+S.ph));
+    ctx.fillStyle=rgba(lerp(200,255,w),lerp(214,236,w),lerp(240,210,w), tw*(0.5+w*0.4));
+    ctx.beginPath(); ctx.arc(S.x,S.y,S.r,0,TAU); ctx.fill();
+  }
+
+  // 月
+  var mx=W*0.72, my=waterY*0.34, mr=Math.max(20,Math.min(W,H)*0.05);
+  var mg=ctx.createRadialGradient(mx,my,0,mx,my,mr*3.4);
+  mg.addColorStop(0, rgba(255,244,214, 0.28+w*0.34));
+  mg.addColorStop(1, rgba(255,244,214,0));
+  ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(mx,my,mr*3.4,0,TAU); ctx.fill();
+  ctx.fillStyle=rgba(255,248,226, 0.7+w*0.3); ctx.beginPath(); ctx.arc(mx,my,mr,0,TAU); ctx.fill();
+
+  // 水面渐变
+  var wg=ctx.createLinearGradient(0,waterY,0,H);
+  wg.addColorStop(0, rgba(lerp(22,50,w),lerp(30,40,w),lerp(52,52,w),1));
+  wg.addColorStop(1, rgba(lerp(9,28,w),lerp(14,22,w),lerp(28,32,w),1));
+  ctx.fillStyle=wg; ctx.fillRect(0,waterY,W,H-waterY);
+
+  // 月在水里的倒影（微微摇曳的一柱）
+  var col=mr*1.3;
+  for(var yy=waterY+4; yy<H; yy+=6){
+    var ph=(yy-waterY)*0.05, sway=Math.sin(timeSec*1.1+ph)*(4+(yy-waterY)*0.02);
+    var a=(0.16+w*0.14)*(1-(yy-waterY)/(H-waterY));
+    ctx.fillStyle=rgba(255,244,214,a);
+    ctx.fillRect(mx-col*0.5+sway, yy, col, 3);
+  }
+
+  // 水面横向微光条（越平静越淡越少）
+  var sc=Math.round(6+ (1-calm)*8);
+  for(var s=0;s<sc;s++){
+    var sy=waterY+ (H-waterY)*( (s+0.5)/sc );
+    var off=Math.sin(timeSec*0.8+s*1.3)*10;
+    ctx.strokeStyle=rgba(200,214,236, 0.05*(1-(sy-waterY)/(H-waterY)) );
+    ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(off, sy); ctx.lineTo(W+off, sy); ctx.stroke();
+  }
+
+  // 涟漪（在水面）
+  for(var r=0;r<ripples.length;r++){ var Rp=ripples[r];
+    ctx.strokeStyle=rgba(255,236,206, Rp.life*0.42); ctx.lineWidth=Rp.w||1.2;
+    ctx.save(); ctx.translate(Rp.x,Rp.y); ctx.scale(1,0.34);
+    ctx.beginPath(); ctx.arc(0,0,Rp.r,0,TAU); ctx.stroke(); ctx.restore();
+  }
+
+  // 水面细亮线
+  ctx.strokeStyle=rgba(220,230,248, 0.10+w*0.10); ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(0,waterY); ctx.lineTo(W,waterY); ctx.stroke();
+
+  var closeness=clamp(1-(rY-pY)/(H*0.66),0,1);
+
+  // 倒影的光（冷 → 暖，随陪伴清晰）
+  var ra=lerp(0.18,0.8,w);
+  var rc=[lerp(150,255,w),lerp(180,224,w),lerp(220,180,w)];
+  var rgl=ctx.createRadialGradient(rX,rY,0,rX,rY,Math.max(W,H)*0.14);
+  rgl.addColorStop(0, rgba(rc[0],rc[1],rc[2],ra*0.44));
+  rgl.addColorStop(0.5, rgba(rc[0],rc[1],rc[2],ra*0.12));
+  rgl.addColorStop(1, rgba(rc[0],rc[1],rc[2],0));
+  ctx.fillStyle=rgl; ctx.beginPath(); ctx.arc(rX,rY,Math.max(W,H)*0.14,0,TAU); ctx.fill();
+  ctx.fillStyle=rgba(rc[0],rc[1],rc[2], ra); ctx.beginPath(); ctx.arc(rX,rY,3.0,0,TAU); ctx.fill();
+
+  // 隔水牵起的光丝（靠近且有羁绊时）
+  if(closeness>0.32){
+    var la=closeness*w*0.55;
+    ctx.strokeStyle=rgba(255,232,196, la); ctx.lineWidth=1.2;
+    var midx=(pX+rX)/2 + Math.sin(timeSec*1.6)*3;
+    ctx.beginPath(); ctx.moveTo(pX,pY); ctx.quadraticCurveTo(midx,waterY,rX,rY); ctx.stroke();
+    // 水面交汇处一点柔光
+    var gx=(pX+rX)/2, gy=waterY;
+    var cgl=ctx.createRadialGradient(gx,gy,0,gx,gy,26+closeness*30);
+    cgl.addColorStop(0, rgba(255,240,210, closeness*w*0.4));
+    cgl.addColorStop(1, rgba(255,240,210,0));
+    ctx.fillStyle=cgl; ctx.beginPath(); ctx.arc(gx,gy,26+closeness*30,0,TAU); ctx.fill();
+  }
+
+  // 玩家的光
+  var pgl=ctx.createRadialGradient(pX,pY,0,pX,pY,Math.max(W,H)*0.16);
+  pgl.addColorStop(0, rgba(255,234,198,0.36));
+  pgl.addColorStop(0.5, rgba(255,222,182,0.10));
+  pgl.addColorStop(1, rgba(255,222,182,0));
+  ctx.fillStyle=pgl; ctx.beginPath(); ctx.arc(pX,pY,Math.max(W,H)*0.16,0,TAU); ctx.fill();
+  ctx.fillStyle=rgba(255,246,220,0.95); ctx.beginPath(); ctx.arc(pX,pY,3.2,0,TAU); ctx.fill();
+
+  // 萤火
+  for(var fl=0;fl<flies.length;fl++){ var Fl=flies[fl];
+    var tw=0.4+0.5*(0.5+0.5*Math.sin(timeSec*2.0+Fl.ph));
+    ctx.fillStyle=rgba(255,236,180, tw*0.7);
+    ctx.beginPath(); ctx.arc(Fl.x,Fl.y,Fl.r,0,TAU); ctx.fill();
+  }
+
+  // 上浮微尘
+  for(var d=0;d<dust.length;d++){ var D=dust[d];
+    ctx.fillStyle=rgba(255,244,216, D.life*0.7);
+    ctx.beginPath(); ctx.arc(D.x,D.y,D.r,0,TAU); ctx.fill();
+  }
+  // 浮字
+  ctx.textAlign='center';
+  for(var f=0;f<floats.length;f++){ var Ff=floats[f];
+    ctx.fillStyle=rgba(255,238,214, clamp(Ff.life,0,1)*0.9);
+    ctx.font='300 14px -apple-system,"PingFang SC",sans-serif';
+    ctx.fillText(Ff.text, Ff.x, Ff.y);
+  }
+  ctx.textAlign='left';
+}
+
+// ---- loop ----
+function loop(ts){
+  if(!last) last=ts;
+  var dt=(ts-last)/1000; if(dt>0.05) dt=0.05; last=ts;
+  update(dt); draw(); updateHUD();
+  requestAnimationFrame(loop);
+}
+var lblEl=document.getElementById('lbl'), cntEl=document.getElementById('cnt');
+var poemShown=false;
+function mmss(t){ var m=Math.floor(t/60), s=Math.floor(t%60); return (m<10?'0':'')+m+':'+(s<10?'0':'')+s; }
+function updateHUD(){
+  cntEl.textContent = '和自己在一起 · '+mmss(timeWith)+ (greets>0? '　·　相视 '+greets : '');
+  var lb = accompany<0.12?'一个人，有点空' : accompany<0.4?'慢慢地，靠近自己' : accompany<0.72?'你抬头，它也抬头' : '一个人，也不冷清';
+  lblEl.textContent=lb;
+  var t=accompany;
+  lblEl.style.color='rgba('+Math.round(lerp(226,255,t))+','+Math.round(lerp(230,224,t))+','+Math.round(lerp(244,188,t))+','+lerp(0.5,0.68,t)+')';
+  if(accompany>=0.72 && !poemShown){ poemShown=true; showPoem(); }
+}
+function showPoem(){
+  var d=document.createElement('div');
+  d.style.cssText='position:fixed;left:0;right:0;top:38%;text-align:center;'+
+    'color:rgba(120,80,52,.0);font-size:17px;letter-spacing:3px;font-weight:300;'+
+    'pointer-events:none;line-height:2;transition:color 3s;padding:0 24px;';
+  d.innerHTML='一个人的时候，<br>你还有你自己陪着你。';
+  document.body.appendChild(d);
+  requestAnimationFrame(function(){ d.style.color='rgba(220,172,124,.86)'; });
+}
+
+window.addEventListener('resize',resize);
+resize();
+requestAnimationFrame(loop);
+
+// expose for smoke test
+window.__G={
+  state:function(){return {accompany:accompany,accTarget:accTarget,calm:calm,greets:greets,timeWith:timeWith,poem:poemShown,ripples:ripples.length,dust:dust.length,flies:flies.length,pX:pX,pY:pY,rX:rX,rY:rY,waterY:waterY};},
+  tap:function(x){ ptrX=x; greet(x); },
+  dwellNearSurface:function(frames){ hasPtr=true; ptrX=W*0.5; ptrY=waterY-16; for(var i=0;i<(frames||600);i++){ update(1/60); } },
+  step:function(n){ for(var i=0;i<n;i++){ update(1/60); draw(); updateHUD(); } }
+};
+})();
+</script>
+</body>
+</html>

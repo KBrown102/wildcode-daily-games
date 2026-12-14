@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>削 · 断了也是削完了</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#d6c3a4;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    touch-action:none;overscroll-behavior:none;}
+  canvas{display:block;position:fixed;left:0;top:0;}
+
+  /* 合成层：窗光 / 暗角 —— 走 CSS，不每帧整屏 Canvas 操作 */
+  #warm{position:fixed;inset:0;pointer-events:none;opacity:.34;
+    background:radial-gradient(90% 80% at 16% 8%, rgba(255,238,196,.72) 0%, rgba(255,230,180,.22) 46%, rgba(255,225,170,0) 74%);
+    transition:opacity 2.2s linear;mix-blend-mode:soft-light;}
+  #vig{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(122% 100% at 44% 44%, rgba(0,0,0,0) 48%, rgba(62,46,30,.20) 84%, rgba(52,38,24,.34) 100%);}
+
+  /* 右上角固定控制区 */
+  #ui{position:fixed;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));
+    z-index:55;display:flex;gap:8px;}   /* 高于终章(50)，低于开场遮罩(60) */
+  #ui button{appearance:none;border:1px solid rgba(96,72,48,.26);background:rgba(255,250,240,.6);
+    color:#6d5a44;font-size:13px;line-height:1;padding:9px 12px;border-radius:999px;cursor:pointer;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);letter-spacing:.06em;}
+  #ui button:active{background:rgba(255,250,240,.92);}
+
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;z-index:60;background:#e3d5bd;
+    display:flex;align-items:center;justify-content:center;
+    opacity:1;transition:opacity 1.0s ease;}
+  #mbox{max-width:560px;padding:28px 30px;text-align:left;color:#5f4f3c;}
+  #mbox h1{font-size:22px;font-weight:500;letter-spacing:.1em;margin:0 0 20px;color:#513f2c;}
+  #mbox p{font-size:14.5px;line-height:2.0;margin:0 0 16px;color:#6f5e49;}
+  #mbox .how{font-size:13.5px;line-height:2.1;color:#7b6a53;
+    border-left:2px solid rgba(122,96,64,.28);padding-left:14px;margin:0 0 20px;}
+  #mbox .how b{font-weight:500;color:#5f4f3c;}
+  #bStart{appearance:none;border:1px solid rgba(96,72,48,.34);background:rgba(255,250,240,.5);
+    color:#5f4f3c;font-size:15px;padding:12px 34px;border-radius:999px;cursor:pointer;letter-spacing:.18em;}
+  #bStart:active{background:rgba(255,250,240,.92);}
+
+  /* 终章 */
+  #fin{position:fixed;inset:0;z-index:50;background:rgba(233,221,201,.95);
+    display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity 2.2s ease;}
+  #fbox{max-width:600px;width:88%;padding:22px 26px;color:#5f4f3c;text-align:left;}
+  #fbox h2{font-size:18px;font-weight:500;letter-spacing:.12em;margin:0 0 16px;color:#513f2c;}
+  #fbox .line{font-size:15px;line-height:2.05;margin:0 0 6px;}
+  #fbox .sub{font-size:13px;line-height:1.95;color:#8a7860;margin:14px 0 0;}
+  #fcv{display:block;margin:14px auto 6px;}
+  #bAgain{appearance:none;border:1px solid rgba(96,72,48,.34);background:rgba(255,250,240,.5);
+    color:#5f4f3c;font-size:14px;padding:10px 26px;border-radius:999px;cursor:pointer;
+    letter-spacing:.16em;margin-top:18px;}
+  @media (max-width:520px){
+    #mbox{padding:22px 22px;}
+    #mbox h1{font-size:19px;}
+    #mbox p{font-size:13.5px;line-height:1.95;}
+    #mbox .how{font-size:12.5px;line-height:2.0;}
+    #fbox .line{font-size:14px;}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="warm"></div>
+<div id="vig"></div>
+
+<div id="ui">
+  <button id="bSnd" type="button">声音 开</button>
+  <button id="bEnd" type="button">削完</button>
+  <button id="bRe" type="button">重来</button>
+</div>
+
+<div id="fin"><div id="fbox">
+  <h2 id="fh">削完了。</h2>
+  <canvas id="fcv"></canvas>
+  <div id="ftext"></div>
+  <div class="sub" id="fsub"></div>
+  <div style="text-align:center"><button id="bAgain" type="button">再削一个</button></div>
+</div></div>
+
+<div id="mask"><div id="mbox">
+  <h1>削 · 断了也是削完了</h1>
+  <p>有人削苹果，皮能一整条不断，削完还能拎起来给别人看。<br>我削的总是断，一截一截掉在盘子里。</p>
+  <div class="how">
+    <b>按住苹果上那个亮点，跟着它走</b>　它自己会走，你跟上就行<br>
+    <b>跟丢了、松手了</b>　皮就断了，掉进盘子。再按住，接着削<br>
+    <b>按住空格</b>　手自己走（只想看着的话）<br>
+    削完点一下苹果，切开。没有计时，断几截都行。
+  </div>
+  <div style="text-align:center"><button id="bStart" type="button">拿　起</button></div>
+</div></div>
+
+<script>
+"use strict";
+/* ============================================================
+   157 · 削 · 断了也是削完了
+   顶层声明所有跨 handler 共享变量（避免首次交互 ReferenceError）
+   ============================================================ */
+let cv=null, ctx=null, W=0, H=0, DPR=1;
+let elWarm=null, elMask=null, elFin=null, elUI=null;
+let S=null;                  // 全局状态（restart 时整体重建）
+let lastT=0, rafId=0;
+let sndOn=true, started=false;
+let AC=null, master=null, shaveGain=null, shaveFilt=null, roomGain=null, noiseBuf=null;
+let mx=-9999, my=-9999;      // 指针位置
+let pointerDown=false, downX=0, downY=0, lastDownT=-9999, dragged=false;
+let keySpace=false;
+let hoverOK=false;           // 桌面端：不按也能跟
+let skinCv=null, skinCtx=null, skinDrawnU=0;   // 离屏：果肉带增量绘制
+let NOW=0;                   // 逻辑时钟（秒）
+
+/* ---------- 常量 ---------- */
+const TURNS = 5;             // 整只苹果削 5 圈（五声齐套：宫商角徵羽各响一次）
+const PENTA = [261.63, 293.66, 329.63, 392.00, 440.00];  // 宫 商 角 徵 羽
+const V0 = 0.055, V1 = 0.955;                 // 螺旋起止高度（0=顶 1=底）
+const SPEED = 0.163;         // 转/秒 —— 5 圈约 31 秒
+const GRACE = 0.36;          // 手抖宽限：离开刀口 0.36s 内不算断
+const SEEDS = 5;             // 苹果籽 5 颗，五角星腔
+const IDLE_T = 16;           // 闲置彩蛋阈值
+
+/* 苹果半宽剖面（v: 0 顶 → 1 底），12 档 */
+const PROF = [0.30,0.58,0.80,0.93,0.99,1.00,0.99,0.955,0.885,0.775,0.60,0.32];
+
+const IDLE_WORDS = ['不急，苹果不会跑。','谁在看你削啊。','手酸了就歇一下。','断了也没人数。'];
+const BREAK_WORDS = ['断了。','又断了。','没事，接着削。','这截够短的。','手抖了一下。'];
+
+/* ---------- 小工具 ---------- */
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function ease(t){ return t<0?0:(t>1?1:t*t*(3-2*t)); }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+
+/* 剖面插值：v→半宽比例 */
+function prof(v){
+  v = clamp(v,0,1);
+  const f = v*(PROF.length-1), i = Math.floor(f), t = f-i;
+  const a = PROF[i], b = PROF[Math.min(PROF.length-1,i+1)];
+  return lerp(a,b,t*t*(3-2*t));
+}
+
+/* ---------- 布局：每帧现算，不缓存 ---------- */
+function geo(){
+  const portrait = H > W*1.06;
+  const s = clamp(Math.min(W,H)/760, 0.62, 1.35);
+  let ax, ay, arx, ary, px, py, prx;
+  if(portrait){
+    ax = W*0.5;  ay = H*0.36;
+    ary = clamp(Math.min(W*0.42, H*0.24), 78, 210);
+    px = W*0.5;  py = H*0.755;  prx = clamp(W*0.32, 90, 230);
+  }else{
+    ax = W*0.37; ay = H*0.47;
+    ary = clamp(Math.min(W*0.20, H*0.30), 78, 220);
+    px = W*0.735; py = H*0.68;  prx = clamp(W*0.17, 96, 250);
+  }
+  arx = ary*0.96;
+  return {
+    portrait:portrait, s:s,
+    ax:ax, ay:ay, arx:arx, ary:ary,       // 苹果中心 / 半宽 / 半高
+    topY: ay-ary, botY: ay+ary,
+    px:px, py:py, prx:prx, pry:prx*0.34,  // 盘子
+    hit: clamp(Math.min(W,H)*0.085, 34, 74)
+  };
+}
+
+/* 螺旋上任一点（u 转）→ 屏幕坐标与朝向 */
+function spiral(u, g){
+  const v  = V0 + (V1-V0)*clamp(u/TURNS,0,1);
+  const ph = u*Math.PI*2 - Math.PI*0.5;
+  const r  = prof(v)*g.arx;
+  return {
+    v:v, ph:ph, r:r,
+    x: g.ax + r*Math.sin(ph),
+    y: g.topY + v*(g.botY-g.topY),
+    z: Math.cos(ph)
+  };
+}
+
+/* ============================================================
+   状态
+   ============================================================ */
+function newState(){
+  return {
+    u: 0,                 // 已削转数 0..TURNS
+    cutting: false,       // 本帧是否在削
+    hold: 0,              // 连续贴合时长（影响削速与音量）
+    off: 99,              // 离开刀口的时长（>GRACE 则断）
+    strip: [],            // 正在长的这一截皮（verlet 绳节点）
+    stripLen: 0,          // 这一截的弧长（像素）
+    stripU0: 0,           // 这一截起始 u
+    peels: [],            // 已落下的皮（拼贴铺放在盘里）
+    count: 0,             // 断成几截（含最后一截）
+    ring: 0,              // 已完成圈数（用于五声）
+    done: false,          // 削完
+    doneT: 0,
+    cut: 0,               // 切开进度 0..1
+    cutStarted: false,
+    over: false,
+    idle: 0, idleShow: 0, idleWord: '',
+    tip: '', tipT: 0,
+    dust: [],             // 削屑粒子（capped）
+    t: 0,
+    glow: 0,              // 刀口宽限提示
+    seedSpin: 0
+  };
+}
+
+/* ============================================================
+   音频（WebAudio 合成，零外部资源）
+   ============================================================ */
+function initAudio(){
+  if(AC) return;
+  try{
+    const AK = window.AudioContext || window.webkitAudioContext;
+    if(!AK) return;
+    AC = new AK();
+    master = AC.createGain(); master.gain.value = sndOn?0.9:0.0; master.connect(AC.destination);
+
+    const len = Math.floor(AC.sampleRate*2);
+    noiseBuf = AC.createBuffer(1, len, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i] = Math.random()*2-1;
+
+    // 削皮沙沙：带通白噪
+    const s1 = AC.createBufferSource(); s1.buffer=noiseBuf; s1.loop=true;
+    shaveFilt = AC.createBiquadFilter(); shaveFilt.type='bandpass';
+    shaveFilt.frequency.value=1750; shaveFilt.Q.value=0.9;
+    shaveGain = AC.createGain(); shaveGain.gain.value=0;
+    s1.connect(shaveFilt); shaveFilt.connect(shaveGain); shaveGain.connect(master); s1.start(0);
+
+    // 屋里的底噪：极轻低通
+    const s2 = AC.createBufferSource(); s2.buffer=noiseBuf; s2.loop=true;
+    const f2 = AC.createBiquadFilter(); f2.type='lowpass'; f2.frequency.value=220;
+    roomGain = AC.createGain(); roomGain.gain.value=0.016;
+    s2.connect(f2); f2.connect(roomGain); roomGain.connect(master); s2.start(0);
+  }catch(e){ AC=null; }
+}
+function blip(freq, dur, type, vol, delay){
+  if(!AC || !master) return;
+  try{
+    const t0 = AC.currentTime + (delay||0);
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = type||'sine'; o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol||0.12), t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+(dur||0.4));
+    o.connect(g); g.connect(master); o.start(t0); o.stop(t0+(dur||0.4)+0.05);
+  }catch(e){}
+}
+function thud(vol, delay){       // 皮落进盘子：短噪声包络
+  if(!AC || !master || !noiseBuf) return;
+  try{
+    const t0 = AC.currentTime + (delay||0);
+    const s = AC.createBufferSource(); s.buffer = noiseBuf;
+    s.playbackRate.value = 0.6;
+    const f = AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=520;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.09, t0+0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+0.16);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t0); s.stop(t0+0.22);
+  }catch(e){}
+}
+
+/* ============================================================
+   果皮：verlet 软绳（头节点钉在刀口）
+   ============================================================ */
+const SEG = 11;              // 节点间距（像素）
+const MAXN = 96;             // 节点上限（capped）
+
+function stripHead(g){
+  const p = spiral(S.u, g);
+  return {x:p.x, y:p.y};
+}
+function growStrip(g, addLen){
+  const h = stripHead(g);
+  if(S.strip.length===0){
+    S.strip.push({x:h.x, y:h.y, px:h.x, py:h.y});
+    S.strip.push({x:h.x, y:h.y+2, px:h.x, py:h.y+2});
+  }
+  S.strip[0].x = h.x; S.strip[0].y = h.y;
+  S.stripLen += addLen;
+  const want = clamp(2 + Math.floor(S.stripLen/SEG), 2, MAXN);
+  while(S.strip.length < want){
+    const t = S.strip[S.strip.length-1];
+    const q = S.strip[S.strip.length-2] || t;
+    let dx = t.x-q.x, dy = t.y-q.y;
+    const d = Math.hypot(dx,dy)||1;
+    dx/=d; dy/=d;
+    const nx = t.x + dx*SEG*0.5 + rnd(-1.4,1.4);
+    const ny = t.y + dy*SEG*0.5 + SEG*0.5;
+    S.strip.push({x:nx, y:ny, px:nx-rnd(-.4,.4), py:ny});
+  }
+}
+function simStrip(dt, g){
+  const arr = S.strip;
+  if(arr.length<2) return;
+  const grav = 620, damp = 0.986;
+  for(let i=1;i<arr.length;i++){
+    const p = arr[i];
+    const vx = (p.x-p.px)*damp, vy = (p.y-p.py)*damp;
+    p.px = p.x; p.py = p.y;
+    p.x += vx; p.y += vy + grav*dt*dt;
+  }
+  // 头节点钉住
+  const h = stripHead(g);
+  arr[0].x = h.x; arr[0].y = h.y; arr[0].px = h.x; arr[0].py = h.y;
+  for(let it=0; it<3; it++){
+    for(let i=0;i<arr.length-1;i++){
+      const a=arr[i], b=arr[i+1];
+      let dx=b.x-a.x, dy=b.y-a.y;
+      const d=Math.hypot(dx,dy)||1, diff=(d-SEG)/d*0.5;
+      const ox=dx*diff, oy=dy*diff;
+      if(i>0){ a.x+=ox; a.y+=oy; }
+      b.x-=ox; b.y-=oy;
+    }
+    arr[0].x=h.x; arr[0].y=h.y;
+  }
+  // 落在盘沿以下就停住（软着陆，不弹）
+  const floor = g.py + g.pry*0.25;
+  for(let i=1;i<arr.length;i++){
+    if(arr[i].y > floor){ arr[i].y = floor - (i%3)*0.6; arr[i].py = arr[i].y; }
+  }
+}
+function breakStrip(g, silent){
+  if(S.strip.length>=3 && S.stripLen>6){
+    const pts = S.strip.map(function(p){ return {x:p.x, y:p.y, px:p.x, py:p.y}; });
+    const slot = S.peels.length;
+    const ang = (slot*2.399);                       // 黄金角散布，确定性槽位
+    const rr  = g.prx*0.52*Math.sqrt((slot%9)/9);
+    S.peels.push({
+      pts: pts,
+      tx: g.px + Math.cos(ang)*rr,
+      ty: g.py + Math.sin(ang)*rr*0.36 - slot*0.5,
+      t: 0, settled:false, rot: rnd(-0.5,0.5), len: S.stripLen
+    });
+    if(S.peels.length>26) S.peels.shift();
+    S.count++;
+    if(!silent){
+      thud(0.08, 0.14);
+      blip(150, 0.1, 'sine', 0.05);
+      S.tip = BREAK_WORDS[Math.floor(Math.random()*BREAK_WORDS.length)];
+      S.tipT = 2.0;
+    }
+  }
+  S.strip = []; S.stripLen = 0; S.stripU0 = S.u;
+}
+
+/* ============================================================
+   更新
+   ============================================================ */
+function update(dt){
+  if(!S) return;
+  NOW += dt;
+  S.t += dt;
+  const g = geo();
+
+  if(S.tipT>0) S.tipT -= dt;
+  if(S.idleShow>0) S.idleShow -= dt;
+
+  // ---- 削 ----
+  if(!S.done){
+    const head = spiral(S.u, g);
+    const near = Math.hypot(mx-head.x, my-head.y) < g.hit;
+    const active = (pointerDown || (hoverOK && mx>-9000)) && near;
+    const auto = keySpace;
+    S.cutting = started && (active || auto);
+
+    if(S.cutting){
+      S.off = 0;
+      S.hold = Math.min(1.6, S.hold+dt);
+      const acc = auto ? 1.0 : lerp(0.72, 1.06, ease(S.hold/1.0));
+      const du = SPEED*acc*dt;
+      const before = S.u;
+      S.u = Math.min(TURNS, S.u+du);
+      const p0 = spiral(before,g), p1 = spiral(S.u,g);
+      growStrip(g, Math.hypot(p1.x-p0.x, p1.y-p0.y) + 0.6);
+      S.idle = 0;
+
+      // 削屑
+      if(Math.random()<0.34 && S.dust.length<90){
+        S.dust.push({x:head.x+rnd(-3,3), y:head.y+rnd(-3,3),
+          vx:rnd(-26,26), vy:rnd(-6,26), a:1, r:rnd(0.8,1.9)});
+      }
+      // 整圈完成 → 五声之一
+      const ring = Math.floor(S.u);
+      if(ring>S.ring && ring<=TURNS){
+        S.ring = ring;
+        blip(PENTA[Math.min(PENTA.length-1, ring-1)], 1.5, 'sine', 0.075);
+        blip(PENTA[Math.min(PENTA.length-1, ring-1)]*2, 1.0, 'sine', 0.022, 0.02);
+      }
+    }else{
+      S.hold = Math.max(0, S.hold-dt*2);
+      S.off += dt;
+      if(S.off>GRACE && S.strip.length>0) breakStrip(g);
+      S.idle += dt;
+    }
+    S.glow = S.cutting ? 1 : clamp(1 - S.off/GRACE, 0, 1);
+
+    if(S.u>=TURNS-1e-6 && !S.done){
+      S.done = true; S.doneT = 0;
+      breakStrip(g);                     // 最后一截也落进盘子
+      blip(PENTA[4], 2.2, 'sine', 0.06);
+      S.tip = '削完了。点一下苹果，切开。';
+      S.tipT = 6.0;
+      if(elWarm) elWarm.style.opacity = '0.62';
+    }
+  }else{
+    S.doneT += dt;
+    S.idle += dt;
+    if(S.cutStarted) S.cut = Math.min(1, S.cut + dt*0.42);
+    if(S.cut>=1 && !S.over && S.doneT>0.5) finish();
+  }
+
+  // ---- 沙沙声 ----
+  if(shaveGain && AC){
+    const want = S.cutting ? 0.045 + 0.03*Math.sin(S.t*7.3) : 0;
+    shaveGain.gain.value += (want - shaveGain.gain.value)*Math.min(1, dt*9);
+    if(shaveFilt) shaveFilt.frequency.value = 1600 + 380*Math.sin(S.t*2.1);
+  }
+
+  // ---- 正在长的皮 ----
+  if(S.strip.length>1) simStrip(dt, g);
+
+  // ---- 落下的皮：飘落 + 铺放 ----
+  for(let i=0;i<S.peels.length;i++){
+    const pl = S.peels[i];
+    if(pl.settled) continue;
+    pl.t += dt;
+    const k = ease(pl.t/1.05);
+    let cx=0, cy=0;
+    for(let j=0;j<pl.pts.length;j++){ cx+=pl.pts[j].x; cy+=pl.pts[j].y; }
+    cx/=pl.pts.length; cy/=pl.pts.length;
+    const dx = (pl.tx-cx)*Math.min(1, dt*3.4), dy = (pl.ty-cy)*Math.min(1, dt*3.4) + 90*dt*(1-k);
+    for(let j=0;j<pl.pts.length;j++){ pl.pts[j].x += dx; pl.pts[j].y += dy; }
+    if(pl.t>1.15){ pl.settled = true; }
+  }
+
+  // ---- 削屑 ----
+  for(let i=S.dust.length-1;i>=0;i--){
+    const d = S.dust[i];
+    d.x += d.vx*dt; d.y += d.vy*dt; d.vy += 210*dt; d.a -= dt*1.15;
+    if(d.a<=0) S.dust.splice(i,1);
+  }
+
+  // ---- 闲置彩蛋（触发后归零，避免连刷）----
+  if(started && S.idle>IDLE_T && S.idleShow<=0 && !S.over){
+    S.idleWord = IDLE_WORDS[Math.floor(Math.random()*IDLE_WORDS.length)];
+    S.idleShow = 5.0;
+    S.idle = 0;
+    blip(392, 1.4, 'sine', 0.03);
+  }
+  if(S.done && !S.cutStarted) S.seedSpin += dt*0.5;
+}
+
+/* ============================================================
+   苹果形状 / 离屏果肉带
+   ============================================================ */
+function applePath(g2, cx, topY, botY, rx){
+  g2.beginPath();
+  const N = 42, hh = botY-topY;
+  for(let i=0;i<=N;i++){                    // 右半，顶→底
+    const v = i/N, x = cx + prof(v)*rx, y = topY + v*hh;
+    if(i===0) g2.moveTo(x,y); else g2.lineTo(x,y);
+  }
+  for(let i=N;i>=0;i--){                    // 左半，底→顶
+    const v = i/N, x = cx - prof(v)*rx, y = topY + v*hh;
+    g2.lineTo(x,y);
+  }
+  g2.closePath();
+}
+function ensureSkin(g){
+  const w = Math.ceil(g.arx*2+10), h = Math.ceil(g.botY-g.topY+10);
+  if(!skinCv){ skinCv = document.createElement('canvas'); skinCtx = skinCv.getContext('2d'); }
+  if(skinCv.width!==w || skinCv.height!==h || skinCv._ax!==Math.round(g.ax) || skinCv._ty!==Math.round(g.topY)){
+    skinCv.width = w; skinCv.height = h;
+    skinCv._ax = Math.round(g.ax); skinCv._ty = Math.round(g.topY);
+    skinCtx = skinCv.getContext('2d');
+    skinDrawnU = 0;
+    paintSkin(0, S?S.u:0, g);
+  }
+}
+function skinOX(g){ return g.ax - g.arx - 5; }
+function skinOY(g){ return g.topY - 5; }
+function paintSkin(uA, uB, g){
+  if(!skinCtx || uB<=uA) return;
+  const ox = skinOX(g), oy = skinOY(g);
+  const pitch = (g.botY-g.topY)*(V1-V0)/TURNS;
+  skinCtx.save();
+  applePath(skinCtx, g.ax-ox, g.topY-oy, g.botY-oy, g.arx);
+  skinCtx.clip();
+  skinCtx.lineCap = 'round';
+  const step = 0.0045;
+  for(let u=uA; u<uB; u+=step){
+    const p = spiral(u,g), q = spiral(Math.min(uB,u+step),g);
+    if(p.z<=0.02 && q.z<=0.02) continue;
+    const sh = clamp(0.55+0.45*p.z, 0, 1);
+    skinCtx.strokeStyle = 'rgb('+Math.round(lerp(226,246,sh))+','+Math.round(lerp(212,236,sh))+','+Math.round(lerp(176,204,sh))+')';
+    skinCtx.lineWidth = pitch*1.1;
+    skinCtx.beginPath();
+    skinCtx.moveTo(p.x-ox, p.y-oy);
+    skinCtx.lineTo(q.x-ox, q.y-oy);
+    skinCtx.stroke();
+  }
+  // 淡淡的刀痕
+  skinCtx.globalAlpha = 0.16;
+  skinCtx.lineWidth = 1;
+  for(let u=uA; u<uB; u+=0.055){
+    const p = spiral(u,g);
+    if(p.z<=0.1) continue;
+    skinCtx.strokeStyle = '#cbb98c';
+    skinCtx.beginPath();
+    skinCtx.moveTo(p.x-ox, p.y-oy-pitch*0.42);
+    skinCtx.lineTo(p.x-ox, p.y-oy+pitch*0.42);
+    skinCtx.stroke();
+  }
+  skinCtx.globalAlpha = 1;
+  skinCtx.restore();
+  skinDrawnU = Math.max(skinDrawnU, uB);
+}
+
+/* ============================================================
+   绘制
+   ============================================================ */
+function drawTable(g){
+  // 硬清屏
+  const grd = ctx.createLinearGradient(0,0,W*0.5,H);
+  grd.addColorStop(0,'#dcc9a8'); grd.addColorStop(0.55,'#cdb58f'); grd.addColorStop(1,'#bda079');
+  ctx.fillStyle = grd; ctx.fillRect(0,0,W,H);
+  // 木纹
+  ctx.globalAlpha = 0.1; ctx.strokeStyle = '#8c6c47'; ctx.lineWidth = 1;
+  for(let i=0;i<7;i++){
+    const y = H*(0.08+i*0.14);
+    ctx.beginPath(); ctx.moveTo(0,y);
+    ctx.bezierCurveTo(W*0.3,y+9,W*0.66,y-11,W,y+4);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // 窗格光斑（闲置时缓缓挪动）
+  const sway = Math.sin(S.t*0.055)*W*0.012;
+  ctx.save();
+  ctx.globalAlpha = 0.11; ctx.fillStyle = '#fff2cd';
+  ctx.translate(W*0.14+sway, H*0.1);
+  ctx.transform(1,0.24,-0.34,1,0,0);
+  ctx.fillRect(0,0,W*0.30,H*0.30);
+  ctx.fillRect(W*0.36,0,W*0.24,H*0.30);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+function drawPlate(g){
+  ctx.save();
+  ctx.globalAlpha = 0.16; ctx.fillStyle = '#6b5238';
+  ctx.beginPath(); ctx.ellipse(g.px, g.py+g.pry*0.30, g.prx*1.03, g.pry*1.02, 0, 0, 6.2832); ctx.fill();
+  ctx.globalAlpha = 1;
+  const pg = ctx.createLinearGradient(g.px-g.prx, g.py-g.pry, g.px+g.prx, g.py+g.pry);
+  pg.addColorStop(0,'#faf5ea'); pg.addColorStop(1,'#e6dcc9');
+  ctx.fillStyle = pg;
+  ctx.beginPath(); ctx.ellipse(g.px, g.py, g.prx, g.pry, 0, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(150,128,98,.30)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.ellipse(g.px, g.py, g.prx*0.84, g.pry*0.82, 0, 0, 6.2832); ctx.stroke();
+  ctx.restore();
+}
+function bandPoly(pts, w){
+  const up=[], dn=[];
+  for(let i=0;i<pts.length;i++){
+    const a = pts[Math.max(0,i-1)], b = pts[Math.min(pts.length-1,i+1)];
+    let dx=b.x-a.x, dy=b.y-a.y; const d=Math.hypot(dx,dy)||1; dx/=d; dy/=d;
+    const nx=-dy*w*0.5, ny=dx*w*0.5;
+    const taper = 0.55 + 0.45*Math.sin(Math.PI*clamp(i/(pts.length-1),0,1));
+    up.push({x:pts[i].x+nx*taper, y:pts[i].y+ny*taper});
+    dn.push({x:pts[i].x-nx*taper, y:pts[i].y-ny*taper});
+  }
+  return {up:up, dn:dn};
+}
+function drawPeel(pts, w, alpha){
+  if(pts.length<2) return;
+  const b = bandPoly(pts, w);
+  ctx.save();
+  ctx.globalAlpha = alpha===undefined?1:alpha;
+  ctx.beginPath();
+  ctx.moveTo(b.up[0].x, b.up[0].y);
+  for(let i=1;i<b.up.length;i++) ctx.lineTo(b.up[i].x, b.up[i].y);
+  for(let i=b.dn.length-1;i>=0;i--) ctx.lineTo(b.dn[i].x, b.dn[i].y);
+  ctx.closePath();
+  const g1 = ctx.createLinearGradient(pts[0].x-w, pts[0].y, pts[0].x+w, pts[0].y+w*2);
+  g1.addColorStop(0,'#c8483c'); g1.addColorStop(0.5,'#b23b33'); g1.addColorStop(1,'#8f2c28');
+  ctx.fillStyle = g1; ctx.fill();
+  // 内侧果肉面
+  ctx.beginPath();
+  ctx.moveTo(b.dn[0].x, b.dn[0].y);
+  for(let i=1;i<b.dn.length;i++) ctx.lineTo(b.dn[i].x, b.dn[i].y);
+  ctx.strokeStyle = 'rgba(243,233,203,.85)';
+  ctx.lineWidth = Math.max(1.1, w*0.26);
+  ctx.lineJoin='round'; ctx.lineCap='round';
+  ctx.stroke();
+  ctx.restore();
+}
+function drawApple(g){
+  ensureSkin(g);
+  if(S.u > skinDrawnU) paintSkin(skinDrawnU, S.u, g);
+
+  const cut = S.cut;
+  const halves = cut>0 ? [-1,1] : [0];
+  for(let hi=0; hi<halves.length; hi++){
+    const side = halves[hi];
+    const dx = side*cut*g.arx*0.62;
+    ctx.save();
+    if(cut>0){
+      ctx.beginPath();
+      if(side<0) ctx.rect(0,0,g.ax+dx+0.5,H); else ctx.rect(g.ax+dx-0.5,0,W,H);
+      ctx.clip();
+    }
+    ctx.translate(dx,0);
+    // 果体
+    ctx.save();
+    applePath(ctx, g.ax, g.topY, g.botY, g.arx);
+    ctx.clip();
+    const ag = ctx.createLinearGradient(g.ax-g.arx, g.topY, g.ax+g.arx, g.botY);
+    ag.addColorStop(0,'#cf5347'); ag.addColorStop(0.42,'#bf4139'); ag.addColorStop(1,'#8d2c2a');
+    ctx.fillStyle = ag; ctx.fillRect(g.ax-g.arx-4, g.topY-4, g.arx*2+8, g.botY-g.topY+8);
+    // 竖向斑纹
+    ctx.globalAlpha = 0.16; ctx.strokeStyle = '#f0d9a8'; ctx.lineWidth = 1.4;
+    for(let i=0;i<9;i++){
+      const t = (i+0.5)/9, x = g.ax + (t*2-1)*g.arx*0.94;
+      ctx.beginPath(); ctx.moveTo(x, g.topY+6);
+      ctx.quadraticCurveTo(x+(t-0.5)*10, g.ay, x, g.botY-6); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // 已削果肉带
+    ctx.drawImage(skinCv, skinOX(g), skinOY(g));
+    // 高光 / 暗部
+    const hl = ctx.createRadialGradient(g.ax-g.arx*0.38, g.ay-g.ary*0.42, 2, g.ax-g.arx*0.30, g.ay-g.ary*0.34, g.arx*1.15);
+    hl.addColorStop(0,'rgba(255,255,255,.42)'); hl.addColorStop(0.35,'rgba(255,255,255,.11)'); hl.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle = hl; ctx.fillRect(g.ax-g.arx-4, g.topY-4, g.arx*2+8, g.botY-g.topY+8);
+    const sd = ctx.createLinearGradient(g.ax+g.arx*0.1, 0, g.ax+g.arx, 0);
+    sd.addColorStop(0,'rgba(60,26,18,0)'); sd.addColorStop(1,'rgba(60,26,18,.28)');
+    ctx.fillStyle = sd; ctx.fillRect(g.ax-g.arx-4, g.topY-4, g.arx*2+8, g.botY-g.topY+8);
+    ctx.restore();
+    // 切面
+    if(cut>0.02) drawCutFace(g, side, cut);
+    // 蒂 + 叶
+    ctx.strokeStyle = '#6d5334'; ctx.lineWidth = Math.max(2, g.arx*0.035); ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.moveTo(g.ax, g.topY+g.ary*0.04);
+    ctx.quadraticCurveTo(g.ax+g.arx*0.05, g.topY-g.ary*0.14, g.ax+g.arx*0.02, g.topY-g.ary*0.20);
+    ctx.stroke();
+    if(cut<0.02 || side>0){
+      ctx.fillStyle = '#7d9a5e';
+      ctx.beginPath();
+      ctx.moveTo(g.ax+g.arx*0.03, g.topY-g.ary*0.13);
+      ctx.quadraticCurveTo(g.ax+g.arx*0.34, g.topY-g.ary*0.26, g.ax+g.arx*0.30, g.topY-g.ary*0.05);
+      ctx.quadraticCurveTo(g.ax+g.arx*0.16, g.topY-g.ary*0.03, g.ax+g.arx*0.03, g.topY-g.ary*0.13);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // 苹果影子
+  ctx.save();
+  ctx.globalAlpha = 0.18; ctx.fillStyle = '#5e4527';
+  ctx.beginPath(); ctx.ellipse(g.ax, g.botY-2, g.arx*0.86, g.ary*0.11, 0, 0, 6.2832); ctx.fill();
+  ctx.restore();
+}
+function drawCutFace(g, side, cut){
+  ctx.save();
+  ctx.globalAlpha = clamp((cut-0.02)/0.3, 0, 1);
+  applePath(ctx, g.ax, g.topY, g.botY, g.arx);
+  ctx.clip();
+  const w = g.arx*0.30;
+  const fg = ctx.createLinearGradient(g.ax-w, 0, g.ax+w, 0);
+  fg.addColorStop(0,'#f6efd8'); fg.addColorStop(0.5,'#f2e8c8'); fg.addColorStop(1,'#e8dcba');
+  ctx.fillStyle = fg;
+  ctx.fillRect(side<0 ? g.ax-w : g.ax-2, g.topY-4, w+4, g.botY-g.topY+8);
+  // 五角籽腔
+  ctx.globalAlpha *= clamp((cut-0.2)/0.4, 0, 1);
+  ctx.fillStyle = '#5b4326';
+  for(let i=0;i<SEEDS;i++){
+    const a = -Math.PI/2 + i*(Math.PI*2/SEEDS) + S.seedSpin*0.12;
+    const sx = g.ax + Math.cos(a)*g.arx*0.10*(side<0?-1:1)*0.6 - (side<0?w*0.5:-w*0.5)*0.36;
+    const sy = g.ay + Math.sin(a)*g.ary*0.20;
+    ctx.beginPath(); ctx.ellipse(sx, sy, g.arx*0.032, g.ary*0.048, a*0.3, 0, 6.2832); ctx.fill();
+  }
+  ctx.globalAlpha = clamp((cut-0.2)/0.4,0,1)*0.35;
+  ctx.strokeStyle = '#d9c79a'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.ellipse(g.ax-(side<0?w*0.42:-w*0.42), g.ay, g.arx*0.16, g.ary*0.30, 0, 0, 6.2832); ctx.stroke();
+  ctx.restore();
+}
+
+function drawBlade(g){
+  if(S.done) return;
+  const p = spiral(S.u, g);
+  const pulse = 0.5 + 0.5*Math.sin(S.t*2.2);
+  const on = S.cutting;
+  // 光晕
+  ctx.save();
+  const rr = g.hit*(on?0.62:0.52+0.06*pulse);
+  const rg = ctx.createRadialGradient(p.x,p.y,1,p.x,p.y,rr);
+  const warmC = on ? '255,244,206' : (S.glow>0 && S.glow<1 ? '255,224,150' : '255,250,232');
+  rg.addColorStop(0,'rgba('+warmC+',.55)');
+  rg.addColorStop(0.5,'rgba('+warmC+',.18)');
+  rg.addColorStop(1,'rgba('+warmC+',0)');
+  ctx.fillStyle = rg;
+  ctx.beginPath(); ctx.arc(p.x,p.y,rr,0,6.2832); ctx.fill();
+  // 亮点
+  ctx.fillStyle = on ? 'rgba(255,252,238,.95)' : 'rgba(255,250,230,.75)';
+  ctx.beginPath(); ctx.arc(p.x,p.y, on?3.4:2.6, 0, 6.2832); ctx.fill();
+  // 小刀
+  const ang = Math.atan2(-Math.cos(p.ph), 0.55) + (on?0.06*Math.sin(S.t*9):0);
+  ctx.translate(p.x,p.y); ctx.rotate(ang*0.4 + 0.5);
+  const bl = g.hit*0.82, bw = g.hit*0.15;
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = '#cfd3d6';
+  ctx.beginPath();
+  ctx.moveTo(2,0); ctx.lineTo(bl*0.72, -bw*0.85); ctx.lineTo(bl, -bw*0.2); ctx.lineTo(bl*0.7, bw*0.15); ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#6b563c';
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bl, -bw*0.42, bl*0.66, bw*0.84, bw*0.4) : ctx.rect(bl, -bw*0.42, bl*0.66, bw*0.84);
+  ctx.fill();
+  ctx.restore();
+  // 未开始时的引导圈
+  if(!S.cutting && S.u<0.02){
+    ctx.save();
+    ctx.globalAlpha = 0.30+0.16*pulse;
+    ctx.strokeStyle = '#fff6dd'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(p.x,p.y, g.hit*(0.85+0.10*pulse), 0, 6.2832); ctx.stroke();
+    ctx.restore();
+  }
+}
+function drawText(g){
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(96,80,60,.66)';
+  ctx.font = Math.round(13*clamp(g.s,0.85,1.2))+'px "PingFang SC","Microsoft YaHei",sans-serif';
+  if(S.tipT>0 && S.tip){
+    ctx.globalAlpha = clamp(S.tipT/0.8,0,1)*0.9;
+    ctx.fillText(S.tip, W*0.5, g.portrait ? H*0.63 : H*0.88);
+  }
+  if(S.idleShow>0 && S.idleWord){
+    ctx.globalAlpha = Math.sin(clamp(1-Math.abs(S.idleShow-2.5)/2.5,0,1)*Math.PI*0.5)*0.62;
+    ctx.font = Math.round(14*clamp(g.s,0.85,1.2))+'px "PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillText(S.idleWord, W*0.5, g.portrait ? H*0.115 : H*0.13);
+  }
+  ctx.restore();
+}
+function draw(){
+  if(!S || !ctx) return;
+  const g = geo();
+  drawTable(g);
+  drawPlate(g);
+  // 盘里的皮（拼贴铺放）
+  const pw = (g.botY-g.topY)*(V1-V0)/TURNS*0.8;
+  for(let i=0;i<S.peels.length;i++){
+    const pl = S.peels[i];
+    drawPeel(pl.pts, pw*(pl.settled?0.94:1), pl.settled?0.96:1);
+  }
+  drawApple(g);
+  // 正在长的皮
+  if(S.strip.length>1) drawPeel(S.strip, pw, 1);
+  // 削屑
+  for(let i=0;i<S.dust.length;i++){
+    const d = S.dust[i];
+    ctx.globalAlpha = clamp(d.a,0,1)*0.7;
+    ctx.fillStyle = '#f0e3bd';
+    ctx.beginPath(); ctx.arc(d.x,d.y,d.r,0,6.2832); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  drawBlade(g);
+  drawText(g);
+}
+
+/* ============================================================
+   终章
+   ============================================================ */
+function finish(){
+  if(!S || S.over) return;
+  S.over = true;
+  const n = S.count;
+  const fh = document.getElementById('fh');
+  const ft = document.getElementById('ftext');
+  const fs = document.getElementById('fsub');
+  fh.textContent = '削完了。';
+  let l1, l2;
+  if(n<=1){ l1 = '一整条，这回没断。'; l2 = '也就是这回。下回还会断。'; }
+  else if(n<=4){ l1 = '断了 '+n+' 截。'; l2 = '断的地方，是你换了口气。'; }
+  else { l1 = '断了 '+n+' 截，盘子里铺了一层。'; l2 = '削苹果不是比谁的皮长。'; }
+  ft.innerHTML = '<div class="line">'+l1+'</div><div class="line">'+l2+'</div>';
+  fs.textContent = '削完了，就可以吃了。';
+  drawFinalPlate();
+  blip(PENTA[0], 2.6, 'sine', 0.05);
+  blip(PENTA[2], 2.2, 'sine', 0.03, 0.16);
+  elFin.style.opacity = '1';
+  elFin.style.pointerEvents = 'auto';
+}
+function drawFinalPlate(){
+  const c = document.getElementById('fcv');
+  if(!c) return;
+  const w = Math.min(320, Math.floor(W*0.7)), h = 110;
+  const dpr = Math.min(2, window.devicePixelRatio||1);
+  c.width = Math.floor(w*dpr); c.height = Math.floor(h*dpr);
+  c.style.width = w+'px'; c.style.height = h+'px';
+  const q = c.getContext('2d');
+  q.setTransform(dpr,0,0,dpr,0,0);
+  q.clearRect(0,0,w,h);
+  // 盘
+  q.fillStyle = '#f7f1e4';
+  q.beginPath(); q.ellipse(w/2, h*0.6, w*0.34, h*0.26, 0, 0, 6.2832); q.fill();
+  q.strokeStyle = 'rgba(150,128,98,.3)'; q.lineWidth=1;
+  q.beginPath(); q.ellipse(w/2, h*0.6, w*0.28, h*0.21, 0, 0, 6.2832); q.stroke();
+  // 皮
+  const n = Math.max(1, Math.min(S.count, 12));
+  for(let i=0;i<n;i++){
+    const a = i*2.399, r = w*0.16*Math.sqrt((i%9)/9+0.1);
+    const cx = w/2 + Math.cos(a)*r, cy = h*0.6 + Math.sin(a)*r*0.42;
+    q.save(); q.translate(cx,cy); q.rotate(a*0.7);
+    q.strokeStyle = '#b23b33'; q.lineWidth = 4.6; q.lineCap='round';
+    q.beginPath(); q.arc(0,0, 7+ (i%3)*2.6, 0.4, 3.6); q.stroke();
+    q.strokeStyle = 'rgba(243,233,203,.8)'; q.lineWidth = 1.6;
+    q.beginPath(); q.arc(0,0, 5.6+(i%3)*2.6, 0.5, 3.5); q.stroke();
+    q.restore();
+  }
+  q.textAlign='center'; q.fillStyle='rgba(120,102,78,.7)';
+  q.font = '12px "PingFang SC","Microsoft YaHei",sans-serif';
+  q.fillText('皮 '+S.count+' 截', w/2, h*0.97);
+}
+
+/* ============================================================
+   交互
+   ============================================================ */
+function setPointer(e){
+  const r = cv.getBoundingClientRect();
+  mx = e.clientX - r.left; my = e.clientY - r.top;
+}
+function onDown(e){
+  setPointer(e);
+  pointerDown = true; dragged = false;
+  downX = mx; downY = my;
+  const t = (typeof performance!=='undefined' && performance.now) ? performance.now() : Date.now();
+  const dtms = t - lastDownT; lastDownT = t;
+  if(dtms < 70) return;                 // 防单击变双击
+  if(!S) return;
+  S.idle = 0;
+  const g = geo();
+  // 削完后点苹果 → 切开
+  if(S.done && !S.cutStarted){
+    if(Math.abs(mx-g.ax) < g.arx*1.25 && my > g.topY-g.ary*0.3 && my < g.botY+g.ary*0.2){
+      S.cutStarted = true;
+      S.tip = ''; S.tipT = 0;
+      blip(880, 0.16, 'triangle', 0.10);
+      blip(1320, 0.10, 'sine', 0.05, 0.02);
+      thud(0.06, 0.12);
+      return;
+    }
+  }
+  // 点盘子里的皮 → 拨一下
+  if(Math.hypot((mx-g.px)/Math.max(1,g.prx), (my-g.py)/Math.max(1,g.pry)) < 1.05 && S.peels.length>0){
+    for(let i=0;i<S.peels.length;i++){
+      const pl = S.peels[i];
+      for(let j=0;j<pl.pts.length;j++){
+        pl.pts[j].x += rnd(-2.2,2.2); pl.pts[j].y += rnd(-1.4,1.4);
+      }
+    }
+    thud(0.05, 0);
+    S.tip = '皮 '+S.count+' 截。'; S.tipT = 1.8;
+  }
+}
+function onMove(e){
+  setPointer(e);
+  if(pointerDown && Math.hypot(mx-downX, my-downY) > 8) dragged = true;
+  if(S) S.idle = 0;
+}
+function onUp(){ pointerDown = false; }
+function onKey(e, down){
+  const k = e.key;
+  if(k===' ' || k==='Spacebar' || e.code==='Space'){
+    if(down && !keySpace && S) S.idle = 0;
+    keySpace = down;
+    e.preventDefault();
+  }else if(down && (k==='Enter')){
+    if(S && S.done && !S.cutStarted){ S.cutStarted = true; blip(880,0.16,'triangle',0.10); }
+  }else if(down && (k==='r' || k==='R')){
+    restart();
+  }
+}
+
+/* ============================================================
+   引导 / 重开 / 主循环
+   ============================================================ */
+function resize(){
+  W = window.innerWidth; H = window.innerHeight;
+  DPR = Math.min(2, window.devicePixelRatio||1);
+  cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+  cv.style.width = W+'px'; cv.style.height = H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  skinCv = null; skinDrawnU = 0;      // 离屏按新尺寸重建并全量重绘
+  if(S && S.over) drawFinalPlate();
+}
+function restart(){
+  S = newState();
+  pointerDown = false; keySpace = false; dragged = false;
+  mx = -9999; my = -9999;
+  skinCv = null; skinDrawnU = 0;
+  // 带长过渡的覆盖层要瞬时清零，否则残留 2.2s
+  elFin.style.transition = 'none';
+  elFin.style.opacity = '0';
+  elFin.style.pointerEvents = 'none';
+  if(elWarm){ elWarm.style.transition = 'none'; elWarm.style.opacity = '0.34'; }
+  setTimeout(function(){
+    elFin.style.transition = 'opacity 2.2s ease';
+    if(elWarm) elWarm.style.transition = 'opacity 2.2s linear';
+  }, 40);
+}
+function loop(ts){
+  rafId = requestAnimationFrame(loop);
+  if(!lastT) lastT = ts;
+  let dt = (ts-lastT)/1000; lastT = ts;
+  if(dt>0.12) dt = 0.12;
+  update(dt);
+  draw();
+}
+function boot(){
+  cv = document.getElementById('cv');
+  ctx = cv.getContext('2d', {alpha:false});
+  elWarm = document.getElementById('warm');
+  elMask = document.getElementById('mask');
+  elFin  = document.getElementById('fin');
+  elUI   = document.getElementById('ui');
+  try{
+    hoverOK = !!(window.matchMedia && window.matchMedia('(hover:hover) and (pointer:fine)').matches);
+  }catch(e){ hoverOK = false; }
+
+  S = newState();
+  resize();
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function(){ setTimeout(resize, 220); });
+
+  cv.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('keydown', function(e){ onKey(e,true); });
+  window.addEventListener('keyup', function(e){ onKey(e,false); });
+
+  document.getElementById('bStart').addEventListener('pointerdown', function(){
+    initAudio();
+    if(AC && AC.state==='suspended'){ try{ AC.resume(); }catch(e){} }
+    started = true;
+    elMask.style.opacity = '0';
+    elMask.style.pointerEvents = 'none';       // 淡出期间不能再吃点击
+    setTimeout(function(){ elMask.style.display = 'none'; }, 1100);
+  });
+  document.getElementById('bRe').addEventListener('pointerdown', function(){ restart(); });
+  document.getElementById('bEnd').addEventListener('pointerdown', function(){
+    if(!S || S.over) return;
+    if(!S.done){
+      const g = geo();
+      paintSkin(S.u, TURNS, g);
+      S.u = TURNS; breakStrip(g, true); S.done = true; S.doneT = 0;
+      if(elWarm) elWarm.style.opacity = '0.62';
+      S.cutStarted = true;
+    }else{ S.cutStarted = true; }
+  });
+  document.getElementById('bAgain').addEventListener('pointerdown', function(){ restart(); });
+  document.getElementById('bSnd').addEventListener('pointerdown', function(){
+    sndOn = !sndOn;
+    this.textContent = sndOn ? '声音 开' : '声音 关';
+    if(master) master.gain.value = sndOn ? 0.9 : 0.0;
+  });
+
+  rafId = requestAnimationFrame(loop);
+}
+
+/* 无头测试探针：S 必须用 getter，否则 restart 后读到旧引用 */
+Object.defineProperty(globalThis, '__G', { get: function(){
+  return {
+    get S(){ return S; },
+    geo: geo, spiral: spiral, prof: prof, update: update, draw: draw,
+    restart: restart, finish: finish, breakStrip: breakStrip, paintSkin: paintSkin,
+    onDown: onDown, onMove: onMove, onUp: onUp,
+    TURNS: TURNS, SPEED: SPEED, GRACE: GRACE, PENTA: PENTA, SEEDS: SEEDS,
+    get started(){ return started; },
+    setStarted: function(v){ started = v; },
+    setPtr: function(x,y){ mx=x; my=y; },
+    setDown: function(v){ pointerDown = v; },
+    setSpace: function(v){ keySpace = v; },
+    setHover: function(v){ hoverOK = v; }
+  };
+}, configurable:true });
+
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>怪谈365夜 · 边境夜检</title>
+<!--
+  ============================================================================
+  《怪谈365夜》单文件复刻 —— 边境夜班检察官 / 伪人推理
+  ----------------------------------------------------------------------------
+  · 纯 HTML + CSS + 原生 JS，无任何外部依赖，双击即可运行（移动端竖屏优先）。
+  · 美术：暗黑手绘漫画卡通、粗黑描边、做旧泛黄纸张、暗砖墙哥特背景、2D 卡牌。
+  · 推理逻辑模块（LogicEngine）与 UI 渲染完全分离，关卡数据做成 JSON 数组，
+    新增几百关只需往 LEVELS 里塞数据即可，详见文件末尾「如何扩展关卡」。
+  ============================================================================
+-->
+<style>
+  /* ===================== 基础与配色 ===================== */
+  :root{
+    --bg-0:#160f0c;          /* 最暗背景 */
+    --bg-1:#221812;          /* 砖墙 */
+    --bg-2:#2c201a;          /* 砖缝 */
+    --paper:#d8c39a;         /* 米黄纸张 */
+    --paper-2:#c4ac7e;       /* 深一档纸 */
+    --paper-edge:#8a7250;    /* 纸边 */
+    --ink:#1a120c;           /* 粗黑描边 */
+    --text:#efe2c4;          /* 浅色文字 */
+    --text-dim:#b59c74;      /* 暗文字 */
+    --red:#9e2b2b;           /* 暗红 / 清除 */
+    --red-l:#c0392b;
+    --green:#3f7d3f;         /* 开门绿 */
+    --green-l:#56a356;
+    --gold:#e0b54a;          /* 灯泡金 */
+    --shadow:0 6px 0 rgba(0,0,0,.45), 0 10px 22px rgba(0,0,0,.5);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0; padding:0; height:100%;}
+  body{
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    color:var(--text);
+    background-color:var(--bg-0);
+    /* 暗砖墙：横向砖缝 + 纵向砖缝 + 暗角 */
+    background-image:
+      radial-gradient(120% 90% at 50% 0%, rgba(0,0,0,0) 40%, rgba(0,0,0,.65) 100%),
+      repeating-linear-gradient(0deg, rgba(0,0,0,.0) 0 46px, rgba(0,0,0,.55) 46px 50px),
+      repeating-linear-gradient(90deg, rgba(0,0,0,.0) 0 96px, rgba(0,0,0,.45) 96px 100px),
+      linear-gradient(180deg, var(--bg-1), var(--bg-0));
+    background-attachment:fixed;
+    overflow-x:hidden;
+    user-select:none;
+    -webkit-user-select:none;
+  }
+  #app{
+    position:relative;
+    max-width:480px;
+    margin:0 auto;
+    min-height:100dvh;
+    display:flex;
+    flex-direction:column;
+    padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom);
+  }
+  .screen{display:none; flex:1; flex-direction:column; animation:fade .35s ease;}
+  .screen.active{display:flex;}
+  @keyframes fade{from{opacity:0; transform:translateY(8px);} to{opacity:1; transform:none;}}
+
+  /* ===================== 通用：做旧纸张面板 ===================== */
+  .paper{
+    position:relative;
+    background:
+      radial-gradient(60% 40% at 20% 10%, rgba(120,90,50,.25), transparent 60%),
+      radial-gradient(50% 40% at 85% 90%, rgba(90,60,30,.30), transparent 60%),
+      linear-gradient(180deg, var(--paper), var(--paper-2));
+    color:var(--ink);
+    border:3px solid var(--ink);
+    border-radius:14px;
+    box-shadow:var(--shadow), inset 0 0 0 2px rgba(255,255,255,.18);
+  }
+  /* 纸面噪点做旧 */
+  .paper::after{
+    content:""; position:absolute; inset:0; border-radius:11px; pointer-events:none;
+    background-image:radial-gradient(rgba(80,55,25,.12) 1px, transparent 1.4px);
+    background-size:5px 5px; opacity:.5; mix-blend-mode:multiply;
+  }
+
+  /* ===================== 主菜单 ===================== */
+  .menu-top{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 4px 8px; gap:8px;
+  }
+  .stat{display:flex; align-items:center; gap:6px; font-weight:700; color:var(--text);
+    background:rgba(0,0,0,.35); border:2px solid #000; border-radius:999px;
+    padding:5px 11px; font-size:13px;}
+  .stat .ico{font-size:15px;}
+  .heart{color:var(--red-l);} .stam{color:var(--green-l);}
+  .gear{
+    width:40px; height:40px; border-radius:50%; border:2px solid #000;
+    background:rgba(0,0,0,.35); color:var(--text); font-size:18px; cursor:pointer;
+  }
+  .logo-wrap{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    padding:26px 16px 18px; gap:6px; text-align:center;}
+  .logo{
+    font-size:46px; font-weight:900; letter-spacing:4px; color:var(--paper);
+    text-shadow:0 3px 0 #000, 0 0 18px rgba(158,43,43,.6);
+    transform:rotate(-2deg);
+  }
+  .logo .red{color:#e0563f; text-shadow:0 3px 0 #000, 0 0 18px rgba(224,86,63,.7);}
+  .subtitle{font-size:14px; color:var(--text-dim); letter-spacing:2px;}
+  .creep{font-size:34px; margin-top:4px; filter:drop-shadow(0 2px 0 #000);}
+  .menu-btns{display:flex; flex-direction:column; gap:14px; padding:8px 18px 26px; margin-top:auto;}
+  .big-btn{
+    font-size:20px; font-weight:800; letter-spacing:3px; color:var(--paper);
+    padding:16px; border:3px solid #000; border-radius:14px; cursor:pointer;
+    background:linear-gradient(180deg,#3a2a20,#241710);
+    box-shadow:0 5px 0 #000, 0 8px 16px rgba(0,0,0,.5);
+    transition:transform .08s, box-shadow .08s;
+  }
+  .big-btn:active{transform:translateY(4px); box-shadow:0 1px 0 #000;}
+  .big-btn.primary{background:linear-gradient(180deg,#5a1f1f,#3a1414); color:#ffd9c2;}
+  .big-btn .sub{display:block; font-size:11px; font-weight:500; letter-spacing:1px; color:var(--text-dim); margin-top:3px;}
+
+  /* ===================== 大厅（选关） ===================== */
+  .hall-head{display:flex; align-items:center; gap:10px; padding:14px 4px 10px;}
+  .back-btn{width:40px;height:40px;border-radius:10px;border:2px solid #000;background:rgba(0,0,0,.4);color:var(--text);font-size:18px;cursor:pointer;}
+  .hall-title{font-size:20px; font-weight:800; letter-spacing:2px; color:var(--paper);}
+  .night-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; padding:6px 4px 24px; overflow-y:auto;}
+  .night-cell{
+    aspect-ratio:3/4; border:3px solid var(--ink); border-radius:12px; cursor:pointer;
+    background:linear-gradient(180deg,#33241b,#1d140e);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
+    color:var(--paper); box-shadow:0 4px 0 #000;
+  }
+  .night-cell.locked{opacity:.45; filter:grayscale(.6); cursor:not-allowed;}
+  .night-cell .n-num{font-size:26px; font-weight:900;}
+  .night-cell .n-imp{font-size:11px; color:var(--text-dim);}
+  .night-cell .lock{font-size:20px;}
+
+  /* ===================== 对局页 ===================== */
+  .battle{padding-top:6px;}
+  .b-top{display:flex; flex-direction:column; gap:8px; padding:6px 2px 10px;}
+  .b-row1{display:flex; align-items:center; justify-content:space-between; gap:8px;}
+  .b-title{font-size:22px; font-weight:900; letter-spacing:2px; color:var(--paper); text-shadow:0 2px 0 #000;}
+  .b-hearts{font-size:16px; letter-spacing:2px;}
+  .b-hearts .h{color:var(--red-l);} .b-hearts .h.off{color:#4a3a30;}
+  .b-row2{display:flex; align-items:center; gap:10px;}
+  .progress{flex:1; height:14px; background:rgba(0,0,0,.5); border:2px solid #000; border-radius:999px; overflow:hidden;}
+  .progress > i{display:block; height:100%; width:0%; background:linear-gradient(90deg,#caa14a,#e0b54a); transition:width .3s;}
+  .b-imp{font-size:13px; font-weight:800; color:#ffd9c2; background:var(--red); border:2px solid #000;
+    border-radius:999px; padding:4px 10px; white-space:nowrap;}
+  .b-imp b{font-size:16px;}
+
+  .grid{
+    display:grid; gap:10px; padding:6px 2px 8px; align-content:start;
+  }
+  .card{
+    position:relative; aspect-ratio:3/4; border:3px solid var(--ink); border-radius:12px;
+    background:linear-gradient(180deg,#e7d3a8,#cdb486); cursor:pointer; overflow:hidden;
+    display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+    box-shadow:0 4px 0 #000, inset 0 0 0 2px rgba(255,255,255,.2);
+    transition:transform .08s;
+  }
+  .card:active{transform:translateY(3px);}
+  .card .avatar{width:100%; flex:1; display:flex; align-items:center; justify-content:center; padding:8px 8px 2px;}
+  .card .avatar svg, .card .avatar img{width:100%; height:100%; object-fit:contain; border-radius:8px;}
+  .card .name{
+    width:100%; text-align:center; font-weight:800; font-size:13px; color:var(--ink);
+    background:rgba(0,0,0,.12); border-top:2px solid var(--ink); padding:3px 2px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .card.res-open{background:linear-gradient(180deg,#bfe0b0,#8fc07f);}
+  .card.res-clear{background:linear-gradient(180deg,#e3a9a9,#c2777a); filter:grayscale(.35);}
+  .card.res-open .name, .card.res-clear .name{color:#1a120c;}
+  .badge{position:absolute; top:4px; right:4px; width:26px; height:26px; border-radius:50%;
+    border:2px solid #000; display:flex; align-items:center; justify-content:center;
+    font-weight:900; font-size:15px; color:#fff;}
+  .badge.ok{background:var(--green);} .badge.no{background:var(--red);}
+  .card.flash-bad{animation:flashbad .45s ease;}
+  @keyframes flashbad{0%,100%{box-shadow:0 4px 0 #000;} 25%,75%{box-shadow:0 0 0 4px var(--red-l),0 4px 0 #000; transform:translateX(-3px);} 50%{transform:translateX(3px);}}
+
+  /* ===================== 底部工具栏 ===================== */
+  .toolbar{
+    margin-top:auto; display:flex; align-items:stretch; gap:8px; padding:10px 2px 4px;
+    position:sticky; bottom:0;
+  }
+  .tool{
+    flex:1; border:3px solid #000; border-radius:12px; cursor:pointer; font-weight:800;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+    padding:8px 4px; font-size:13px; color:var(--paper); background:#2a1d15;
+    box-shadow:0 4px 0 #000;
+  }
+  .tool:active{transform:translateY(3px); box-shadow:0 1px 0 #000;}
+  .tool .ti{font-size:20px;}
+  .tool.mode-open{background:linear-gradient(180deg,#3f7d3f,#2c5a2c); color:#eaffea;}
+  .tool.mode-clear{background:linear-gradient(180deg,#9e2b2b,#6e1c1c); color:#ffe6e6;}
+  .tool.lit{outline:3px solid var(--gold); outline-offset:-3px;}
+
+  /* ===================== 弹窗 ===================== */
+  .mask{position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center;
+    padding:18px; z-index:50;}
+  .mask.active{display:flex; animation:fade .25s ease;}
+  .modal{width:100%; max-width:380px; padding:18px; display:flex; flex-direction:column; gap:12px; text-align:center;}
+  .modal h2{margin:0; font-size:24px; font-weight:900; letter-spacing:2px; color:var(--ink);}
+  .modal .t-avatar{width:96px; height:96px; margin:0 auto; border:3px solid var(--ink); border-radius:12px; overflow:hidden; background:#caa;}
+  .modal .t-name{font-size:18px; font-weight:800; color:var(--ink);}
+  .bubble{
+    position:relative; background:#fff7e6; border:2px solid var(--ink); border-radius:12px;
+    padding:12px 14px; font-size:15px; line-height:1.5; color:#2a1c10; text-align:left;
+  }
+  .bubble::before{content:""; position:absolute; top:-10px; left:24px; border:8px solid transparent;
+    border-bottom-color:var(--ink);}
+  .modal .t-actions{display:flex; gap:10px;}
+  .act{flex:1; border:3px solid #000; border-radius:12px; padding:12px 6px; font-weight:800; font-size:15px; cursor:pointer; color:#fff;}
+  .act.open{background:linear-gradient(180deg,var(--green-l),var(--green));}
+  .act.clear{background:linear-gradient(180deg,var(--red-l),var(--red));}
+  .act.primary{box-shadow:0 0 0 3px var(--gold), 0 4px 0 #000;}
+  .modal .close{background:none; border:2px solid var(--ink); border-radius:10px; padding:8px; color:var(--ink); font-weight:700; cursor:pointer;}
+  .win h2{color:#3a6b2a;} .lose h2{color:#8e2525;}
+
+  /* 设置 / 便签面板 */
+  .panel{max-width:420px; width:100%; padding:18px; display:flex; flex-direction:column; gap:12px;}
+  .panel h3{margin:0 0 4px; font-size:20px; color:var(--ink); letter-spacing:1px;}
+  .set-row{display:flex; align-items:center; justify-content:space-between; color:var(--ink); font-weight:700;}
+  .switch{width:52px; height:30px; border-radius:999px; border:2px solid #000; background:#bbb; position:relative; cursor:pointer;}
+  .switch.on{background:var(--green-l);}
+  .switch i{position:absolute; top:2px; left:2px; width:22px; height:22px; border-radius:50%; background:#fff; border:2px solid #000; transition:left .15s;}
+  .switch.on i{left:26px;}
+  textarea#notes{width:100%; height:200px; resize:none; border:2px solid var(--ink); border-radius:10px;
+    padding:10px; font-size:14px; color:#2a1c10; background:#fff7e6; font-family:inherit;}
+  .panel .row{display:flex; gap:10px;}
+  .panel .row button{flex:1; border:3px solid #000; border-radius:10px; padding:10px; font-weight:800; cursor:pointer; color:#fff; background:#5a4030;}
+
+  /* 提示 toast */
+  #toast{position:fixed; left:50%; bottom:96px; transform:translateX(-50%); z-index:80;
+    background:rgba(20,12,8,.95); border:2px solid var(--gold); color:var(--paper);
+    padding:10px 16px; border-radius:12px; font-size:14px; max-width:88%; text-align:center;
+    box-shadow:0 6px 18px rgba(0,0,0,.6); opacity:0; pointer-events:none; transition:opacity .25s, transform .25s;}
+  #toast.show{opacity:1; transform:translateX(-50%) translateY(-6px);}
+  .hint-tag{display:inline-block; background:var(--gold); color:#3a2a00; font-weight:800; font-size:11px;
+    border-radius:6px; padding:1px 6px; margin-right:6px;}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ===================== 主菜单 ===================== -->
+  <section id="screen-menu" class="screen active">
+    <div class="menu-top">
+      <div class="stat"><span class="ico stam">⚡</span><span id="menuStam">体力 10</span></div>
+      <div class="stat"><span class="ico heart">♥</span><span id="menuHearts">×3</span></div>
+      <button class="gear" id="btnSettings" title="设置">⚙</button>
+    </div>
+    <div class="logo-wrap">
+      <div class="creep">🕯️👁️</div>
+      <div class="logo">怪谈<span class="red">365</span>夜</div>
+      <div class="subtitle">边 境 夜 检 · 伪 人 推 理</div>
+    </div>
+    <div class="menu-btns">
+      <button class="big-btn primary" id="btnStart">开 始 游 戏<span class="sub">逐夜推进 · 揪出伪装者</span></button>
+      <button class="big-btn" id="btnDaily">每 日 挑 战<span class="sub">今日限定关卡</span></button>
+    </div>
+  </section>
+
+  <!-- ===================== 大厅（选关） ===================== -->
+  <section id="screen-hall" class="screen">
+    <div class="hall-head">
+      <button class="back-btn" id="hallBack">‹</button>
+      <div class="hall-title">夜 班 大 厅</div>
+    </div>
+    <div class="night-grid" id="nightGrid"></div>
+  </section>
+
+  <!-- ===================== 对局页 ===================== -->
+  <section id="screen-battle" class="screen battle">
+    <div class="b-top">
+      <div class="b-row1">
+        <div class="b-title" id="bTitle">第1夜</div>
+        <div class="b-hearts" id="bHearts"></div>
+      </div>
+      <div class="b-row2">
+        <div class="progress"><i id="bProg"></i></div>
+        <div class="b-imp">剩余伪人 <b id="bImp">0</b></div>
+      </div>
+    </div>
+    <div class="grid" id="bGrid"></div>
+    <div class="toolbar">
+      <button class="tool" id="toolHint"><span class="ti">💡</span>提示</button>
+      <button class="tool" id="toolNote"><span class="ti">📝</span>便签</button>
+      <button class="tool mode-open lit" id="toolMode"><span class="ti" id="modeIco">🚪</span><span id="modeTxt">开门</span></button>
+    </div>
+  </section>
+
+</div>
+
+<!-- ===================== 证词弹窗 ===================== -->
+<div class="mask" id="maskTestimony">
+  <div class="paper modal">
+    <div class="t-avatar" id="tAvatar"></div>
+    <div class="t-name" id="tName">路人</div>
+    <div class="bubble" id="tText">“……”</div>
+    <div class="t-actions">
+      <button class="act open" id="tOpen">🚪 开门放行</button>
+      <button class="act clear" id="tClear">⛓ 抓走清除</button>
+    </div>
+    <button class="close" id="tClose">关 闭</button>
+  </div>
+</div>
+
+<!-- ===================== 通关 / 失败弹窗 ===================== -->
+<div class="mask" id="maskResult">
+  <div class="paper modal" id="resultModal">
+    <h2 id="rTitle">通关</h2>
+    <div class="bubble" id="rDesc" style="text-align:center;"></div>
+    <div class="t-actions">
+      <button class="act open" id="rNext">下 一 夜 ›</button>
+      <button class="act clear" id="rHall">返 回 大 厅</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 设置弹窗 ===================== -->
+<div class="mask" id="maskSettings">
+  <div class="paper panel">
+    <h3>⚙ 设置</h3>
+    <div class="set-row"><span>音效</span><div class="switch on" id="swSound"><i></i></div></div>
+    <div class="set-row"><span>纸张做旧（装饰）</span><div class="switch on" id="swPaper"><i></i></div></div>
+    <button class="close" id="setClose" style="border:2px solid #000;border-radius:10px;padding:10px;font-weight:700;cursor:pointer;background:#5a4030;color:#fff;">关 闭</button>
+  </div>
+</div>
+
+<!-- ===================== 便签面板 ===================== -->
+<div class="mask" id="maskNote">
+  <div class="paper panel">
+    <h3>📝 线索便签</h3>
+    <textarea id="notes" placeholder="在这里记下你的推理……&#10;例：C 说自己旁边有1个伪人 → 可疑对象是 B / H"></textarea>
+    <div class="row">
+      <button id="noteSave">保 存</button>
+      <button id="noteClear">清 空</button>
+      <button id="noteClose">关 闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* ==========================================================================
+ * 一、关卡数据（JSON 数组，方便扩展）
+ * --------------------------------------------------------------------------
+ * 每个角色 testimmony.rule 是结构化规则，供 LogicEngine 校验/推理使用；
+ * testimony.text 是给玩家看的证词文本（二者语义须一致）。
+ * 规则类型（覆盖需求里 5 类逻辑题型）：
+ *   rowCount  {kind,row,count}            —— 行列数量约束：第 row 行有 count 个伪人
+ *   colCount  {kind,col,count}            —— 行列数量约束：第 col 列有 count 个伪人
+ *   adjacent  {kind,count,of}             —— 相邻约束：本人上下左右有 count 个(of:impostor|good)
+ *   vouch     {kind,target,good}          —— 担保：target 是好人(good:true) / 伪人(good:false)
+ *   contradict{kind,target}               —— 矛盾证词：本人与 target 必有一人是伪人（恰好一个）
+ *   global    {kind,type,value}           —— 数量描述：type=goodMinusImp 时 好人-伪人=value
+ * 注：本作设定「所有证词都是真话」，即每条规则在真相解下成立；玩家据此推理。
+ * ======================================================================== */
+const LEVELS = [
+  {
+    id:1, name:"第1夜", subtitle:"初见伪人", impostorCount:2, life:3,
+    rows:3, cols:3,
+    characters:[
+      {id:"A", name:"阿木", row:0, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"第一行只有 1 个伪人。", rule:{kind:"rowCount",row:0,count:1}}},
+      {id:"B", name:"老周", row:0, col:1, isImpostor:true, avatar:null,
+        testimony:{text:"第二列藏着 2 个伪人。", rule:{kind:"colCount",col:1,count:2}}},
+      {id:"C", name:"小满", row:0, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"我担保 D 是清白的好人。", rule:{kind:"vouch",target:"D",good:true}}},
+      {id:"D", name:"阿福", row:1, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"最右边一列没有伪人。", rule:{kind:"colCount",col:2,count:0}}},
+      {id:"E", name:"石头", row:1, col:1, isImpostor:false, avatar:null,
+        testimony:{text:"我上下左右共有 2 个伪人。", rule:{kind:"adjacent",count:2,of:"impostor"}}},
+      {id:"F", name:"春妮", row:1, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"G 绝对是好人，我担保。", rule:{kind:"vouch",target:"G",good:true}}},
+      {id:"G", name:"哑叔", row:2, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"我是好人，别怀疑我。", rule:{kind:"vouch",target:"G",good:true}}},
+      {id:"H", name:"黑伞", row:2, col:1, isImpostor:true, avatar:null,
+        testimony:{text:"C 是好人，信我。", rule:{kind:"vouch",target:"C",good:true}}},
+      {id:"I", name:"阿苗", row:2, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"我旁边只有 1 个伪人。", rule:{kind:"adjacent",count:1,of:"impostor"}}},
+    ],
+    hints:[
+      "D 说最右列没有伪人，所以 C、F、I 都是好人，可先开门放行。",
+      "E 说自己四周有 2 个伪人，而 E 的上下分别是 B 和 H——这两人格外可疑。",
+      "A 说第一行只有 1 个伪人；B 又说第二列有 2 个伪人，结合可锁定 B、H 为伪人。"
+    ]
+  },
+  {
+    id:2, name:"第2夜", subtitle:"矛盾之夜", impostorCount:3, life:3,
+    rows:3, cols:3,
+    characters:[
+      {id:"J", name:"灯笼", row:0, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"中间这列全是伪人，共 3 个。", rule:{kind:"colCount",col:1,count:3}}},
+      {id:"K", name:"面具", row:0, col:1, isImpostor:true, avatar:null,
+        testimony:{text:"第一行只有 1 个伪人。", rule:{kind:"rowCount",row:0,count:1}}},
+      {id:"L", name:"阿杏", row:0, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"我是好人。", rule:{kind:"vouch",target:"L",good:true}}},
+      {id:"M", name:"瞎眼", row:1, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"我和 K 的话矛盾，我俩必有一个是伪人。", rule:{kind:"contradict",target:"K"}}},
+      {id:"N", name:"无面", row:1, col:1, isImpostor:true, avatar:null,
+        testimony:{text:"我四周有 2 个伪人。", rule:{kind:"adjacent",count:2,of:"impostor"}}},
+      {id:"O", name:"阿月", row:1, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"我担保 P 是好人。", rule:{kind:"vouch",target:"P",good:true}}},
+      {id:"P", name:"货郎", row:2, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"我旁边有 1 个伪人。", rule:{kind:"adjacent",count:1,of:"impostor"}}},
+      {id:"Q", name:"长舌", row:2, col:1, isImpostor:true, avatar:null,
+        testimony:{text:"我左边那个是好人。", rule:{kind:"vouch",target:"P",good:true}}},
+      {id:"R", name:"守夜", row:2, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"我和 Q 的话矛盾，我俩必有一个是伪人。", rule:{kind:"contradict",target:"Q"}}},
+    ],
+    hints:[
+      "J 直接告诉你：中间一列 K、N、Q 全是伪人，直接抓走这三即可通关。",
+      "M 和 K 矛盾，必有一伪；若能确认 K 是伪人，则 M 是好人。",
+      "R 和 Q 矛盾，而 Q 已被 J 指认为中间列伪人，所以 R 是好人。"
+    ]
+  },
+  {
+    id:3, name:"第3夜", subtitle:"满员夜车", impostorCount:4, life:3,
+    rows:3, cols:4,
+    characters:[
+      {id:"S", name:"车夫", row:0, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"全场好人比伪人多 4 个。", rule:{kind:"global",type:"goodMinusImp",value:4}}},
+      {id:"T", name:"醉汉", row:0, col:1, isImpostor:true, avatar:null,
+        testimony:{text:"第一行只有 1 个伪人。", rule:{kind:"rowCount",row:0,count:1}}},
+      {id:"U", name:"书生", row:0, col:2, isImpostor:false, avatar:null,
+        testimony:{text:"我担保 X 是好人。", rule:{kind:"vouch",target:"X",good:true}}},
+      {id:"V", name:"寡妇", row:0, col:3, isImpostor:false, avatar:null,
+        testimony:{text:"最右列没有伪人。", rule:{kind:"colCount",col:3,count:0}}},
+      {id:"W", name:"疤脸", row:1, col:0, isImpostor:true, avatar:null,
+        testimony:{text:"第二行有 2 个伪人。", rule:{kind:"rowCount",row:1,count:2}}},
+      {id:"X", name:"哑巴", row:1, col:1, isImpostor:false, avatar:null,
+        testimony:{text:"我身旁围着 3 个伪人。", rule:{kind:"adjacent",count:3,of:"impostor"}}},
+      {id:"Y", name:"游方", row:1, col:2, isImpostor:true, avatar:null,
+        testimony:{text:"第三行只有 1 个伪人。", rule:{kind:"rowCount",row:2,count:1}}},
+      {id:"Z", name:"阿桃", row:1, col:3, isImpostor:false, avatar:null,
+        testimony:{text:"我是好人，没错。", rule:{kind:"vouch",target:"Z",good:true}}},
+      {id:"a", name:"铁匠", row:2, col:0, isImpostor:false, avatar:null,
+        testimony:{text:"c 是伪人，小心他。", rule:{kind:"vouch",target:"c",good:false}}},
+      {id:"b", name:"乞儿", row:2, col:1, isImpostor:false, avatar:null,
+        testimony:{text:"第一列有 1 个伪人。", rule:{kind:"colCount",col:0,count:1}}},
+      {id:"c", name:"笑面", row:2, col:2, isImpostor:true, avatar:null,
+        testimony:{text:"第二列只有 1 个伪人。", rule:{kind:"colCount",col:1,count:1}}},
+      {id:"d", name:"老妪", row:2, col:3, isImpostor:false, avatar:null,
+        testimony:{text:"a 是好人，我担保。", rule:{kind:"vouch",target:"a",good:true}}},
+    ],
+    hints:[
+      "S 说好人比伪人多 4 个，而本夜伪人共 4 个，说明好人 8 个——先信这个总量。",
+      "a 直接指认 c 是伪人；b 说第一列只有 W 是伪人。",
+      "W 说第二行有 2 个伪人（W、Y），T 说第一行只有 T，Y 说第三行只有 c——四个伪人全暴露。"
+    ]
+  }
+];
+
+/* ==========================================================================
+ * 二、推理逻辑模块（LogicEngine）—— 与 UI 完全分离
+ * 职责：根据「真相解」校验每条证词是否成立、校验整关自洽、提供推理接口。
+ * 这样既能在加关卡时自动查错，也预留了「自动求解 / 矛盾检测」的扩展点。
+ * ======================================================================== */
+const LogicEngine = {
+  countImpostorsInRow(level, row){
+    return level.characters.filter(c => c.row===row && c.isImpostor).length;
+  },
+  countImpostorsInCol(level, col){
+    return level.characters.filter(c => c.col===col && c.isImpostor).length;
+  },
+  countImpostorNeighbors(level, char){
+    const ns = level.characters.filter(c =>
+      (Math.abs(c.row-char.row)+Math.abs(c.col-char.col))===1);
+    return ns.filter(c => c.isImpostor).length;
+  },
+  countGoodNeighbors(level, char){
+    const ns = level.characters.filter(c =>
+      (Math.abs(c.row-char.row)+Math.abs(c.col-char.col))===1);
+    return ns.filter(c => !c.isImpostor).length;
+  },
+  findChar(level, id){ return level.characters.find(c => c.id===id); },
+
+  // 校验单条规则在「真相解」下是否成立（返回 true/false）
+  evalRule(level, char, rule){
+    if(!rule) return true;
+    switch(rule.kind){
+      case "rowCount":  return this.countImpostorsInRow(level, rule.row) === rule.count;
+      case "colCount":  return this.countImpostorsInCol(level, rule.col) === rule.count;
+      case "adjacent": {
+        const n = rule.of==="good" ? this.countGoodNeighbors(level,char)
+                                   : this.countImpostorNeighbors(level,char);
+        return n === rule.count;
+      }
+      case "vouch": {
+        const t = this.findChar(level, rule.target);
+        if(!t) return false;
+        return (t.isImpostor === !rule.good);
+      }
+      case "contradict": {
+        const t = this.findChar(level, rule.target);
+        if(!t) return false;
+        // 恰好一个为伪人
+        return (char.isImpostor !== t.isImpostor);
+      }
+      case "global": {
+        const imp = level.characters.filter(c=>c.isImpostor).length;
+        const good = level.characters.length - imp;
+        if(rule.type==="goodMinusImp") return (good - imp) === rule.value;
+        if(rule.type==="impTotal")     return imp === rule.value;
+        return true;
+      }
+      default: return true;
+    }
+  },
+
+  // 校验整关：每条证词都应是真话，且伪人总数与设定一致
+  validateLevel(level){
+    const errors = [];
+    const totalImp = level.characters.filter(c=>c.isImpostor).length;
+    if(totalImp !== level.impostorCount)
+      errors.push(`伪人总数(${totalImp}) 与设定 impostorCount(${level.impostorCount}) 不一致`);
+    level.characters.forEach(c=>{
+      if(c.testimony && c.testimony.rule && !this.evalRule(level,c,c.testimony.rule))
+        errors.push(`角色 ${c.id}(${c.name}) 的证词与真相矛盾：${c.testimony.text}`);
+    });
+    return { ok: errors.length===0, errors };
+  }
+};
+
+/* 启动时对每关做一次自洽校验，方便扩展时即时发现错误 */
+LEVELS.forEach(l=>{
+  const r = LogicEngine.validateLevel(l);
+  if(!r.ok) console.warn(`[关卡自洽校验] ${l.name} 存在问题：`, r.errors);
+  else console.log(`[关卡自洽校验] ${l.name} 通过 ✓`);
+});
+
+/* ==========================================================================
+ * 三、游戏状态与存档
+ * ======================================================================== */
+const Store = {
+  get(k, def){ try{ const v=localStorage.getItem(k); return v===null?def:JSON.parse(v); }catch(e){ return def; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+const G = {
+  screen:"menu",
+  levelIndex:0,
+  isDaily:false,
+  hearts:3,
+  maxHearts:3,
+  mode:"open",          // 'open'=开门  'clear'=清除
+  resolved:{},          // { charId: 'open' | 'clear' }
+  hintsShown:0,
+  sound:true,
+  paper:true,
+  unlocked: Store.get("gt365_unlocked", 1),   // 已解锁到第几关（1 起）
+  notes: Store.get("gt365_notes", ""),
+  stam: Store.get("gt365_stam", 10),
+};
+
+/* ==========================================================================
+ * 四、头像占位生成（预留 avatar 接口：char.avatar 填 URL 即用图片）
+ * ======================================================================== */
+function hashStr(s){ let h=0; for(const c of s){ h=(h*131 + c.charCodeAt(0))>>>0; } return h; }
+function makeAvatar(char){
+  if(char.avatar) return `<img src="${char.avatar}" alt="${char.name}">`;
+  const s = char.id + char.name;
+  const h = hashStr(s);
+  const hue = h % 360;
+  const bg = `hsl(${hue},45%,40%)`;
+  const skin = `hsl(${(hue+25)%360},32%,80%)`;
+  const eye = h % 3;  // 0 正常 1 大眼 2 半闭
+  let eyes;
+  if(eye===0) eyes = `<ellipse cx="38" cy="46" rx="5" ry="7" fill="#1a120c"/><ellipse cx="62" cy="46" rx="5" ry="7" fill="#1a120c"/>`;
+  else if(eye===1) eyes = `<circle cx="38" cy="46" r="8" fill="#1a120c"/><circle cx="62" cy="46" r="8" fill="#1a120c"/>`;
+  else eyes = `<rect x="32" y="42" width="12" height="6" rx="3" fill="#1a120c"/><rect x="56" y="42" width="12" height="6" rx="3" fill="#1a120c"/>`;
+  const mouth = (h%2===0)
+    ? `<path d="M40 64 Q50 72 60 64" stroke="#1a120c" stroke-width="3" fill="none" stroke-linecap="round"/>`
+    : `<line x1="40" y1="66" x2="60" y2="66" stroke="#1a120c" stroke-width="3" stroke-linecap="round"/>`;
+  return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <rect width="100" height="100" fill="${bg}"/>
+    <ellipse cx="50" cy="48" rx="26" ry="28" fill="${skin}" stroke="#1a120c" stroke-width="2"/>
+    ${eyes}${mouth}
+    <path d="M22 30 Q50 14 78 30" stroke="#1a120c" stroke-width="2" fill="none" opacity=".5"/>
+  </svg>`;
+}
+
+/* ==========================================================================
+ * 五、音效（极简 WebAudio，可作开关）
+ * ======================================================================== */
+let actx=null;
+function beep(freq, dur, type){
+  if(!G.sound) return;
+  try{
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    const o=actx.createOscillator(), g=actx.createGain();
+    o.type=type||"sine"; o.frequency.value=freq;
+    o.connect(g); g.connect(actx.destination);
+    g.gain.setValueAtTime(.18, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, actx.currentTime+dur);
+    o.start(); o.stop(actx.currentTime+dur);
+  }catch(e){}
+}
+
+/* ==========================================================================
+ * 六、UI 渲染与交互
+ * ======================================================================== */
+const $ = sel => document.querySelector(sel);
+const $$ = sel => document.querySelectorAll(sel);
+
+function showScreen(name){
+  G.screen = name;
+  $$(".screen").forEach(s=>s.classList.remove("active"));
+  $("#screen-"+name).classList.add("active");
+}
+
+function renderMenu(){
+  $("#menuStam").textContent = "体力 " + G.stam;
+  $("#menuHearts").textContent = "×" + G.maxHearts;
+  showScreen("menu");
+}
+
+/* ----- 大厅 ----- */
+function renderHall(){
+  const grid = $("#nightGrid");
+  grid.innerHTML = "";
+  LEVELS.forEach((lv, i)=>{
+    const unlocked = (i+1) <= G.unlocked;
+    const cell = document.createElement("div");
+    cell.className = "night-cell" + (unlocked?"":" locked");
+    cell.innerHTML = unlocked
+      ? `<div class="n-num">${lv.id}</div><div class="n-imp">伪人 ${lv.impostorCount}</div>`
+      : `<div class="lock">🔒</div><div class="n-imp">未解锁</div>`;
+    if(unlocked) cell.addEventListener("click", ()=> startLevel(i, false));
+    grid.appendChild(cell);
+  });
+  showScreen("hall");
+}
+
+/* ----- 开始某一关 ----- */
+function startLevel(index, isDaily){
+  G.levelIndex = index;
+  G.isDaily = isDaily;
+  const lv = LEVELS[index];
+  G.maxHearts = lv.life || 3;
+  G.hearts = G.maxHearts;
+  G.mode = "open";
+  G.resolved = {};
+  G.hintsShown = 0;
+  renderBattle();
+  showScreen("battle");
+}
+
+/* ----- 对局渲染 ----- */
+function renderBattle(){
+  const lv = LEVELS[G.levelIndex];
+  $("#bTitle").textContent = (G.isDaily?"每日挑战 · ":"") + lv.name;
+  const grid = $("#bGrid");
+  grid.style.gridTemplateColumns = `repeat(${lv.cols}, 1fr)`;
+  grid.innerHTML = "";
+  lv.characters.forEach(c=>{
+    const st = G.resolved[c.id];
+    const card = document.createElement("button");
+    card.className = "card" + (st==="open"?" res-open":st==="clear"?" res-clear":"");
+    card.dataset.id = c.id;
+    let badge = "";
+    if(st==="open") badge = `<div class="badge ok">✓</div>`;
+    else if(st==="clear") badge = `<div class="badge no">✕</div>`;
+    card.innerHTML = `<div class="avatar">${makeAvatar(c)}</div><div class="name">${c.name}</div>${badge}`;
+    card.addEventListener("click", ()=> openTestimony(c.id));
+    grid.appendChild(card);
+  });
+  updateHUD();
+  updateModeUI();
+}
+
+function updateHUD(){
+  const lv = LEVELS[G.levelIndex];
+  // 爱心
+  let hearts = "";
+  for(let i=0;i<G.maxHearts;i++)
+    hearts += `<span class="h ${i<G.hearts?'':'off'}">♥</span>`;
+  $("#bHearts").innerHTML = hearts;
+  // 进度
+  const total = lv.characters.length;
+  const done = Object.keys(G.resolved).length;
+  $("#bProg").style.width = (done/total*100) + "%";
+  // 剩余伪人
+  const clearedImp = lv.characters.filter(c=>c.isImpostor && G.resolved[c.id]==="clear").length;
+  $("#bImp").textContent = (lv.impostorCount - clearedImp);
+}
+
+function updateModeUI(){
+  const btn = $("#toolMode");
+  btn.classList.toggle("mode-open", G.mode==="open");
+  btn.classList.toggle("mode-clear", G.mode==="clear");
+  $("#modeIco").textContent = G.mode==="open" ? "🚪" : "⛓";
+  $("#modeTxt").textContent = G.mode==="open" ? "开门" : "清除";
+}
+
+/* ----- 证词弹窗 ----- */
+let curCharId = null;
+function openTestimony(id){
+  const lv = LEVELS[G.levelIndex];
+  const c = LogicEngine.findChar(lv, id);
+  if(!c) return;
+  // 已处理的卡牌直接提示
+  if(G.resolved[id]){
+    toast(G.resolved[id]==="open" ? "此人已开门放行" : "此人已被抓走清除");
+    return;
+  }
+  curCharId = id;
+  $("#tAvatar").innerHTML = makeAvatar(c);
+  $("#tName").textContent = c.name;
+  $("#tText").textContent = "“" + c.testimony.text + "”";
+  // 高亮当前模式对应的按钮
+  $("#tOpen").classList.toggle("primary", G.mode==="open");
+  $("#tClear").classList.toggle("primary", G.mode==="clear");
+  $("#maskTestimony").classList.add("active");
+}
+function closeTestimony(){ $("#maskTestimony").classList.remove("active"); curCharId=null; }
+
+/* ----- 执行判定 ----- */
+function applyAction(action){   // action: 'open' | 'clear'
+  if(!curCharId) return;
+  const lv = LEVELS[G.levelIndex];
+  const c = LogicEngine.findChar(lv, curCharId);
+  const isImp = c.isImpostor;
+  let correct;
+  if(action==="open") correct = !isImp;   // 开门放行 → 必须真是好人
+  else                correct =  isImp;    // 抓走清除 → 必须真是伪人
+
+  if(correct){
+    G.resolved[c.id] = (action==="open") ? "open" : "clear";
+    beep(action==="open"?660:520, .12, "triangle");
+    closeTestimony();
+    renderBattle();
+    checkWin();
+  }else{
+    // 误判：扣爱心 + 抖动
+    G.hearts--;
+    beep(160, .25, "sawtooth");
+    const card = document.querySelector(`.card[data-id="${c.id}"]`);
+    if(card){ card.classList.add("flash-bad"); setTimeout(()=>card.classList.remove("flash-bad"), 460); }
+    updateHUD();
+    if(G.hearts<=0){ closeTestimony(); failLevel(); }
+  }
+}
+
+/* ----- 通关 / 失败 ----- */
+function checkWin(){
+  const lv = LEVELS[G.levelIndex];
+  const allGoodOpen = lv.characters.filter(c=>!c.isImpostor).every(c=>G.resolved[c.id]==="open");
+  const allImpClear = lv.characters.filter(c=>c.isImpostor).every(c=>G.resolved[c.id]==="clear");
+  const impMatch = lv.characters.filter(c=>c.isImpostor && G.resolved[c.id]==="clear").length === lv.impostorCount;
+  if(allGoodOpen && allImpClear && impMatch){
+    // 解锁下一关
+    if(!G.isDaily && G.levelIndex+1 >= G.unlocked && G.levelIndex+1 < LEVELS.length){
+      G.unlocked = G.levelIndex+2;   // 解锁到下一关序号
+      Store.set("gt365_unlocked", G.unlocked);
+    }
+    beep(880,.18,"triangle"); setTimeout(()=>beep(1175,.22,"triangle"),140);
+    showResult(true);
+  }
+}
+function failLevel(){
+  beep(120,.5,"sawtooth");
+  showResult(false);
+}
+function showResult(win){
+  const lv = LEVELS[G.levelIndex];
+  const modal = $("#resultModal");
+  modal.className = "paper modal " + (win?"win":"lose");
+  if(win){
+    $("#rTitle").textContent = (G.isDaily?"每日挑战通关！":"第"+lv.id+"夜 · 通关！");
+    const last = G.levelIndex >= LEVELS.length-1;
+    $("#rDesc").textContent = G.isDaily
+      ? "今夜边境安宁，你揪出了所有伪人。"
+      : (last ? "全部夜班结束，边境恢复了平静。" : "所有好人已放行，伪人尽数清除。");
+    $("#rNext").style.display = (G.isDaily || last) ? "none" : "";
+    $("#rNext").textContent = "下 一 夜 ›";
+  }else{
+    $("#rTitle").textContent = "本夜失守…";
+    $("#rDesc").textContent = "爱心耗尽，伪人混入了站内。";
+    $("#rNext").style.display = "none";
+  }
+  $("#maskResult").classList.add("active");
+}
+
+/* ----- 提示 ----- */
+function showHint(){
+  const lv = LEVELS[G.levelIndex];
+  if(G.hintsShown >= lv.hints.length){
+    toast("线索已用尽，相信自己的推理 🕯️");
+    return;
+  }
+  const h = lv.hints[G.hintsShown++];
+  toast(`<span class="hint-tag">线索 ${G.hintsShown}</span>${h}`, 4200);
+}
+
+/* ----- 便签 ----- */
+function openNote(){ $("#notes").value = G.notes; $("#maskNote").classList.add("active"); }
+function saveNote(){ G.notes = $("#notes").value; Store.set("gt365_notes", G.notes); toast("便签已保存"); }
+function closeNote(){ $("#maskNote").classList.remove("active"); }
+
+/* ----- toast ----- */
+let toastTimer=null;
+function toast(html, dur){
+  const t = $("#toast");
+  t.innerHTML = html;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>t.classList.remove("show"), dur||2600);
+}
+
+/* ===================== 事件绑定 ===================== */
+function bind(){
+  $("#btnStart").addEventListener("click", renderHall);
+  $("#btnDaily").addEventListener("click", ()=>{
+    // 每日挑战：按日期选一关（不消耗解锁进度）
+    const day = Math.floor((Date.now()/86400000)) % LEVELS.length;
+    startLevel(day, true);
+  });
+  $("#hallBack").addEventListener("click", renderMenu);
+
+  // 底部工具栏
+  $("#toolHint").addEventListener("click", showHint);
+  $("#toolNote").addEventListener("click", openNote);
+  $("#toolMode").addEventListener("click", ()=>{
+    G.mode = (G.mode==="open") ? "clear" : "open";
+    updateModeUI();
+  });
+
+  // 证词弹窗
+  $("#tOpen").addEventListener("click", ()=>applyAction("open"));
+  $("#tClear").addEventListener("click", ()=>applyAction("clear"));
+  $("#tClose").addEventListener("click", closeTestimony);
+
+  // 结果弹窗
+  $("#rNext").addEventListener("click", ()=>{
+    $("#maskResult").classList.remove("active");
+    startLevel(Math.min(G.levelIndex+1, LEVELS.length-1), false);
+  });
+  $("#rHall").addEventListener("click", ()=>{
+    $("#maskResult").classList.remove("active");
+    renderHall();
+  });
+
+  // 设置
+  $("#btnSettings").addEventListener("click", ()=>$("#maskSettings").classList.add("active"));
+  $("#setClose").addEventListener("click", ()=>$("#maskSettings").classList.remove("active"));
+  $("#swSound").addEventListener("click", e=>{ G.sound=!G.sound; e.currentTarget.classList.toggle("on",G.sound); });
+  $("#swPaper").addEventListener("click", e=>{
+    G.paper=!G.paper;
+    e.currentTarget.classList.toggle("on",G.paper);
+    document.querySelectorAll(".paper").forEach(p=> p.style.filter = G.paper?"":"saturate(1.2) brightness(1.05)");
+  });
+
+  // 便签
+  $("#noteSave").addEventListener("click", saveNote);
+  $("#noteClear").addEventListener("click", ()=>{ $("#notes").value=""; G.notes=""; Store.set("gt365_notes",""); toast("便签已清空"); });
+  $("#noteClose").addEventListener("click", closeNote);
+
+  // 点遮罩空白处关闭（仅便签/设置）
+  $("#maskNote").addEventListener("click", e=>{ if(e.target.id==="maskNote") closeNote(); });
+  $("#maskSettings").addEventListener("click", e=>{ if(e.target.id==="maskSettings") $("#maskSettings").classList.remove("active"); });
+
+  // 键盘快捷：空格切模式，Esc 关弹窗
+  window.addEventListener("keydown", e=>{
+    if(e.key===" "){ e.preventDefault(); G.mode=(G.mode==="open")?"clear":"open"; updateModeUI(); }
+    if(e.key==="Escape"){ closeTestimony(); $("#maskResult").classList.remove("active"); }
+  });
+}
+
+/* ===================== 启动 ===================== */
+bind();
+renderMenu();
+</script>
+</body>
+</html>

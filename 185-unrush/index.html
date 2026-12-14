@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>缓 · 不必秒回</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0c14;}
+  *{-webkit-tap-highlight-color:transparent;}
+  #cv{display:block;width:100vw;height:100vh;touch-action:none;cursor:pointer;}
+  /* 静态暗角：CSS 合成层，避免每帧整屏重绘 */
+  #vig{position:fixed;inset:0;pointer-events:none;
+       background:radial-gradient(120% 100% at 50% 42%,rgba(0,0,0,0) 40%,rgba(0,0,0,.5) 100%);
+       opacity:.55;transition:opacity .9s ease;}
+  /* 终章浮层 */
+  #fin{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+       pointer-events:none;opacity:0;transition:opacity 2.4s ease;text-align:center;padding:0 8vw;}
+  #fin .fin-in{color:#ffe7c4;font:300 clamp(20px,4.6vw,34px)/1.9 "Songti SC","STSong",serif;
+       letter-spacing:.14em;text-shadow:0 0 22px rgba(255,200,140,.45);white-space:pre-line;}
+  /* 开场遮罩 */
+  #mask{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        flex-direction:column;gap:24px;background:radial-gradient(120% 120% at 50% 40%,#10131e,#05060c);
+        transition:opacity .9s ease;z-index:5;}
+  #mask h1{margin:0;color:#f3e6d2;font:300 clamp(28px,7vw,52px)/1.3 "Songti SC","STSong",serif;
+        letter-spacing:.18em;text-shadow:0 0 30px rgba(255,200,150,.35);}
+  #mask p{margin:0;max-width:560px;color:#b9b2a8;font:300 clamp(14px,3.4vw,17px)/2 "Songti SC","STSong",serif;
+        letter-spacing:.06em;padding:0 22px;text-align:center;white-space:pre-line;}
+  #bStart{margin-top:6px;padding:13px 40px;border:1px solid rgba(255,210,160,.45);border-radius:40px;
+        background:rgba(255,200,150,.08);color:#ffe7c4;font:300 16px/1 "Songti SC","STSong",serif;
+        letter-spacing:.28em;cursor:pointer;transition:.35s;}
+  #bStart:hover{background:rgba(255,200,150,.18);}
+  /* 顶部控制：仅「重新开始」，fixed 右上角 */
+  #restart{position:fixed;top:max(14px,env(safe-area-inset-top));right:14px;z-index:4;
+        padding:8px 16px;border:1px solid rgba(255,210,160,.28);border-radius:30px;
+        background:rgba(20,20,30,.35);color:#cdc6ba;font:300 13px/1 "Songti SC","STSong",serif;
+        letter-spacing:.16em;cursor:pointer;backdrop-filter:blur(4px);}
+  #restart:hover{color:#ffe7c4;border-color:rgba(255,210,160,.5);}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="vig"></div>
+<div id="fin"><div class="fin-in"></div></div>
+<div id="mask">
+  <h1>缓 · 不必秒回</h1>
+  <p>消息、@、找你的人，好像都在等。\n可你不必随时都在。\n轻点一下，应一声就好；不点，它们也会自己慢慢飘走。</p>
+  <button id="bStart">轻轻开始</button>
+</div>
+<button id="restart">重新开始</button>
+
+<script>
+(function(){
+'use strict';
+
+/* ---------- 常量 ---------- */
+const PING_MAX   = 9;      // 同时存在的 ping 上限（大量留白）
+const SPAWN_LO  = 3.4;    // ping 生成间隔下限（秒）
+const SPAWN_HI  = 6.2;    // 上限
+const MAX_AGE   = 15;     // 一个 ping 自己安顿（飘走）的最大寿命
+const CALM_HOLD = 0.10;   // 按住「先不理」每秒涨的安心
+const CALM_ACK  = 0.055;  // 应一声涨的安心
+const CALM_PASS = 0.0085; // 看着它们来去、不慌的被动涨安心（每秒）
+const MOTES_MAX = 70;
+const RIP_MAX   = 18;
+const EGG_T     = 16;     // 闲置多少秒触发彩蛋
+const FIN_IDLE  = 3;      // 安心满了、停手多少秒终章
+
+/* ---------- 工具 ---------- */
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function mix(a,b,t){t=clamp(t,0,1);return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
+function rgb(c){return 'rgb('+c[0]+','+c[1]+','+c[2]+')';}
+function rgba(c,a){return 'rgba('+c[0]+','+c[1]+','+c[2]+','+a+')';}
+
+/* ---------- DOM ---------- */
+const cv   = document.getElementById('cv');
+const ctx  = cv.getContext('2d');
+const mask = document.getElementById('mask');
+const bStart = document.getElementById('bStart');
+const fin  = document.getElementById('fin');
+const finIn= fin.querySelector('.fin-in');
+const restart = document.getElementById('restart');
+
+let W=0,H=0,DPR=1;
+let S=null;
+
+/* ---------- 状态 ---------- */
+function freshState(){
+  return {
+    started:false,
+    t0:0,
+    calm:0,
+    fin:{show:false,t:0},
+    finIdle:0,
+    pings:[],
+    motes:[],
+    ripples:[],
+    spawnT:SPAWN_LO,
+    idleT:0,
+    eggT:0,
+    holding:false,
+    downX:0, downY:0, downT:0, moved:0,
+    lastTone:0,
+    ptrX:0, ptrY:0,
+    s:1
+  };
+}
+
+/* ---------- 音频（WebAudio 合成，零依赖） ---------- */
+let AC=null, master=null;
+function initAudio(){
+  if(AC) return;
+  try{
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if(!Ctor) return;
+    AC = new Ctor();
+    master = AC.createGain();
+    master.gain.value = 0.5;
+    master.connect(AC.destination);
+    if(AC.resume) AC.resume();
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,vol,type){
+  if(!AC) return;
+  try{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||'sine'; o.frequency.value=freq;
+    const t=AC.currentTime;
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(vol||0.18,t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+(dur||0.5));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.5)+0.05);
+  }catch(e){}
+}
+function softTone(){
+  const now=performance.now();
+  if(now-S.lastTone<70) return;
+  S.lastTone=now;
+  // 五声音阶里挑一个柔音
+  const sc=[330,392,440,494,587];
+  tone(sc[(Math.random()*sc.length)|0],0.55,0.13,'sine');
+}
+
+/* ---------- 布局（resize 重算一切） ---------- */
+function layout(){
+  DPR=Math.min(2, window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.floor(W*DPR); cv.height=Math.floor(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  S.s = Math.max(0.7, Math.min(W,H)/820);
+}
+
+/* ---------- 元素生成 ---------- */
+function buildArrays(){
+  S.motes=[];
+  for(let i=0;i<MOTES_MAX;i++) S.motes.push({x:Math.random(),y:Math.random(),vx:(Math.random()-0.5)*0.01,vy:(Math.random()-0.5)*0.008,r:0.5+Math.random()*1.4,ph:Math.random()*7});
+}
+function spawnPing(forceSelf){
+  if(S.pings.length>=PING_MAX) return;
+  // 从四边之一进入
+  const edge=(Math.random()*4)|0;
+  let fx,fy;
+  if(edge===0){fx=Math.random();fy=-0.06;}
+  else if(edge===1){fx=1.06;fy=Math.random();}
+  else if(edge===2){fx=Math.random();fy=1.06;}
+  else {fx=-0.06;fy=Math.random();}
+  S.pings.push({
+    fx:fx, fy:fy,
+    urg:0.15,                 // 急迫度（脉冲速度/亮度）
+    age:0,
+    state:'in',               // in / out
+    outT:0,
+    alpha:0,                  // 进场淡入
+    ph:Math.random()*7,
+    self:!!forceSelf,         // 彩蛋：自己安顿
+    warm:0                    // 被应/自安顿后的暖色过渡
+  });
+}
+
+/* ---------- 更新 ---------- */
+function update(dt){
+  if(!S) return;
+  S.t0 += dt;
+
+  // 浮尘漂移
+  for(const m of S.motes){
+    m.x+=m.vx*dt; m.y+=m.vy*dt;
+    if(m.x>1.02)m.x=-0.02; if(m.x<-0.02)m.x=1.02;
+    if(m.y>1.02)m.y=-0.02; if(m.y<-0.02)m.y=1.02;
+  }
+
+  if(!S.started){
+    // 未开场：只让浮尘动，不生成 ping
+    stepRipples(dt);
+    return;
+  }
+
+  // 生成 ping
+  S.spawnT -= dt;
+  if(S.spawnT<=0){
+    spawnPing(false);
+    S.spawnT = SPAWN_LO + Math.random()*(SPAWN_HI-SPAWN_LO);
+  }
+
+  // 按住「先不理」：安心涨得快，ping 自己慢下来
+  if(S.holding){
+    S.calm = Math.min(1, S.calm + CALM_HOLD*dt);
+    for(const p of S.pings){ if(p.state==='in') p.urg = Math.max(0.05, p.urg - 0.6*dt); }
+  } else if(S.pings.length>0){
+    // 看着它们来去、不慌：极慢的被动涨安心
+    S.calm = Math.min(1, S.calm + CALM_PASS*dt);
+  }
+
+  // ping 行为
+  const cx=0.5, cy=0.46;
+  for(let i=S.pings.length-1;i>=0;i--){
+    const p=S.pings[i];
+    p.age += dt;
+    if(p.alpha<1) p.alpha = Math.min(1, p.alpha + dt*1.2);
+
+    if(p.state==='in'){
+      // 缓缓向中心「被注意到的地方」飘，到一定距离后悬停轻晃
+      const dx=cx-p.fx, dy=cy-p.fy;
+      const d=Math.hypot(dx,dy);
+      if(d>0.17){
+        p.fx += dx*0.10*dt;
+        p.fy += dy*0.10*dt;
+      } else {
+        p.fx += Math.cos(S.t0*0.6+p.ph)*0.006*dt;
+        p.fy += Math.sin(S.t0*0.6+p.ph)*0.006*dt;
+      }
+      // 急迫度缓涨（代表「在等」的压力），但有上限
+      p.urg = Math.min(1.4, p.urg + dt*0.05);
+      // 太久没人理，或太急了 → 自己安顿飘走（无惩罚）
+      if(p.age>MAX_AGE || p.urg>1.35){
+        p.state='out'; p.outT=0;
+        if(!S.holding) S.calm = Math.min(1, S.calm + 0.02); // 「放着也行」的一点安心
+      }
+    } else { // out
+      p.outT += dt;
+      p.warm = Math.min(1, p.warm + dt*2);
+      // 飘向最近的边、淡出
+      const ex = (p.fx<0.5)?-0.2:1.2;
+      const ey = (p.fy<0.5)?-0.2:1.2;
+      p.fx += (ex-p.fx)*0.5*dt;
+      p.fy += (ey-p.fy)*0.5*dt;
+      p.alpha = Math.max(0, p.alpha - dt*0.9);
+      if(p.outT>1.6 || p.outT>1.0 && p.alpha<=0.02){
+        S.pings.splice(i,1);
+      }
+    }
+  }
+
+  // 终章：安心满 + 停手一会儿
+  if(S.started && !S.fin.show){
+    if(S.calm>=1){
+      S.finIdle += dt;
+      if(S.finIdle>FIN_IDLE){ S.fin.show=true; S.fin.t=0; showFin(); }
+    } else S.finIdle=0;
+  }
+  if(S.fin.show) S.fin.t += dt;
+
+  // 闲置彩蛋：很久没碰，一个 ping 自己慢慢安顿（演示「等着也没事」）
+  S.idleT += dt;
+  if(S.started && !S.fin.show && S.idleT>EGG_T && S.calm<0.95){
+    S.idleT=0;
+    spawnPing(true);
+    // 让这个 ping 很快自己飘走
+    const last=S.pings[S.pings.length-1];
+    if(last){ last.self=true; last.age=MAX_AGE-2.2; last.urg=1.0; }
+  }
+
+  stepRipples(dt);
+}
+function stepRipples(dt){
+  for(let i=S.ripples.length-1;i>=0;i--){
+    const r=S.ripples[i];
+    r.r += (r.maxR-r.r)*Math.min(1,dt*3);
+    r.life -= dt;
+    if(r.life<=0) S.ripples.splice(i,1);
+  }
+}
+function addRipple(x,y,maxR,col){
+  if(S.ripples.length>=RIP_MAX) S.ripples.shift();
+  S.ripples.push({x:x,y:y,r:4,maxR:maxR,life:1.1,col:col});
+}
+
+/* ---------- 绘制 ---------- */
+function draw(){
+  if(!S) return;
+  const c=S.calm;
+
+  // 背景：冷夜 ↔ 暖静（安心满时更暖）
+  const top=mix([14,17,30],[46,34,32],c);
+  const bot=mix([9,11,20],[20,15,19],c);
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, rgb(top));
+  g.addColorStop(1, rgb(bot));
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,W,H);
+
+  // 浮尘（安心越满越暖越淡）
+  const ma=0.06+0.18*(1-c*0.4);
+  ctx.fillStyle='rgba(255,232,200,1)';
+  for(const m of S.motes){
+    const tw=0.5+0.5*Math.sin(S.t0*1.6+m.ph);
+    ctx.globalAlpha=ma*(0.4+0.6*tw);
+    ctx.beginPath(); ctx.arc(m.x*W, m.y*H, m.r*S.s,0,7); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  // 中心「被注意的地方」：极淡的暖晕，随安心加深
+  if(c>0.01){
+    const gr=(40+120*c)*S.s;
+    const lgrd=ctx.createRadialGradient(W*0.5,H*0.46,0,W*0.5,H*0.46,gr);
+    lgrd.addColorStop(0, rgba([255,214,160],0.16*c));
+    lgrd.addColorStop(1, rgba([255,214,160],0));
+    ctx.fillStyle=lgrd; ctx.beginPath(); ctx.arc(W*0.5,H*0.46,gr,0,7); ctx.fill();
+  }
+
+  // ping
+  for(const p of S.pings){
+    const px=p.fx*W, py=p.fy*H;
+    const cool=[150,180,235], warm=[255,200,140];
+    const col=mix(cool,warm, p.warm);
+    // 脉冲环（急迫度越高越快越大）
+    const freq=0.6 + p.urg*1.3;
+    const pulse=0.5+0.5*Math.sin(S.t0*freq*2 + p.ph);
+    const ringR=(16 + p.urg*22)*S.s;
+    const baseA = (p.state==='out'?0.5:0.35+0.4*p.urg) * p.alpha;
+    ctx.strokeStyle=rgba(col, baseA*(0.35+0.5*pulse));
+    ctx.lineWidth=1.4*S.s;
+    ctx.beginPath(); ctx.arc(px,py, ringR*(0.7+0.3*pulse), 0,7); ctx.stroke();
+    // 光点
+    const coreR=(5+ p.urg*3)*S.s;
+    const grd=ctx.createRadialGradient(px,py,0,px,py,coreR*2.4);
+    grd.addColorStop(0, rgba(col, 0.95*p.alpha));
+    grd.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle=grd; ctx.beginPath(); ctx.arc(px,py,coreR*2.4,0,7); ctx.fill();
+    ctx.fillStyle=rgba(mix(col,[255,255,255],0.4), 0.9*p.alpha);
+    ctx.beginPath(); ctx.arc(px,py,coreR*0.7,0,7); ctx.fill();
+  }
+
+  // 涟漪
+  for(const r of S.ripples){
+    ctx.globalAlpha=clamp(r.life/1.1,0,1);
+    ctx.strokeStyle=r.col;
+    ctx.lineWidth=1.6*S.s;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,7); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+
+  // 按住「先不理」：呼吸圈
+  if(S.holding){
+    const br=28+8*Math.sin(S.t0*2.2);
+    ctx.strokeStyle='rgba(255,215,165,0.5)';
+    ctx.lineWidth=2*S.s;
+    ctx.beginPath(); ctx.arc(S.ptrX,S.ptrY,br*S.s,0,7); ctx.stroke();
+    ctx.fillStyle='rgba(255,225,180,0.85)';
+    ctx.beginPath(); ctx.arc(S.ptrX,S.ptrY,3*S.s,0,7); ctx.fill();
+  }
+
+  // 安心弧：中心一点极淡的进度（不是分数，是「越来越静」的迹象）
+  if(c>0.02 && !S.fin.show){
+    ctx.strokeStyle=rgba([255,220,165],0.4*c);
+    ctx.lineWidth=2*S.s;
+    ctx.beginPath();
+    ctx.arc(W*0.5,H*0.46, 26*S.s, -Math.PI/2, -Math.PI/2 + c*Math.PI*2);
+    ctx.stroke();
+  }
+}
+
+/* ---------- 主循环 ---------- */
+let last=0;
+function frame(ts){
+  if(!last) last=ts;
+  let dt=(ts-last)/1000; last=ts;
+  if(dt>0.05) dt=0.05; if(dt<=0) dt=1/60;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- 交互（pointer 单绑定 + 70ms 防抖） ---------- */
+function pos(e){
+  const r=cv.getBoundingClientRect();
+  const cx=(e.clientX!=null)?e.clientX:0;
+  const cy=(e.clientY!=null)?e.clientY:0;
+  return {x:cx-r.left, y:cy-r.top};
+}
+function hitPing(x,y){
+  for(let i=S.pings.length-1;i>=0;i--){
+    const p=S.pings[i];
+    if(p.state!=='in') continue;
+    const px=p.fx*W, py=p.fy*H;
+    const rr=(40+ p.urg*16)*S.s;
+    if((x-px)*(x-px)+(y-py)*(y-py) < rr*rr) return p;
+  }
+  return null;
+}
+function onDown(e){
+  if(!S||!S.started) return;
+  const p=pos(e);
+  S.idleT=0; S.eggT=0;
+  S.ptrX=p.x; S.ptrY=p.y;
+  S.downX=p.x; S.downY=p.y; S.downT=performance.now(); S.moved=0;
+  // 先判是否点到一个 ping → 应一声
+  const hp=hitPing(p.x,p.y);
+  if(hp){
+    hp.state='out'; hp.outT=0; hp.warm=0;
+    S.calm = Math.min(1, S.calm + CALM_ACK);
+    addRipple(p.x,p.y, 46*S.s, 'rgba(255,210,160,0.6)');
+    softTone();
+    S.holding=false;
+  } else {
+    S.holding=true; // 点空处＝先不理，陪自己待会儿
+  }
+  if(e.cancelable) e.preventDefault();
+}
+function onMove(e){
+  if(!S||!S.started) return;
+  const p=pos(e);
+  S.moved += Math.abs(p.x-S.downX)+Math.abs(p.y-S.downY);
+  S.downX=p.x; S.downY=p.y;
+  if(S.holding){ S.ptrX=p.x; S.ptrY=p.y; }
+  if(e.cancelable) e.preventDefault();
+}
+function onUp(e){
+  if(!S) return;
+  if(S.holding){
+    const dur=performance.now()-S.downT;
+    // 轻点空处：只是停了一下，给个极淡涟漪，无惩罚
+    if(S.moved<8 && dur<320){
+      addRipple(S.ptrX,S.ptrY, 30*S.s, 'rgba(200,210,235,0.5)');
+    }
+    S.holding=false;
+  }
+  S.idleT=0;
+}
+cv.addEventListener('pointerdown',onDown,{passive:false});
+window.addEventListener('pointermove',onMove,{passive:false});
+window.addEventListener('pointerup',onUp,{passive:false});
+window.addEventListener('pointercancel',onUp);
+
+/* ---------- 流程 ---------- */
+function startGame(){
+  if(S.started) return;
+  S.started=true;
+  initAudio();
+}
+function showFin(){
+  finIn.innerHTML='你不必随时都在。\n慢一点回，天也不会塌。';
+  fin.style.opacity='1';
+}
+function hideFin(){
+  fin.style.transition='none';
+  fin.style.opacity='0';
+  void fin.offsetWidth;        // 强制回流，瞬间清零
+  fin.style.transition='';
+}
+function reset(){
+  const ns=freshState();
+  ns.started=true;
+  S=ns;
+  layout(); buildArrays(); hideFin();
+}
+
+bStart.addEventListener('click',()=>{
+  mask.style.opacity='0';
+  mask.style.pointerEvents='none';   // 淡出同时立即放开点击
+  startGame();
+});
+restart.addEventListener('click',()=>{ reset(); });
+
+window.addEventListener('resize',()=>{ if(S) layout(); });
+
+/* ---------- 启动 ---------- */
+S=freshState();
+layout();
+buildArrays();
+requestAnimationFrame(frame);
+
+/* ---------- 测试探针（无头冒烟用） ---------- */
+if(typeof globalThis!=='undefined'){
+  globalThis.__G={ get S(){return S;} };
+  globalThis.__api={
+    start:startGame, update, draw, reset, layout,
+    onDown, onMove, onUp, spawnPing, hitPing, addRipple
+  };
+}
+
+})();
+</script>
+</body>
+</html>

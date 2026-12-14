@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>花信 · 一时一开</title>
+<style>
+  :root{
+    --paper:#f3ead4; --paper2:#ead9bd; --ink:#5b4a3a; --ink2:#8a7558;
+    --c0:#c4553b; --c1:#4f9d92; --c2:#c79ab2;
+    --hi:#e8a23c;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color:var(--ink); user-select:none; -webkit-user-select:none; touch-action:none;}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column;}
+  #stageWrap{position:relative;flex:1;overflow:hidden;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+
+  /* HUD */
+  #hud{position:absolute;top:0;left:0;right:0;padding:max(10px,env(safe-area-inset-top)) 14px 8px;
+    display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;
+    font-variant-numeric:tabular-nums;}
+  .hudBox{background:rgba(255,250,238,.62);border:1px solid rgba(91,74,58,.14);
+    border-radius:14px;padding:7px 12px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+  .hudLbl{font-size:11px;color:var(--ink2);letter-spacing:1px;}
+  .hudVal{font-size:22px;font-weight:700;line-height:1.05;}
+  #combo{text-align:center;transition:transform .12s ease;}
+  #combo .hudVal{color:var(--hi);}
+  #combo.bump{transform:scale(1.16);}
+
+  /* balance meter */
+  #bal{position:absolute;left:14px;bottom:max(12px,env(safe-area-inset-bottom));
+    display:flex;gap:8px;align-items:flex-end;pointer-events:none;}
+  .balCol{display:flex;flex-direction:column;align-items:center;gap:3px;}
+  .balBar{width:14px;height:54px;border-radius:8px;background:rgba(91,74,58,.12);
+    position:relative;overflow:hidden;border:1px solid rgba(91,74,58,.12);}
+  .balFill{position:absolute;bottom:0;left:0;right:0;border-radius:8px;transition:height .35s cubic-bezier(.2,.8,.2,1);}
+  .balCol.low .balBar{box-shadow:0 0 0 2px var(--hi);}
+  .balCol .nm{font-size:10px;color:var(--ink2);}
+
+  #season{position:absolute;right:14px;bottom:max(12px,env(safe-area-inset-bottom));
+    pointer-events:none;text-align:right;}
+  #seasonBar{width:120px;height:6px;border-radius:4px;background:rgba(91,74,58,.15);overflow:hidden;margin-top:4px;}
+  #seasonFill{height:100%;width:0;background:linear-gradient(90deg,var(--c2),var(--hi));border-radius:4px;}
+
+  /* overlays */
+  .screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    text-align:center;padding:24px;background:rgba(243,234,212,.86);backdrop-filter:blur(3px);
+    -webkit-backdrop-filter:blur(3px);z-index:5;}
+  .screen.hidden{display:none;}
+  .gameTitle{font-size:34px;font-weight:800;letter-spacing:4px;margin:0 0 4px;}
+  .sub{font-size:14px;color:var(--ink2);letter-spacing:1px;margin:0 0 22px;line-height:1.7;max-width:430px;}
+  .btn{pointer-events:auto;cursor:pointer;border:none;border-radius:30px;padding:14px 38px;font-size:18px;
+    font-weight:700;color:#fff7ea;background:linear-gradient(135deg,var(--c0),var(--hi));
+    box-shadow:0 6px 18px rgba(196,85,59,.32);letter-spacing:2px;transition:transform .12s ease;}
+  .btn:active{transform:scale(.95);}
+  .btn.ghost{background:transparent;color:var(--ink);border:1.5px solid rgba(91,74,58,.3);box-shadow:none;font-weight:600;font-size:15px;padding:10px 26px;margin-top:14px;}
+  .tip{margin-top:18px;font-size:12px;color:var(--ink2);line-height:1.8;max-width:420px;}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 26px;margin:6px 0 8px;max-width:340px;}
+  .stat{display:flex;flex-direction:column;align-items:center;}
+  .stat .v{font-size:26px;font-weight:800;color:var(--ink);}
+  .stat .k{font-size:11px;color:var(--ink2);letter-spacing:1px;margin-top:2px;}
+  #endGrade{font-size:40px;font-weight:900;letter-spacing:2px;margin:2px 0 10px;}
+  .best{font-size:13px;color:var(--ink2);margin-top:6px;}
+  #pauseBtn{position:absolute;top:max(10px,env(safe-area-inset-top));right:14px;pointer-events:auto;
+    width:38px;height:38px;border-radius:50%;border:1px solid rgba(91,74,58,.18);background:rgba(255,250,238,.62);
+    color:var(--ink);font-size:16px;display:none;align-items:center;justify-content:center;cursor:pointer;z-index:4;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stageWrap">
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div class="hudBox"><div class="hudLbl">评分</div><div class="hudVal" id="scoreV">0</div></div>
+      <div class="hudBox" id="combo"><div class="hudLbl">连击</div><div class="hudVal" id="comboV">0</div></div>
+      <div class="hudBox"><div class="hudLbl">最佳</div><div class="hudVal" id="bestV">0</div></div>
+    </div>
+
+    <div id="bal">
+      <div class="balCol" data-c="0"><div class="balBar"><div class="balFill" style="background:var(--c0)"></div></div><div class="nm">朱</div></div>
+      <div class="balCol" data-c="1"><div class="balBar"><div class="balFill" style="background:var(--c1)"></div></div><div class="nm">碧</div></div>
+      <div class="balCol" data-c="2"><div class="balBar"><div class="balFill" style="background:var(--c2)"></div></div><div class="nm">藕</div></div>
+    </div>
+
+    <div id="season">
+      <div class="hudLbl">花期</div>
+      <div id="seasonBar"><div id="seasonFill"></div></div>
+    </div>
+
+    <div id="pauseBtn">❚❚</div>
+
+    <!-- Start -->
+    <div class="screen" id="startScreen">
+      <h1 class="gameTitle">花信 · 一时一开</h1>
+      <p class="sub">花瓣随节拍飘落，在「绽放圈」亮起的刹那轻点，<br>它便绽放成花，沿黄金角排成一片花田。<br>不罚分，不焦心——错过就等下一瓣。</p>
+      <button class="btn" id="startBtn">开 始 一 季</button>
+      <p class="tip">点击 / 触屏 / 空格 ＝ 让花瓣绽放<br>三种花色轮流偏少时绽放，可得「传粉平衡」加成<br>本季 80 秒，看你能开成多大的花田</p>
+    </div>
+
+    <!-- End -->
+    <div class="screen hidden" id="endScreen">
+      <div id="endGrade">花田初成</div>
+      <div class="stats">
+        <div class="stat"><div class="v" id="eBloom">0</div><div class="k">绽放数</div></div>
+        <div class="stat"><div class="v" id="eCombo">0</div><div class="k">最高连击</div></div>
+        <div class="stat"><div class="v" id="eScore">0</div><div class="k">评分</div></div>
+        <div class="stat"><div class="v" id="eBal">0%</div><div class="k">平衡度</div></div>
+      </div>
+      <div class="best" id="eBest"></div>
+      <button class="btn" id="againBtn">再 开 一 季</button>
+      <button class="btn ghost" id="menuBtn">回到首页</button>
+    </div>
+
+    <!-- Pause -->
+    <div class="screen hidden" id="pauseScreen">
+      <h1 class="gameTitle" style="font-size:26px;">小憩片刻</h1>
+      <p class="sub">风会替你停一停。</p>
+      <button class="btn" id="resumeBtn">继 续</button>
+      <button class="btn ghost" id="endNowBtn">结束本季</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+// ---------- canvas / dpr ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){
+  const r = cv.parentElement.getBoundingClientRect();
+  W = r.width; H = r.height;
+  DPR = Math.min(window.devicePixelRatio||1, 2.6);
+  cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  layout();
+}
+let ringX=0, ringY=0, ringR=0, topY=0, fieldScale=14;
+function layout(){
+  ringX = W/2;
+  ringY = H*0.60;
+  ringR = Math.max(26, Math.min(W,H)*0.08);
+  topY = -20;
+  fieldScale = Math.max(11, Math.min(W,H)*0.020);
+}
+window.addEventListener('resize', resize);
+
+// ---------- colors ----------
+const COLORS = ['#c4553b','#4f9d92','#c79ab2'];
+const COLORS_SOFT = ['#e08a73','#86c3ba','#ddbdd0'];
+
+// ---------- audio (pentatonic pluck) ----------
+let AC=null, masterGain=null;
+const PENTA = [0,2,4,7,9]; // semitone offsets
+function freq(semi){ return 220*Math.pow(2, semi/12); }
+function ensureAudio(){
+  if(AC) return;
+  try{
+    AC = new (window.AudioContext||window.webkitAudioContext)();
+    masterGain = AC.createGain(); masterGain.gain.value=0.5; masterGain.connect(AC.destination);
+  }catch(e){ AC=null; }
+}
+function pluck(color, quality){
+  if(!AC) return;
+  const t = AC.currentTime;
+  const base = [0,3,7][color]; // each color its own tonal center
+  let semi = PENTA[Math.min(PENTA.length-1, quality)] + base; // quality 0..4 -> higher
+  if(quality>=3) semi += 12;
+  const o = AC.createOscillator(); const g = AC.createGain();
+  o.type='triangle'; o.frequency.value = freq(semi);
+  const o2 = AC.createOscillator(); const g2 = AC.createGain();
+  o2.type='sine'; o2.frequency.value = freq(semi)*2.005;
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.34,t+0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.5);
+  g2.gain.setValueAtTime(0.0001,t); g2.gain.exponentialRampToValueAtTime(0.12,t+0.01);
+  g2.gain.exponentialRampToValueAtTime(0.0001,t+0.3);
+  o.connect(g); o2.connect(g2); g.connect(masterGain); g2.connect(masterGain);
+  o.start(t); o2.start(t); o.stop(t+0.55); o2.stop(t+0.35);
+}
+function softChime(){
+  if(!AC) return; const t=AC.currentTime;
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(freq(12),t); o.frequency.linearRampToValueAtTime(freq(19),t+0.4);
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.18,t+0.05); g.gain.exponentialRampToValueAtTime(0.0001,t+0.9);
+  o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+1.0);
+}
+
+// ---------- state ----------
+const SEASON_LEN = 80;       // seconds
+const LEAD = 1.9;            // seconds a petal is visible before its beat
+const HIT_WINDOW = 0.24;     // max timing error to count as a hit
+const PERFECT = 0.065, GOOD = 0.135;
+const GOLDEN = 2.399963;     // golden angle (rad)
+let state = null;
+let best = 0;
+try{ best = parseInt(localStorage.getItem('bloomtime_best')||'0',10)||0; }catch(e){}
+
+function newState(){
+  return {
+    running:false, paused:false, ended:false,
+    songTime:0, season:0,
+    bpm:82, beatInterval:60/82,
+    nextBeat: 2.2,            // first petal beat time
+    petals:[], particles:[], bgPetals:[],
+    blooms:[], bloomIdx:0,
+    score:0, combo:0, maxCombo:0,
+    counts:[0,0,0], totalBloom:0,
+    beatPulse:0, lastBeatMark:-1,
+    hitWindow:[],             // rolling hit-rate for adaptive tempo
+    flash:0, flashColor:'#fff',
+    shake:0,
+  };
+}
+
+// ---------- background drifting petals (ambient) ----------
+function makeBgPetals(){
+  state.bgPetals = [];
+  const n = 14;
+  for(let i=0;i<n;i++){
+    state.bgPetals.push({
+      x:Math.random()*W, y:Math.random()*H,
+      vy:8+Math.random()*14, vx:(Math.random()-0.5)*6,
+      r:4+Math.random()*5, rot:Math.random()*6.28, sw:Math.random()*0.02+0.005,
+      col:COLORS_SOFT[(Math.random()*3)|0], a:0.18+Math.random()*0.18
+    });
+  }
+}
+
+// ---------- spawning ----------
+function schedulePetals(){
+  // pre-spawn beats that are within LEAD+margin of now
+  while(state.nextBeat - state.songTime < LEAD + 0.1){
+    const beat = state.nextBeat;
+    const color = (Math.random()*3)|0;
+    state.petals.push({
+      beatTime:beat, spawnTime:beat-LEAD, color,
+      bloomed:false, missed:false, fade:1, y:topY, wob:Math.random()*6.28
+    });
+    // adaptive tempo decision made per beat
+    const interval = 60/state.bpm;
+    state.nextBeat += interval;
+  }
+}
+
+// ---------- input ----------
+function onTap(){
+  if(!state || !state.running || state.paused || state.ended) return;
+  let best=null, bestErr=1e9;
+  for(const p of state.petals){
+    if(p.bloomed||p.missed) continue;
+    const err = Math.abs(state.songTime - p.beatTime);
+    if(err<bestErr){ bestErr=err; best=p; }
+  }
+  if(best && bestErr<=HIT_WINDOW){
+    bloom(best, bestErr);
+  } else {
+    // gentle empty tap: tiny ripple, no penalty
+    spawnRipple(ringX, ringY, '#ffffff', 0.4);
+  }
+}
+cv.addEventListener('pointerdown', function(e){ e.preventDefault(); onTap(); });
+window.addEventListener('keydown', function(e){
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='Enter'){ e.preventDefault(); onTap(); }
+});
+
+// ---------- bloom ----------
+function bloom(p, err){
+  p.bloomed=true; p.fade=1;
+  let quality; // 0 ok,1 good,2 perfect-ish... map to rating
+  let rating, pts, sizeMul;
+  if(err<=PERFECT){ rating=2; pts=100; sizeMul=1.25; }
+  else if(err<=GOOD){ rating=1; pts=60; sizeMul=1.0; }
+  else { rating=0; pts=30; sizeMul=0.78; }
+
+  // combo
+  if(rating>=1){ state.combo++; } else { state.combo=0; }
+  if(state.combo>state.maxCombo) state.maxCombo=state.combo;
+  const mult = 1 + Math.min(state.combo,30)*0.06;
+  pts = Math.round(pts*mult);
+
+  // balance: blooming the currently-scarce color gives bonus + "传粉平衡"
+  const before = state.counts.slice();
+  const minC = before.indexOf(Math.min.apply(null,before));
+  let balBonus=0;
+  if(p.color===minC && state.totalBloom>0){ balBonus=55; }
+  state.counts[p.color]++; state.totalBloom++;
+
+  state.score += pts + balBonus;
+
+  // place on golden-angle spiral (phyllotaxis) around ring
+  const ang = state.bloomIdx*GOLDEN;
+  const rad = fieldScale*Math.sqrt(state.bloomIdx+1);
+  state.bloomIdx++;
+  const bx = ringX + Math.cos(ang)*rad;
+  const by = ringY + Math.sin(ang)*rad*0.92;
+  state.blooms.push({
+    x:bx, y:by, color:p.color, r:ringR*0.42*sizeMul,
+    grow:0, born:state.songTime, rating, bal:balBonus>0
+  });
+
+  // particles
+  const n = 6+rating*4;
+  for(let i=0;i<n;i++){
+    const a=Math.random()*6.28, sp=40+Math.random()*90*(0.5+rating*0.3);
+    state.particles.push({x:bx,y:by,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-20,
+      life:0.5+Math.random()*0.4, t:0, col:COLORS[p.color], r:2+Math.random()*2.5});
+  }
+  spawnRipple(bx,by,COLORS[p.color],1);
+  if(balBonus>0){ spawnRipple(bx,by,'#e8a23c',1.4); state.flash=0.5; state.flashColor='#e8a23c'; }
+
+  // audio
+  pluck(p.color, rating===2?4:(rating===1?3:2));
+  if(state.combo>0 && state.combo%10===0) softChime();
+
+  // combo bump UI
+  const cb=document.getElementById('combo'); cb.classList.add('bump');
+  setTimeout(()=>cb.classList.remove('bump'),120);
+}
+
+function spawnRipple(x,y,col,strength){
+  state.particles.push({ripple:true,x,y,t:0,life:0.5,col,strength:strength*40});
+}
+
+// ---------- update ----------
+let lastT=0;
+function update(dt){
+  if(!state.running || state.paused || state.ended) return;
+  state.songTime += dt;
+  state.season += dt;
+  if(state.beatPulse>0) state.beatPulse=Math.max(0,state.beatPulse-dt*2.5);
+  if(state.flash>0) state.flash=Math.max(0,state.flash-dt*1.6);
+  if(state.shake>0) state.shake=Math.max(0,state.shake-dt*3);
+
+  // beat pulse marker
+  const beatMark = Math.floor(state.songTime/state.beatInterval);
+  if(beatMark!==state.lastBeatMark){
+    state.lastBeatMark=beatMark; state.beatPulse=1;
+  }
+
+  schedulePetals();
+
+  // move petals
+  for(const p of state.petals){
+    const prog = (state.songTime - p.spawnTime)/LEAD;
+    p.y = topY + prog*(ringY-topY);
+    p.wob += dt*2;
+    if(!p.bloomed && !p.missed && prog>1.04){
+      p.missed=true; p.fade=1; state.combo=0;
+    }
+    if(p.bloomed||p.missed){
+      p.fade -= dt*(p.bloomed?2.2:1.4);
+    }
+  }
+  // cull
+  state.petals = state.petals.filter(p=>!(p.fade<=0 && (p.bloomed||p.missed)) && p.y<H+60);
+
+  // particles
+  for(const q of state.particles){
+    q.t+=dt;
+    if(q.ripple) continue;
+    q.x+=q.vx*dt; q.y+=q.vy*dt; q.vy+=140*dt; q.vx*=0.98;
+  }
+  state.particles = state.particles.filter(q=>q.t<q.life);
+
+  // bg petals
+  for(const b of state.bgPetals){
+    b.y+=b.vy*dt; b.x+=b.vx*dt + Math.sin(b.y*b.sw)*0.3; b.rot+=dt*0.4;
+    if(b.y>H+10){ b.y=-10; b.x=Math.random()*W; }
+  }
+
+  // blooms grow in
+  for(const b of state.blooms){ if(b.grow<1) b.grow=Math.min(1,b.grow+dt*3); }
+
+  // end
+  if(state.season>=SEASON_LEN){ endSeason(); }
+}
+
+// ---------- render ----------
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // paper background gradient
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#f6efdc'); g.addColorStop(1,'#ecdcbe');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // faint ink wash vignette
+  const vg=ctx.createRadialGradient(W/2,H*0.42,Math.min(W,H)*0.2,W/2,H*0.5,Math.max(W,H)*0.75);
+  vg.addColorStop(0,'rgba(255,250,235,0)'); vg.addColorStop(1,'rgba(120,95,60,0.10)');
+  ctx.fillStyle=vg; ctx.fillRect(0,0,W,H);
+
+  let sx=0,sy=0;
+  if(state && state.shake>0){ sx=(Math.random()-0.5)*state.shake*6; sy=(Math.random()-0.5)*state.shake*6; }
+  ctx.save(); ctx.translate(sx,sy);
+
+  // bg ambient petals
+  if(state) for(const b of state.bgPetals){ drawPetalShape(b.x,b.y,b.r,b.rot,b.col,b.a); }
+
+  if(state && state.running && !state.ended){
+    // guide stream line
+    ctx.strokeStyle='rgba(91,74,58,0.10)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(ringX, topY); ctx.lineTo(ringX, ringY); ctx.stroke();
+
+    // blooms (the garden / mandala)
+    for(const b of state.blooms) drawBloom(b);
+
+    // target ring with beat pulse
+    const pulse = 1 + state.beatPulse*0.18;
+    ctx.strokeStyle='rgba(196,85,59,0.55)'; ctx.lineWidth=2.5;
+    ctx.beginPath(); ctx.arc(ringX,ringY,ringR*pulse,0,6.2832); ctx.stroke();
+    ctx.strokeStyle='rgba(232,162,60,0.5)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.arc(ringX,ringY,ringR*pulse*0.62,0,6.2832); ctx.stroke();
+    // center dot
+    ctx.fillStyle='rgba(91,74,58,0.35)';
+    ctx.beginPath(); ctx.arc(ringX,ringY,3,0,6.2832); ctx.fill();
+
+    // falling petals
+    for(const p of state.petals){
+      if(p.bloomed||p.missed){
+        if(p.fade>0){ ctx.globalAlpha=p.fade*0.5; drawPetal(p); ctx.globalAlpha=1; }
+        continue;
+      }
+      const proximity = 1 - Math.min(1, Math.abs(state.songTime-p.beatTime)/LEAD);
+      drawPetal(p, proximity);
+    }
+  } else if(state && state.ended){
+    for(const b of state.blooms) drawBloom(b);
+    // final ring faint
+    ctx.strokeStyle='rgba(196,85,59,0.35)'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(ringX,ringY,ringR,0,6.2832); ctx.stroke();
+  }
+
+  // particles
+  if(state) for(const q of state.particles){
+    if(q.ripple){
+      const k=q.t/q.life;
+      ctx.globalAlpha=(1-k)*0.7; ctx.strokeStyle=q.col; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.arc(q.x,q.y,k*q.strength,0,6.2832); ctx.stroke();
+      ctx.globalAlpha=1;
+    } else {
+      ctx.globalAlpha=1-q.t/q.life; ctx.fillStyle=q.col;
+      ctx.beginPath(); ctx.arc(q.x,q.y,q.r,0,6.2832); ctx.fill(); ctx.globalAlpha=1;
+    }
+  }
+
+  ctx.restore();
+
+  // balance flash overlay
+  if(state && state.flash>0){
+    ctx.fillStyle=state.flashColor; ctx.globalAlpha=state.flash*0.10;
+    ctx.fillRect(0,0,W,H); ctx.globalAlpha=1;
+  }
+}
+
+function drawPetal(p, proximity){
+  const c = COLORS[p.color];
+  const wob = Math.sin(p.wob)*4;
+  const x = ringX + wob;
+  const y = p.y;
+  const r = ringR*0.34;
+  // glow when close to beat
+  if(proximity!==undefined && proximity>0.7){
+    ctx.save();
+    ctx.globalAlpha=(proximity-0.7)/0.3*0.5;
+    ctx.fillStyle=c; ctx.beginPath(); ctx.arc(x,y,r*1.8,0,6.2832); ctx.fill();
+    ctx.restore();
+  }
+  drawPetalShape(x,y,r,p.wob,c,0.96);
+}
+function drawPetalShape(x,y,r,rot,col,alpha){
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(x,y); ctx.rotate(rot);
+  ctx.fillStyle=col;
+  ctx.beginPath();
+  ctx.ellipse(0,0,r,r*0.55,0,0,6.2832); ctx.fill();
+  ctx.restore(); ctx.globalAlpha=1;
+}
+function drawBloom(b){
+  const r=b.r*b.grow;
+  if(r<0.5) return;
+  const petals=6;
+  ctx.save(); ctx.translate(b.x,b.y);
+  // outer petals
+  ctx.fillStyle=COLORS[b.color];
+  for(let i=0;i<petals;i++){
+    const a=i/petals*6.2832 + (b.born*0.2);
+    ctx.save(); ctx.rotate(a);
+    ctx.beginPath(); ctx.ellipse(0,-r*0.62,r*0.42,r*0.78,0,0,6.2832); ctx.fill();
+    ctx.restore();
+  }
+  // center
+  ctx.fillStyle= b.bal ? '#e8a23c' : '#f3e3a8';
+  ctx.beginPath(); ctx.arc(0,0,r*0.5,0,6.2832); ctx.fill();
+  // balance sparkle ring
+  if(b.bal){
+    ctx.strokeStyle='rgba(232,162,60,0.7)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.arc(0,0,r*1.05,0,6.2832); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------- HUD ----------
+function updateHUD(){
+  if(!state) return;
+  document.getElementById('scoreV').textContent = state.score;
+  document.getElementById('comboV').textContent = state.combo;
+  document.getElementById('bestV').textContent = Math.max(best, state.score);
+  const maxc=Math.max(1,Math.max.apply(null,state.counts));
+  const cols=document.querySelectorAll('#bal .balCol');
+  const minC=state.counts.indexOf(Math.min.apply(null,state.counts));
+  cols.forEach((col,i)=>{
+    const fill=col.querySelector('.balFill');
+    fill.style.height=(state.counts[i]/maxc*100)+'%';
+    col.classList.toggle('low', i===minC && state.totalBloom>0);
+  });
+  document.getElementById('seasonFill').style.width = Math.min(100,state.season/SEASON_LEN*100)+'%';
+}
+
+// ---------- loop ----------
+function frame(t){
+  if(!lastT) lastT=t;
+  let dt=(t-lastT)/1000; lastT=t;
+  if(dt>0.05) dt=0.05; // clamp
+  update(dt);
+  draw();
+  updateHUD();
+  requestAnimationFrame(frame);
+}
+
+// ---------- flow ----------
+function startGame(){
+  ensureAudio(); if(AC && AC.state==='suspended') AC.resume();
+  state = newState();
+  makeBgPetals();
+  state.running=true;
+  document.getElementById('startScreen').classList.add('hidden');
+  document.getElementById('endScreen').classList.add('hidden');
+  document.getElementById('pauseScreen').classList.add('hidden');
+  document.getElementById('pauseBtn').style.display='flex';
+  updateHUD();
+}
+function endSeason(){
+  state.ended=true; state.running=false;
+  document.getElementById('pauseBtn').style.display='none';
+  // stats
+  let imbalance=0;
+  if(state.totalBloom>0){
+    const maxc=Math.max.apply(null,state.counts), minc=Math.min.apply(null,state.counts);
+    imbalance = (maxc-minc)/maxc; // 0 balanced .. 1 worst
+  }
+  const balPct = Math.round((1-imbalance)*100);
+  document.getElementById('eBloom').textContent=state.totalBloom;
+  document.getElementById('eCombo').textContent=state.maxCombo;
+  document.getElementById('eScore').textContent=state.score;
+  document.getElementById('eBal').textContent=balPct+'%';
+  let grade='花田初成';
+  if(state.score>=4000) grade='满园芬芳';
+  else if(state.score>=2500) grade='繁花渐盛';
+  else if(state.score>=1200) grade='花信可期';
+  document.getElementById('endGrade').textContent=grade;
+  if(state.score>best){ best=state.score; try{localStorage.setItem('bloomtime_best',String(best));}catch(e){} }
+  document.getElementById('eBest').textContent='历史最佳：'+best+(state.score>=best?'　·　本季刷新！':'');
+  document.getElementById('endScreen').classList.remove('hidden');
+}
+function pauseGame(){
+  if(!state||!state.running) return;
+  state.paused=true; document.getElementById('pauseScreen').classList.remove('hidden');
+}
+function resumeGame(){
+  if(!state) return; state.paused=false;
+  document.getElementById('pauseScreen').classList.add('hidden');
+}
+
+document.getElementById('startBtn').addEventListener('click',startGame);
+document.getElementById('againBtn').addEventListener('click',startGame);
+document.getElementById('menuBtn').addEventListener('click',()=>{
+  document.getElementById('endScreen').classList.add('hidden');
+  document.getElementById('startScreen').classList.remove('hidden');
+});
+document.getElementById('pauseBtn').addEventListener('click',pauseGame);
+document.getElementById('resumeBtn').addEventListener('click',resumeGame);
+document.getElementById('endNowBtn').addEventListener('click',()=>{
+  document.getElementById('pauseScreen').classList.add('hidden');
+  if(state) endSeason();
+});
+
+// init
+resize();
+state = newState();
+makeBgPetals();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

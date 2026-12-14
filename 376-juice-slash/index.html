@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>粹果快斩 · Juice Slash</title>
+<style>
+  :root{
+    --glass: rgba(20,16,40,0.42);
+    --glass-edge: rgba(180,200,255,0.28);
+    --cyan: #6ff0ff;
+    --gold: #ffd24d;
+    --pink: #ff5d8f;
+    --txt: #eef1ff;
+  }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#07061a; }
+  body{
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--txt); -webkit-user-select:none; user-select:none;
+    -webkit-tap-highlight-color:transparent; touch-action:none;
+  }
+  #stage{ position:fixed; inset:0; }
+  canvas{ position:fixed; inset:0; display:block; touch-action:none; }
+
+  /* ---------- HUD ---------- */
+  .hud{ position:fixed; inset:0; pointer-events:none; z-index:5; }
+  .glass{
+    background:var(--glass);
+    border:1px solid var(--glass-edge);
+    border-radius:16px;
+    backdrop-filter:blur(7px) saturate(140%);
+    -webkit-backdrop-filter:blur(7px) saturate(140%);
+    box-shadow:0 4px 22px rgba(0,0,0,0.28), inset 0 1px 0 rgba(255,255,255,0.10);
+  }
+  #scoreBox{ position:absolute; top:14px; left:14px; padding:10px 16px; min-width:128px; }
+  #score{ font-size:30px; font-weight:800; letter-spacing:0.5px;
+    background:linear-gradient(180deg,#fff,#bfe9ff); -webkit-background-clip:text; background-clip:text; color:transparent;
+    text-shadow:0 0 16px rgba(120,220,255,0.35); line-height:1.05; }
+  #best{ font-size:12px; opacity:0.66; margin-top:3px; letter-spacing:0.5px; }
+
+  #comboBox{ position:absolute; top:14px; left:50%; transform:translateX(-50%);
+    padding:8px 18px; text-align:center; min-width:130px; transition:opacity .25s; opacity:0; }
+  #comboMult{ font-size:24px; font-weight:800; color:var(--gold);
+    text-shadow:0 0 18px rgba(255,200,80,0.5); }
+  #comboChain{ font-size:11px; opacity:0.7; letter-spacing:1px; }
+  #frenzyWrap{ position:absolute; top:96px; left:50%; transform:translateX(-50%);
+    width:min(62vw,360px); height:8px; border-radius:8px; overflow:hidden;
+    background:rgba(255,255,255,0.10); border:1px solid var(--glass-edge); }
+  #frenzyBar{ height:100%; width:0%;
+    background:linear-gradient(90deg,#6ff0ff,#ffd24d); transition:width .12s linear; }
+  #frenzyLabel{ position:absolute; top:108px; left:50%; transform:translateX(-50%);
+    font-size:10px; letter-spacing:2px; opacity:0; color:var(--gold); transition:opacity .2s; }
+
+  #rightTop{ position:absolute; top:14px; right:14px; display:flex; gap:10px; align-items:flex-start; pointer-events:auto; }
+  #hearts{ display:flex; gap:6px; padding:9px 12px; }
+  .heart{ width:20px; height:20px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, #ff9ab0, #ff3d6e);
+    box-shadow:0 0 10px rgba(255,80,120,0.6); transition:transform .18s, opacity .18s; }
+  .heart.lost{ background:rgba(255,255,255,0.08); box-shadow:none; opacity:0.4; transform:scale(0.82); }
+  .iconbtn{ width:42px; height:42px; display:flex; align-items:center; justify-content:center;
+    font-size:18px; cursor:pointer; color:var(--txt); }
+  .iconbtn:active{ transform:scale(0.92); }
+
+  #toast{ position:absolute; top:38%; left:50%; transform:translate(-50%,-50%);
+    font-size:34px; font-weight:900; color:#fff; opacity:0; pointer-events:none;
+    text-shadow:0 0 24px rgba(255,210,77,0.6); white-space:nowrap; }
+
+  /* ---------- Overlays ---------- */
+  .overlay{ position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(120% 120% at 50% 30%, rgba(20,12,48,0.55), rgba(5,4,20,0.86));
+    backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); }
+  .panel{ width:min(88vw,420px); padding:28px 26px; text-align:center; }
+  .title{ font-size:34px; font-weight:900; letter-spacing:1px;
+    background:linear-gradient(90deg,#6ff0ff,#ff5d8f,#ffd24d); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .subtitle{ font-size:13px; opacity:0.7; margin-top:6px; letter-spacing:1px; }
+  .howto{ font-size:13px; line-height:1.9; opacity:0.82; margin:18px 4px; text-align:left; }
+  .howto b{ color:var(--cyan); font-weight:700; }
+  .gallery{ display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin:14px 0 4px; }
+  .gchip{ width:30px; height:30px; border-radius:50%; opacity:0.22; position:relative;
+    border:1px solid rgba(255,255,255,0.18); }
+  .gchip.on{ opacity:1; box-shadow:0 0 10px currentColor; }
+  .btn{ margin-top:18px; display:inline-block; padding:13px 40px; border-radius:30px; cursor:pointer;
+    font-size:17px; font-weight:800; letter-spacing:1px; color:#0a0820; pointer-events:auto;
+    background:linear-gradient(90deg,#6ff0ff,#9ff0c8); border:none;
+    box-shadow:0 6px 22px rgba(110,240,255,0.4); transition:transform .12s; }
+  .btn:active{ transform:scale(0.96); }
+  .stat{ font-size:15px; margin:6px 0; }
+  .stat b{ color:var(--gold); font-size:22px; }
+  .hidden{ display:none !important; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv"></canvas>
+</div>
+
+<!-- HUD -->
+<div class="hud" id="hud">
+  <div id="scoreBox" class="glass">
+    <div id="score">0</div>
+    <div id="best">最佳 0</div>
+  </div>
+  <div id="comboBox" class="glass">
+    <div id="comboMult">x1.0</div>
+    <div id="comboChain">连击 0</div>
+  </div>
+  <div id="frenzyWrap" class="glass"><div id="frenzyBar"></div></div>
+  <div id="frenzyLabel">狂热 FRENZY!</div>
+  <div id="rightTop">
+    <div id="hearts" class="glass"></div>
+    <div id="muteBtn" class="glass iconbtn" title="静音">🔊</div>
+    <div id="pauseBtn" class="glass iconbtn" title="暂停">⏸</div>
+  </div>
+  <div id="toast"></div>
+</div>
+
+<!-- Start menu -->
+<div class="overlay" id="menu">
+  <div class="panel glass">
+    <div class="title">粹果快斩</div>
+    <div class="subtitle">JUICE SLASH · 一刀切开今日好心情</div>
+    <div class="howto">
+      🍉 <b>滑动 / 拖拽</b> 划过水果即可切开，一刀多果有连斩奖励<br/>
+      ⚡ 连续切开积累 <b>连击倍率</b>，果汁蓄满进入 <b>狂热</b> 双倍计分<br/>
+      💣 切到 <b>炸弹</b> 会掉一颗 ❤；漏掉水果只断连击，不扣血<br/>
+      🥇 收集 6 种果肉图鉴，刷新你的最高分
+    </div>
+    <div class="gallery" id="menuGallery"></div>
+    <div class="btn" id="startBtn">开始</div>
+  </div>
+</div>
+
+<!-- Game over -->
+<div class="overlay hidden" id="over">
+  <div class="panel glass">
+    <div class="title">本局收刀</div>
+    <div class="stat">斩获 <b id="finalScore">0</b> 分</div>
+    <div class="stat" style="font-size:14px;opacity:0.8">最高连击 <span id="finalCombo">0</span> · 最佳 <span id="finalBest">0</span></div>
+    <div class="gallery" id="overGallery"></div>
+    <div class="btn" id="againBtn">再来一刀</div>
+  </div>
+</div>
+
+<!-- Pause -->
+<div class="overlay hidden" id="pause">
+  <div class="panel glass">
+    <div class="title">已暂停</div>
+    <div class="subtitle">深呼吸，准备好再继续</div>
+    <div class="btn" id="resumeBtn">继续</div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+// ===================== Canvas / DPR =====================
+var cv = document.getElementById('cv');
+var ctx = cv.getContext('2d');
+var W = 0, H = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2.6);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width  = Math.floor(W * DPR);
+  cv.height = Math.floor(H * DPR);
+  cv.style.width  = W + 'px';
+  cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ===================== Save =====================
+var SAVE_KEY = 'juice-slash-save-v1';
+var save = { best:0, gallery:{}, muted:false };
+try{
+  var raw = localStorage.getItem(SAVE_KEY);
+  if(raw){ var o = JSON.parse(raw); save.best = o.best||0; save.gallery = o.gallery||{}; save.muted = !!o.muted; }
+}catch(e){}
+function persist(){
+  try{ localStorage.setItem(SAVE_KEY, JSON.stringify(save)); }catch(e){}
+}
+
+// ===================== Audio =====================
+var actx = null, master = null;
+function initAudio(){
+  if(actx) return;
+  try{
+    var AC = window.AudioContext || window.webkitAudioContext;
+    actx = new AC();
+    master = actx.createGain();
+    master.gain.value = save.muted ? 0 : 0.9;
+    master.connect(actx.destination);
+  }catch(e){ actx = null; }
+}
+function tone(freq, type, dur, vol, detune){
+  if(!actx || save.muted) return;
+  try{
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = type||'sine'; o.frequency.value = freq; if(detune) o.detune.value = detune;
+    var t = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol||0.3, t+0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+(dur||0.2));
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t+(dur||0.2)+0.02);
+  }catch(e){}
+}
+var PENTA = [523.25, 587.33, 659.25, 783.99, 880.00, 987.77, 1046.50];
+function sndSlice(combo){
+  var n = PENTA[Math.min(combo, PENTA.length-1)];
+  tone(n, 'triangle', 0.16, 0.28, 0);
+  tone(n*2, 'sine', 0.10, 0.10, 4);
+}
+function sndBomb(){ tone(70,'sawtooth',0.32,0.34); tone(48,'square',0.3,0.2); }
+function sndFrenzy(){ [659,784,988,1318].forEach(function(f,i){ setTimeout(function(){ tone(f,'triangle',0.25,0.22); }, i*60); }); }
+function sndMiss(){ tone(200,'sine',0.14,0.10); }
+
+// ===================== Fruit types =====================
+var TYPES = [
+  { key:'melon',  name:'西瓜',  rim:'#3ad17a', juice:'#ff4d6d' },
+  { key:'orange', name:'橙',    rim:'#ff9f1c', juice:'#ffb347' },
+  { key:'lemon',  name:'柠檬',  rim:'#ffe34d', juice:'#fff39a' },
+  { key:'berry',  name:'莓',    rim:'#c44dff', juice:'#ff8fe0' },
+  { key:'apple',  name:'青苹',  rim:'#4dff88', juice:'#b6ffce' },
+  { key:'grape',  name:'葡萄',  rim:'#6d4dff', juice:'#b3a0ff' }
+];
+var GOLD = { key:'gold', name:'金果', rim:'#ffd24d', juice:'#ffe9a0' };
+function typeByKey(k){ for(var i=0;i<TYPES.length;i++) if(TYPES[i].key===k) return TYPES[i]; return TYPES[0]; }
+
+// ===================== State =====================
+var STATE = 'menu'; // menu | play | over | pause
+var fruits = [];   // active flying fruits / bombs
+var halves = [];   // sliced halves
+var parts = [];    // juice particles
+var floats = [];   // floating score texts
+var blade = [];    // blade trail points {x,y,t}
+var score = 0, best = save.best;
+var combo = 0, maxCombo = 0;
+var hearts = 3;
+var frenzy = 0, frenzyActive = false, frenzyT = 0;
+var spawnTimer = 0, spawnInterval = 820;
+var perfWin = []; // timestamps of recent slices (for 陪练 adaptation)
+var trailPrev = null;
+var shake = 0;
+var lastT = 0;
+var bgT = 0;
+var rng = Math.random;
+
+function rnd(a,b){ return a + rng()*(b-a); }
+function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+
+// ===================== Spawning =====================
+function perfLevel(){
+  var now = performance.now();
+  while(perfWin.length && now - perfWin[0] > 3000) perfWin.shift();
+  var rate = perfWin.length / 3; // slices per second over 3s
+  return clamp(rate / 2.6, 0, 1);
+}
+function spawn(){
+  if(fruits.length > 42) return;
+  var p = perfLevel();
+  var fromSide = rng() < 0.28;
+  var isBomb = !frenzyActive && rng() < (0.10 + p*0.08);
+  var isGold = !isBomb && !frenzyActive && rng() < 0.04;
+  var r = isBomb ? 30 : (isGold ? 40 : rnd(26,38));
+  var f = { x:0, y:0, vx:0, vy:0, r:r, rot:rnd(0,6.28), vrot:rnd(-3,3),
+            sliced:false, type:null, bomb:isBomb, gold:isGold, born:performance.now() };
+  if(isBomb){ f.type = { key:'bomb', name:'炸弹', rim:'#555', juice:'#222' }; }
+  else if(isGold){ f.type = GOLD; }
+  else { f.type = TYPES[(rng()*TYPES.length)|0]; }
+
+  var G = H * 1.05;
+  if(fromSide){
+    var left = rng() < 0.5;
+    f.x = left ? -r-10 : W+r+10;
+    f.y = rnd(H*0.45, H*0.82);
+    f.vx = (left ? 1 : -1) * rnd(120, 240);
+    f.vy = -rnd(420, 640);
+  } else {
+    f.x = rnd(W*0.12, W*0.88);
+    f.y = H + r + 10;
+    f.vx = rnd(-160, 160);
+    f.vy = -rnd(720, 1000) * (1 + p*0.18);
+  }
+  fruits.push(f);
+}
+
+// ===================== Slicing =====================
+function segCircle(p0, p1, c, r){
+  var dx = p1.x-p0.x, dy = p1.y-p0.y;
+  var len2 = dx*dx + dy*dy;
+  var t = 0;
+  if(len2 > 0.0001){
+    t = ((c.x-p0.x)*dx + (c.y-p0.y)*dy) / len2;
+    t = clamp(t, 0, 1);
+  }
+  var px = p0.x + dx*t, py = p0.y + dy*t;
+  var ddx = c.x-px, ddy = c.y-py;
+  return (ddx*ddx + ddy*ddy) <= r*r;
+}
+function pointInCircle(p, c, r){ var dx=p.x-c.x, dy=p.y-c.y; return dx*dx+dy*dy <= r*r; }
+
+function doSlice(f, hitX, hitY){
+  if(f.sliced) return;
+  f.sliced = true;
+  if(f.bomb){
+    hearts--; combo = 0; frenzy = Math.max(0, frenzy - 40); shake = 16;
+    sndBomb(); spawnBombBurst(f);
+    updateHearts();
+    if(hearts <= 0) gameOver();
+    return;
+  }
+  // good fruit
+  combo++; maxCombo = Math.max(maxCombo, combo);
+  perfWin.push(performance.now());
+  var mult = 1 + Math.min(combo, 30) * 0.1;
+  if(frenzyActive) mult *= 2;
+  var base = f.gold ? 50 : 10;
+  var gained = Math.round(base * mult);
+  score += gained; if(score > best){ best = score; save.best = best; persist(); }
+  frenzy = Math.min(100, frenzy + (f.gold ? 26 : 8));
+  if(frenzy >= 100 && !frenzyActive) startFrenzy();
+  sndSlice(combo);
+  spawnHalves(f, hitX, hitY);
+  spawnJuice(f);
+  // gallery
+  if(!f.gold && !save.gallery[f.type.key]){ save.gallery[f.type.key] = true; persist(); }
+  // floating score
+  floats.push({ x:f.x, y:f.y, vy:-46, t:0, txt:'+'+gained, col:f.type.juice });
+  updateScore();
+  showCombo();
+}
+function startFrenzy(){
+  frenzyActive = true; frenzyT = 5.0; frenzy = 0;
+  sndFrenzy();
+  var fl = document.getElementById('frenzyLabel');
+  fl.style.opacity = '1';
+  setTimeout(function(){ fl.style.opacity='0'; }, 1600);
+}
+
+// ===================== Particles =====================
+function spawnHalves(f, hx, hy){
+  var ang = Math.atan2(hy - f.y, hx - f.x) + Math.PI/2;
+  var perp = ang;
+  for(var s=-1; s<=1; s+=2){
+    halves.push({
+      x:f.x, y:f.y, vx:Math.cos(perp)*s*rnd(120,220)+f.vx*0.3, vy:-Math.abs(f.vy)*0.2 + s*rnd(-40,40),
+      r:f.r, rot:f.rot, vrot:rnd(-6,6), t:0, life:1.1,
+      rim:f.type.rim, juice:f.type.juice, side:s
+    });
+  }
+}
+function spawnJuice(f){
+  var n = f.gold ? 22 : 14;
+  for(var i=0;i<n;i++){
+    var a = rnd(0,6.28), sp = rnd(60,300);
+    parts.push({ x:f.x, y:f.y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp - 40,
+      r:rnd(2,5), t:0, life:rnd(0.4,0.8), col:f.type.juice });
+  }
+}
+function spawnBombBurst(f){
+  for(var i=0;i<20;i++){
+    var a = rnd(0,6.28), sp = rnd(80,360);
+    parts.push({ x:f.x, y:f.y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+      r:rnd(2,6), t:0, life:rnd(0.3,0.7), col:'#ff5a3c' });
+  }
+}
+
+// ===================== Update =====================
+function update(dt){
+  bgT += dt;
+  // frenzy
+  if(frenzyActive){
+    frenzyT -= dt;
+    if(frenzyT <= 0){ frenzyActive = false; frenzy = 0; }
+  }
+  // spawn interval adapts to performance (陪练)
+  var target = 820 - perfLevel()*430;
+  if(frenzyActive) target *= 0.5;
+  spawnInterval += (target - spawnInterval) * Math.min(1, dt*2);
+  spawnTimer -= dt*1000;
+  if(spawnTimer <= 0){ spawn(); spawnTimer = spawnInterval * rnd(0.7,1.25); }
+
+  var G = H * 1.6;
+  for(var i=fruits.length-1; i>=0; i--){
+    var f = fruits[i];
+    if(f.sliced){ fruits.splice(i,1); continue; }
+    f.vy += G * dt;
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    f.rot += f.vrot * dt;
+    if(f.y - f.r > H + 30 && f.vy > 0){
+      if(!f.bomb && !f.sliced){ combo = 0; showCombo(); sndMiss(); }
+      fruits.splice(i,1); continue;
+    }
+    if(f.x < -160 || f.x > W+160){ fruits.splice(i,1); continue; }
+  }
+  for(var j=halves.length-1; j>=0; j--){
+    var h = halves[j];
+    h.vy += G*0.85*dt; h.x += h.vx*dt; h.y += h.vy*dt; h.rot += h.vrot*dt;
+    h.t += dt; if(h.t > h.life) halves.splice(j,1);
+  }
+  for(var k=parts.length-1; k>=0; k--){
+    var p = parts[k];
+    p.vy += G*0.5*dt; p.x += p.vx*dt; p.y += p.vy*dt; p.t += dt;
+    if(p.t > p.life) parts.splice(k,1);
+  }
+  for(var m=floats.length-1; m>=0; m--){
+    var fl = floats[m]; fl.y += fl.vy*dt; fl.t += dt; if(fl.t > 0.9) floats.splice(m,1);
+  }
+  // blade fade
+  var now = performance.now();
+  for(var b=blade.length-1; b>=0; b--){ if(now - blade[b].t > 140) blade.splice(b,1); }
+  if(shake > 0) shake = Math.max(0, shake - dt*60);
+}
+
+// ===================== Render =====================
+function drawBackground(){
+  var g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0, '#0a0820'); g.addColorStop(0.55, '#140a2e'); g.addColorStop(1, '#1a0f33');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  // flowing light bands
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for(var i=0;i<3;i++){
+    var yy = (bgT*22 + i*H/3) % (H+200) - 100;
+    var bg = ctx.createLinearGradient(0, yy-80, W, yy+80);
+    bg.addColorStop(0, 'rgba(80,140,255,0)');
+    bg.addColorStop(0.5, i%2? 'rgba(255,90,160,0.05)' : 'rgba(110,240,255,0.05)');
+    bg.addColorStop(1, 'rgba(80,140,255,0)');
+    ctx.fillStyle = bg; ctx.fillRect(0, yy-80, W, 160);
+  }
+  ctx.restore();
+  // soft vignette
+  var v = ctx.createRadialGradient(W/2,H/2, Math.min(W,H)*0.3, W/2,H/2, Math.max(W,H)*0.75);
+  v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,0,0,0.4)');
+  ctx.fillStyle = v; ctx.fillRect(0,0,W,H);
+}
+function drawFruit(f){
+  ctx.save();
+  ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+  if(f.bomb){
+    var bg = ctx.createRadialGradient(-f.r*0.3,-f.r*0.3,f.r*0.2, 0,0,f.r);
+    bg.addColorStop(0,'#5a5a66'); bg.addColorStop(1,'#15151c');
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0,0,f.r,0,6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,120,90,0.6)'; ctx.lineWidth = 2; ctx.stroke();
+    // fuse spark
+    ctx.fillStyle = '#ff7a3c'; ctx.beginPath(); ctx.arc(0,-f.r-4, 3+Math.sin(bgT*20)*1.2, 0, 6.2832); ctx.fill();
+  } else if(f.gold){
+    var gg = ctx.createRadialGradient(-f.r*0.35,-f.r*0.35,f.r*0.15, 0,0,f.r);
+    gg.addColorStop(0,'#fff6c8'); gg.addColorStop(0.6, f.type.rim); gg.addColorStop(1,'#b8860b');
+    ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0,0,f.r,0,6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.ellipse(-f.r*0.32,-f.r*0.36, f.r*0.22, f.r*0.13, -0.6, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  } else {
+    var rg = ctx.createRadialGradient(-f.r*0.35,-f.r*0.35,f.r*0.1, 0,0,f.r);
+    rg.addColorStop(0, lighten(f.type.rim)); rg.addColorStop(0.75, f.type.rim); rg.addColorStop(1, darken(f.type.rim));
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0,0,f.r,0,6.2832); ctx.fill();
+    // glossy specular
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath(); ctx.ellipse(-f.r*0.34,-f.r*0.38, f.r*0.26, f.r*0.15, -0.6, 0, 6.2832); ctx.fill();
+    // rim highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0,0,f.r-1, -2.2, -0.4); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawHalf(h){
+  ctx.save();
+  ctx.translate(h.x, h.y); ctx.rotate(h.rot);
+  ctx.globalAlpha = clamp(1 - h.t/h.life, 0, 1);
+  ctx.scale(h.side, 1);
+  // half disk
+  ctx.beginPath(); ctx.arc(0,0,h.r, -1.5708, 1.5708); ctx.closePath();
+  ctx.fillStyle = h.rim; ctx.fill();
+  // inner juice face
+  ctx.beginPath(); ctx.arc(0,0,h.r*0.86, -1.5708, 1.5708); ctx.closePath();
+  ctx.fillStyle = h.juice; ctx.fill();
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+function drawParticles(){
+  for(var i=0;i<parts.length;i++){
+    var p = parts[i];
+    ctx.globalAlpha = clamp(1 - p.t/p.life, 0, 1);
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.2832); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawFloats(){
+  ctx.textAlign = 'center'; ctx.font = '800 18px system-ui,sans-serif';
+  for(var i=0;i<floats.length;i++){
+    var f = floats[i];
+    ctx.globalAlpha = clamp(1 - f.t/0.9, 0, 1);
+    ctx.fillStyle = f.col; ctx.fillText(f.txt, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+}
+function drawBlade(){
+  if(blade.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  var col = frenzyActive ? '255,210,77' : '140,240,255';
+  for(var i=1;i<blade.length;i++){
+    var a = blade[i-1], b = blade[i];
+    var t = i/blade.length;
+    ctx.strokeStyle = 'rgba('+col+','+(t*0.9)+')';
+    ctx.lineWidth = 2 + t*9;
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+  }
+  ctx.restore();
+}
+function lighten(hex){ return mix(hex, '#ffffff', 0.45); }
+function darken(hex){ return mix(hex, '#000000', 0.4); }
+function mix(h1, h2, t){
+  var a = hex2rgb(h1), b = hex2rgb(h2);
+  var r = Math.round(a[0]+(b[0]-a[0])*t), g = Math.round(a[1]+(b[1]-a[1])*t), bl = Math.round(a[2]+(b[2]-a[2])*t);
+  return 'rgb('+r+','+g+','+bl+')';
+}
+function hex2rgb(h){
+  h = h.replace('#',''); if(h.length===3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  return [parseInt(h.substr(0,2),16), parseInt(h.substr(2,2),16), parseInt(h.substr(4,2),16)];
+}
+function render(){
+  ctx.save();
+  if(shake > 0){ ctx.translate(rnd(-shake,shake), rnd(-shake,shake)); }
+  drawBackground();
+  for(var i=0;i<fruits.length;i++) drawFruit(fruits[i]);
+  for(var j=0;j<halves.length;j++) drawHalf(halves[j]);
+  drawParticles();
+  drawBlade();
+  drawFloats();
+  ctx.restore();
+}
+
+// ===================== Loop =====================
+function frame(now){
+  requestAnimationFrame(frame);
+  if(!lastT) lastT = now;
+  var dt = Math.min((now - lastT)/1000, 0.033);
+  lastT = now;
+  if(STATE === 'play'){ update(dt); render(); }
+  else if(STATE === 'over' || STATE === 'pause'){ render(); }
+}
+requestAnimationFrame(frame);
+
+// ===================== Input =====================
+function getPos(e){
+  var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+  return { x: t.clientX, y: t.clientY };
+}
+function sliceAtSegment(p0, p1){
+  var slicedThisMove = 0;
+  for(var i=0;i<fruits.length;i++){
+    var f = fruits[i];
+    if(f.sliced) continue;
+    if((p0.x===p1.x && p0.y===p1.y) ? pointInCircle(p1, f, f.r) : segCircle(p0, p1, f, f.r)){
+      doSlice(f, p1.x, p1.y);
+      if(!f.bomb) slicedThisMove++;
+    }
+  }
+  if(slicedThisMove >= 3){
+    toast(slicedThisMove + ' 连斩!');
+    score += slicedThisMove * 6;
+    if(score > best){ best = score; save.best = best; persist(); }
+    updateScore();
+  }
+}
+function onDown(e){
+  if(STATE !== 'play') return;
+  initAudio(); if(actx && actx.state === 'suspended') actx.resume();
+  var p = getPos(e);
+  blade.length = 0; blade.push({x:p.x,y:p.y,t:performance.now()});
+  trailPrev = p;
+  sliceAtSegment(p, p); // tap-to-slice
+}
+function onMove(e){
+  if(STATE !== 'play' || !trailPrev) return;
+  var p = getPos(e);
+  blade.push({x:p.x,y:p.y,t:performance.now()});
+  sliceAtSegment(trailPrev, p);
+  trailPrev = p;
+}
+function onUp(e){ trailPrev = null; }
+cv.addEventListener('pointerdown', onDown);
+cv.addEventListener('pointermove', onMove);
+window.addEventListener('pointerup', onUp);
+cv.addEventListener('pointercancel', onUp);
+
+// ===================== HUD =====================
+var elScore = document.getElementById('score');
+var elBest = document.getElementById('best');
+var elCombo = document.getElementById('comboBox');
+var elMult = document.getElementById('comboMult');
+var elChain = document.getElementById('comboChain');
+var elFrenzy = document.getElementById('frenzyBar');
+var elHearts = document.getElementById('hearts');
+var elToast = document.getElementById('toast');
+function updateScore(){
+  elScore.textContent = score;
+  elBest.textContent = '最佳 ' + best;
+  elFrenzy.style.width = (frenzyActive ? (frenzyT/5*100) : frenzy) + '%';
+}
+function updateHearts(){
+  elHearts.innerHTML = '';
+  for(var i=0;i<3;i++){
+    var d = document.createElement('div');
+    d.className = 'heart' + (i < hearts ? '' : ' lost');
+    elHearts.appendChild(d);
+  }
+}
+var comboHideT = 0;
+function showCombo(){
+  var mult = 1 + Math.min(combo, 30) * 0.1;
+  elMult.textContent = 'x' + mult.toFixed(1);
+  elChain.textContent = '连击 ' + combo;
+  elCombo.style.opacity = combo > 1 ? '1' : '0';
+  comboHideT = performance.now();
+}
+function toast(txt){
+  elToast.textContent = txt;
+  elToast.style.transition = 'none'; elToast.style.opacity = '1';
+  elToast.style.transform = 'translate(-50%,-50%) scale(1.1)';
+  setTimeout(function(){
+    elToast.style.transition = 'opacity .5s, transform .5s';
+    elToast.style.opacity = '0'; elToast.style.transform = 'translate(-50%,-70%) scale(1)';
+  }, 360);
+}
+// auto-hide combo box when idle
+setInterval(function(){
+  if(STATE==='play' && performance.now() - comboHideT > 1600 && combo<=1) elCombo.style.opacity='0';
+}, 200);
+
+// ===================== Gallery =====================
+function buildGallery(containerId){
+  var c = document.getElementById(containerId); c.innerHTML='';
+  TYPES.forEach(function(t){
+    var d = document.createElement('div');
+    d.className = 'gchip' + (save.gallery[t.key] ? ' on' : '');
+    d.style.background = 'radial-gradient(circle at 35% 30%, '+lighten(t.rim)+', '+t.rim+')';
+    d.style.color = t.juice;
+    d.title = t.name;
+    c.appendChild(d);
+  });
+}
+
+// ===================== Flow =====================
+var elMenu = document.getElementById('menu');
+var elOver = document.getElementById('over');
+var elPause = document.getElementById('pause');
+function startGame(){
+  fruits.length=0; halves.length=0; parts.length=0; floats.length=0; blade.length=0;
+  score=0; combo=0; maxCombo=0; hearts=3; frenzy=0; frenzyActive=false; frenzyT=0;
+  spawnTimer=0; spawnInterval=820; perfWin.length=0; trailPrev=null; shake=0;
+  updateScore(); updateHearts(); elCombo.style.opacity='0';
+  elMenu.classList.add('hidden'); elOver.classList.add('hidden'); elPause.classList.add('hidden');
+  STATE='play';
+}
+function gameOver(){
+  STATE='over';
+  document.getElementById('finalScore').textContent = score;
+  document.getElementById('finalCombo').textContent = maxCombo;
+  document.getElementById('finalBest').textContent = best;
+  buildGallery('overGallery');
+  elOver.classList.remove('hidden');
+}
+document.getElementById('startBtn').addEventListener('click', function(){ initAudio(); startGame(); });
+document.getElementById('againBtn').addEventListener('click', startGame);
+document.getElementById('resumeBtn').addEventListener('click', function(){ elPause.classList.add('hidden'); STATE='play'; lastT=0; });
+document.getElementById('pauseBtn').addEventListener('click', function(){
+  if(STATE==='play'){ STATE='pause'; elPause.classList.remove('hidden'); }
+});
+var elMute = document.getElementById('muteBtn');
+function syncMute(){ elMute.textContent = save.muted ? '🔇' : '🔊'; if(master) master.gain.value = save.muted?0:0.9; }
+elMute.addEventListener('click', function(){ save.muted=!save.muted; persist(); syncMute(); if(!save.muted){ initAudio(); } });
+syncMute();
+buildGallery('menuGallery');
+updateHearts(); updateScore();
+
+// ===================== Test hook (headless validation) =====================
+window.__JUICE = {
+  get state(){ return STATE; },
+  get score(){ return score; },
+  get best(){ return best; },
+  get combo(){ return combo; },
+  get hearts(){ return hearts; },
+  get fruits(){ return fruits.length; },
+  start: startGame,
+  over: gameOver,
+  spawn: function(typeKey){ var before=fruits.length; spawn(); return fruits.length>before; },
+  forceFruit: function(key,x,y){ var f={x:x,y:y,vx:0,vy:0,r:30,rot:0,vrot:0,sliced:false,type:null,bomb:false,gold:false,born:performance.now()};
+    if(key==='bomb'){ f.bomb=true; f.type={key:'bomb',name:'炸弹',rim:'#555',juice:'#222'}; }
+    else if(key==='gold'){ f.gold=true; f.type=GOLD; } else { f.type=typeByKey(key); }
+    fruits.push(f); return fruits.length; },
+  peek: function(){ return fruits.map(function(f){ return {x:f.x,y:f.y,bomb:f.bomb,key:f.type.key,gold:f.gold}; }); },
+  sliceFruitAt: function(x,y){ sliceAtSegment({x:x,y:y},{x:x,y:y}); },
+  sliceThrough: function(x0,y0,x1,y1){ sliceAtSegment({x:x0,y:y0},{x:x1,y:y1}); },
+  setCombo: function(v){ combo=v; },
+  setHearts: function(v){ hearts=v; updateHearts(); },
+  step: function(dt){ if(STATE==='play'){ update(dt); render(); } }
+};
+
+})();
+</script>
+</body>
+</html>

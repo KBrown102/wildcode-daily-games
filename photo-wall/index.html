@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<title>照片墙 · 自由挂</title>
+<style>
+  :root{
+    --wall1:#f6efe4; --wall2:#ece2d2; --ink:#4a4036; --ink2:#6f6353;
+    --card:rgba(255,252,246,.82); --line:rgba(120,104,84,.22); --acc:#b98a5e;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--wall2);
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+  #cv{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+  /* 顶部工具栏 */
+  #bar{position:fixed;top:env(safe-area-inset-top,0);left:50%;transform:translateX(-50%);
+    top:10px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;
+    padding:8px 10px;background:var(--card);backdrop-filter:blur(10px);
+    border:1px solid var(--line);border-radius:16px;box-shadow:0 6px 22px rgba(90,70,40,.12);
+    max-width:calc(100vw - 20px);z-index:20}
+  .btn{appearance:none;border:1px solid var(--line);background:rgba(255,255,255,.55);
+    color:var(--ink);font-size:14px;padding:9px 13px;border-radius:11px;cursor:pointer;
+    font-family:inherit;white-space:nowrap;transition:.18s;user-select:none}
+  .btn:hover{background:#fff;transform:translateY(-1px)}
+  .btn:active{transform:translateY(0)}
+  .btn.primary{background:var(--acc);color:#fff8ef;border-color:transparent}
+  .btn.primary:hover{background:#a9784e}
+  /* 属性面板 */
+  #panel{position:fixed;right:10px;top:64px;width:218px;background:var(--card);
+    backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;
+    padding:12px;box-shadow:0 6px 22px rgba(90,70,40,.12);z-index:18;display:none}
+  #panel.show{display:block}
+  #panel h4{margin:0 0 8px;font-size:13px;color:var(--ink2);font-weight:600}
+  .row{display:flex;align-items:center;gap:8px;margin:7px 0;font-size:12px;color:var(--ink2)}
+  .row label{flex:0 0 44px}
+  .row input[type=text],.row select{flex:1;min-width:0;padding:6px 7px;border:1px solid var(--line);
+    border-radius:8px;background:#fffdf8;color:var(--ink);font-family:inherit;font-size:13px}
+  .row input[type=range]{flex:1}
+  .row input[type=color]{width:34px;height:28px;border:1px solid var(--line);
+    border-radius:8px;background:#fff;padding:2px;cursor:pointer}
+  .mini{display:flex;gap:6px;margin-top:9px}
+  .mini .btn{flex:1;padding:8px 4px;font-size:12px;text-align:center}
+  .danger{color:#a8453a;border-color:rgba(168,69,58,.3)}
+  /* 轻提示 */
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(12px);
+    background:rgba(74,64,54,.92);color:#fff7ee;padding:10px 16px;border-radius:12px;
+    font-size:13px;opacity:0;transition:.35s;pointer-events:none;z-index:30;max-width:88vw;text-align:center}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  #hint{position:fixed;left:0;right:0;top:46%;text-align:center;color:var(--ink2);
+    font-size:15px;opacity:.7;pointer-events:none;z-index:5;padding:0 24px}
+  #file{display:none}
+  @media (max-width:560px){
+    #panel{right:8px;left:8px;width:auto;top:auto;bottom:8px}
+    .btn{font-size:13px;padding:8px 11px}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hint">点上方『加照片』，或把图片直接拖进来</div>
+<div id="bar">
+  <button class="btn" id="bPhoto">＋ 照片</button>
+  <button class="btn" id="bRope">＋ 绳子</button>
+  <button class="btn" id="bText">＋ 文字</button>
+  <button class="btn" id="bBg">换底色</button>
+  <button class="btn primary" id="bWall">设为桌面背景</button>
+</div>
+<div id="panel"></div>
+<div id="toast"></div>
+<input type="file" id="file" accept="image/*" multiple>
+<script>
+"use strict";
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+const hintEl=document.getElementById('hint'), toastEl=document.getElementById('toast');
+const panelEl=document.getElementById('panel');
+let W=0,H=0,DPR=1;
+
+// ---- 状态 ----
+const S={
+  photos:[],   // {img,x,y,w,h,rot,onRope,rope,t,loaded,fade,spin}
+  ropes:[],    // {x0,y0,x1,y1,sag}
+  texts:[],    // {text,x,y,size,font,color,stroke,sw,rot}
+  wall:0,      // 底色索引
+  sel:null,    // 当前选中 {kind,ref}
+  t:0
+};
+const WALLS=[
+  ['#f6efe4','#ece2d2'],['#eef1ec','#dde4dc'],['#f0e9ee','#e2d6df'],
+  ['#eef0f4','#dde0ea'],['#f4ece2','#e8d8c4'],['#e9eef0','#d6e2e6']
+];
+const FONTS=[
+  ['雅黑','"PingFang SC","Microsoft YaHei",sans-serif'],
+  ['黑体','"SimHei","STHeiti",sans-serif'],
+  ['宋体','"SimSun","STSong",serif'],
+  ['楷体','"KaiTi","STKaiti",serif'],
+  ['等线','"DengXian","Microsoft YaHei",sans-serif'],
+  ['圆体','"Yuanti SC","Hiragino Sans GB",sans-serif'],
+  ['衬线英','Georgia,"Times New Roman",serif'],
+  ['手写','"Comic Sans MS","Segoe Print",cursive'],
+  ['等宽','"Courier New",monospace']
+];
+
+// ---- 工具 ----
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const dist=(x1,y1,x2,y2)=>Math.hypot(x1-x2,y1-y2);
+function toast(msg){ toastEl.textContent=msg; toastEl.classList.add('show');
+  clearTimeout(toast._t); toast._t=setTimeout(()=>toastEl.classList.remove('show'),2200); }
+function ropePoint(r,t){ // 正弦垂坠
+  const x=lerp(r.x0,r.x1,t), y=lerp(r.y0,r.y1,t)+Math.sin(Math.PI*t)*r.sag;
+  return {x,y};
+}
+function ropeTAt(r,px,py){ // 在绳上找最近 t
+  let best=0,bd=1e9;
+  for(let i=0;i<=40;i++){ const t=i/40,p=ropePoint(r,t);
+    const d=dist(px,py,p.x,p.y); if(d<bd){bd=d;best=t;} }
+  return {t:best,d:bd};
+}
+
+// ---- 画布尺寸 ----
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  cv.style.width=W+'px'; cv.style.height=H+'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize); resize();
+
+// ---- 载入照片 ----
+function addPhotoFromSrc(src,x,y){
+  const img=new Image();
+  img.onload=()=>{
+    const maxW=Math.min(260,W*0.42);
+    let w=img.width,h=img.height;
+    const sc=Math.min(maxW/w,maxW*1.3/h,1);
+    w*=sc; h*=sc;
+    const p={img,x:x??W*0.5,y:y??H*0.5,w,h,rot:0,onRope:false,rope:-1,t:0.5,
+      loaded:true,fade:0,spin:(Math.random()*2-1)*0.02};
+    // 默认挂到最上面一根绳中间
+    if(S.ropes.length){ p.onRope=true; p.rope=0; p.t=0.5;
+      const rp=ropePoint(S.ropes[0],0.5); p.x=rp.x; p.y=rp.y; }
+    S.photos.push(p); S.sel={kind:'photo',ref:p};
+    buildPanel(); hintEl.style.display='none';
+    toast('照片已放上墙，拖动它调整位置');
+  };
+  img.src=src;
+}
+function readFiles(files){
+  let n=0;
+  [...files].forEach((f,idx)=>{
+    if(!f.type.startsWith('image/')) return;
+    const rd=new FileReader();
+    rd.onload=e=>{ addPhotoFromSrc(e.target.result, W*0.3+idx*40, H*0.4+idx*30); n++; };
+    rd.readAsDataURL(f);
+  });
+}
+// ---- 绘制 ----
+function drawBackground(){
+  const [c1,c2]=WALLS[S.wall];
+  const g=ctx.createRadialGradient(W*0.5,H*0.42,Math.min(W,H)*0.1,W*0.5,H*0.5,Math.max(W,H)*0.75);
+  g.addColorStop(0,c1); g.addColorStop(1,c2);
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+}
+function drawRope(r){
+  ctx.save();
+  ctx.strokeStyle='rgba(120,100,72,.55)'; ctx.lineWidth=2.2; ctx.lineCap='round';
+  ctx.beginPath();
+  for(let i=0;i<=40;i++){ const p=ropePoint(r,i/40); i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y); }
+  ctx.stroke();
+  // 两端小钉
+  for(const e of [[r.x0,r.y0],[r.x1,r.y1]]){
+    ctx.fillStyle='rgba(90,72,50,.7)'; ctx.beginPath(); ctx.arc(e[0],e[1],4,0,6.2832); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawClip(x,y,rot){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+  ctx.fillStyle='#c9a877'; ctx.strokeStyle='rgba(120,90,50,.5)'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.roundRect(-9,-7,18,14,4); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle='rgba(120,90,50,.45)'; ctx.lineWidth=1.4;
+  ctx.beginPath(); ctx.moveTo(-5,-7); ctx.lineTo(-5,7); ctx.moveTo(5,-7); ctx.lineTo(5,7); ctx.stroke();
+  ctx.restore();
+}
+function drawPhoto(p){
+  const sway=Math.sin(S.t*0.8+p.spin*30)*0.018*(p.onRope?1:0);
+  ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot+sway);
+  // 照片纸（白边）
+  const pw=p.w+14, ph=p.h+14;
+  ctx.globalAlpha=clamp(p.fade,0,1);
+  ctx.shadowColor='rgba(70,55,35,.28)'; ctx.shadowBlur=14; ctx.shadowOffsetY=6;
+  ctx.fillStyle='#fffdf8'; ctx.beginPath(); ctx.roundRect(-pw/2,-ph/2,pw,ph,4); ctx.fill();
+  ctx.shadowColor='transparent';
+  // 图
+  ctx.save(); ctx.beginPath(); ctx.roundRect(-p.w/2,-p.h/2,p.w,p.h,2); ctx.clip();
+  if(p.loaded) ctx.drawImage(p.img,-p.w/2,-p.h/2,p.w,p.h); ctx.restore();
+  ctx.restore();
+  // 夹子（若在绳上）
+  if(p.onRope){ drawClip(p.x,p.y-p.h/2-9,p.rot+sway); }
+}
+function drawText(t){
+  ctx.save(); ctx.translate(t.x,t.y); ctx.rotate(t.rot);
+  ctx.font=`${t.size}px ${t.font}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.lineJoin='round';
+  if(t.sw>0){ ctx.lineWidth=t.sw; ctx.strokeStyle=t.stroke; ctx.strokeText(t.text,0,0); }
+  ctx.fillStyle=t.color; ctx.fillText(t.text,0,0);
+  ctx.restore();
+}
+function drawSelection(){
+  if(!S.sel) return;
+  const o=S.sel.ref; ctx.save();
+  if(S.sel.kind==='photo'){
+    const pw=o.w+18, ph=o.h+18;
+    ctx.translate(o.x,o.y); ctx.rotate(o.rot);
+    ctx.strokeStyle='rgba(185,138,94,.9)'; ctx.setLineDash([6,5]); ctx.lineWidth=1.6;
+    ctx.strokeRect(-pw/2,-ph/2,pw,ph); ctx.setLineDash([]);
+  } else if(S.sel.kind==='text'){
+    ctx.font=`${o.size}px ${o.font}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+    const w=ctx.measureText(o.text).width;
+    ctx.translate(o.x,o.y); ctx.rotate(o.rot);
+    ctx.strokeStyle='rgba(185,138,94,.9)'; ctx.setLineDash([6,5]); ctx.lineWidth=1.6;
+    ctx.strokeRect(-w/2-8,-o.size/2-6,w+16,o.size+12); ctx.setLineDash([]);
+  } else if(S.sel.kind==='rope'){
+    ctx.strokeStyle='rgba(185,138,94,.9)'; ctx.setLineDash([6,5]); ctx.lineWidth=1.6;
+    ctx.beginPath(); ctx.arc(o.x0,o.y0,8,0,6.2832); ctx.arc(o.x1,o.y1,8,0,6.2832); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+function render(){
+  drawBackground();
+  for(const r of S.ropes) drawRope(r);
+  for(const p of S.photos){ if(p.fade<1) p.fade=Math.min(1,p.fade+0.06); drawPhoto(p); }
+  for(const t of S.texts) drawText(t);
+  drawSelection();
+}
+
+// ---- 导出壁纸 ----
+let lastBlob=null;
+function exportWallpaper(){
+  if(!S.photos.length && !S.texts.length){ toast('先加点照片或文字吧'); return; }
+  const ex=document.createElement('canvas');
+  ex.width=Math.round(W*DPR); ex.height=Math.round(H*DPR);
+  const c=ex.getContext('2d'); c.setTransform(DPR,0,0,DPR,0,0);
+  __renderOn(c);
+  ex.toBlob(b=>{ lastBlob=b; const a=document.createElement('a');
+    a.href=URL.createObjectURL(b); a.download='照片墙-壁纸.png'; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    toast('已存成图片，去系统设置里设为桌面背景就行'); }, 'image/png');
+}
+function __renderOn(c){
+  const sv=ctx; // 不能改模块 ctx，故内联绘制
+  const bg=c.createRadialGradient(W*0.5,H*0.42,Math.min(W,H)*0.1,W*0.5,H*0.5,Math.max(W,H)*0.75);
+  const [c1,c2]=WALLS[S.wall]; bg.addColorStop(0,c1); bg.addColorStop(1,c2);
+  c.fillStyle=bg; c.fillRect(0,0,W,H);
+  for(const r of S.ropes){
+    c.strokeStyle='rgba(120,100,72,.55)'; c.lineWidth=2.2; c.lineCap='round'; c.beginPath();
+    for(let i=0;i<=40;i++){ const p=ropePoint(r,i/40); i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y);} c.stroke();
+    for(const e of [[r.x0,r.y0],[r.x1,r.y1]]){ c.fillStyle='rgba(90,72,50,.7)';
+      c.beginPath(); c.arc(e[0],e[1],4,0,6.2832); c.fill(); }
+  }
+  for(const p of S.photos){
+    const sway=Math.sin(S.t*0.8+p.spin*30)*0.018*(p.onRope?1:0);
+    c.save(); c.translate(p.x,p.y); c.rotate(p.rot+sway);
+    const pw=p.w+14, ph=p.h+14;
+    c.shadowColor='rgba(70,55,35,.28)'; c.shadowBlur=14; c.shadowOffsetY=6;
+    c.fillStyle='#fffdf8'; c.beginPath(); c.roundRect(-pw/2,-ph/2,pw,ph,4); c.fill();
+    c.shadowColor='transparent';
+    c.save(); c.beginPath(); c.roundRect(-p.w/2,-p.h/2,p.w,p.h,2); c.clip();
+    if(p.loaded) c.drawImage(p.img,-p.w/2,-p.h/2,p.w,p.h); c.restore(); c.restore();
+    if(p.onRope){ c.save(); c.translate(p.x,p.y-p.h/2-9); c.rotate(p.rot+sway);
+      c.fillStyle='#c9a877'; c.strokeStyle='rgba(120,90,50,.5)'; c.lineWidth=1;
+      c.beginPath(); c.roundRect(-9,-7,18,14,4); c.fill(); c.stroke();
+      c.strokeStyle='rgba(120,90,50,.45)'; c.lineWidth=1.4;
+      c.beginPath(); c.moveTo(-5,-7); c.lineTo(-5,7); c.moveTo(5,-7); c.lineTo(5,7); c.stroke(); c.restore(); }
+  }
+  for(const t of S.texts){
+    c.save(); c.translate(t.x,t.y); c.rotate(t.rot);
+    c.font=`${t.size}px ${t.font}`; c.textAlign='center'; c.textBaseline='middle'; c.lineJoin='round';
+    if(t.sw>0){ c.lineWidth=t.sw; c.strokeStyle=t.stroke; c.strokeText(t.text,0,0); }
+    c.fillStyle=t.color; c.fillText(t.text,0,0); c.restore();
+  }
+}
+// ---- 命中检测 ----
+function inv(x,y,ox,oy,rot){ const dx=x-ox,dy=y-oy,c=Math.cos(-rot),s=Math.sin(-rot);
+  return {x:dx*c-dy*s, y:dx*s+dy*c}; }
+function hitPhoto(p,px,py){ const l=inv(px,py,p.x,p.y,p.rot);
+  return Math.abs(l.x)<=(p.w+14)/2 && Math.abs(l.y)<=(p.h+14)/2; }
+function hitText(t,px,py){ ctx.font=`${t.size}px ${t.font}`;
+  const w=ctx.measureText(t.text).width; const l=inv(px,py,t.x,t.y,t.rot);
+  return Math.abs(l.x)<=w/2+10 && Math.abs(l.y)<=t.size/2+8; }
+function hitRopeEnd(r,px,py){
+  if(dist(px,py,r.x0,r.y0)<16) return 0;
+  if(dist(px,py,r.x1,r.y1)<16) return 1;
+  return -1;
+}
+
+// ---- 指针交互 ----
+let drag=null; // {mode, ref, offx, offy}
+function pos(e){ const r=cv.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; }
+cv.addEventListener('pointerdown',e=>{
+  const m=pos(e); cv.setPointerCapture(e.pointerId);
+  // 1) 选中绳的端点
+  for(const r of S.ropes){ const k=hitRopeEnd(r,m.x,m.y);
+    if(k>=0){ drag={mode:'ropeEnd',ref:r,end:k}; S.sel={kind:'rope',ref:r}; buildPanel(); return; } }
+  // 2) 照片（逆序，顶层优先）
+  for(let i=S.photos.length-1;i>=0;i--){ const p=S.photos[i];
+    if(hitPhoto(p,m.x,m.y)){ drag={mode:'photo',ref:p}; S.sel={kind:'photo',ref:p};
+      // 置顶
+      S.photos.splice(i,1); S.photos.push(p); buildPanel(); return; } }
+  // 3) 文字
+  for(let i=S.texts.length-1;i>=0;i--){ const t=S.texts[i];
+    if(hitText(t,m.x,m.y)){ drag={mode:'text',ref:t}; S.sel={kind:'text',ref:t};
+      S.texts.splice(i,1); S.texts.push(t); buildPanel(); return; } }
+  // 4) 空白
+  S.sel=null; buildPanel();
+});
+cv.addEventListener('pointermove',e=>{
+  if(!drag) return; const m=pos(e);
+  if(drag.mode==='ropeEnd'){ const r=drag.ref; if(drag.end===0){r.x0=m.x;r.y0=m.y;} else {r.x1=m.x;r.y1=m.y;} }
+  else if(drag.mode==='photo'){ const p=drag.ref;
+    let best=-1,bd=1e9,bt=0.5;
+    S.ropes.forEach((r,idx)=>{ const o=ropeTAt(r,m.x,m.y); if(o.d<bd){bd=o.d;best=idx;bt=o.t;} });
+    if(best>=0 && bd<58){ p.onRope=true; p.rope=best; p.t=bt;
+      const r2=S.ropes[best]; const rp2=ropePoint(r2,bt);
+      p.x=rp2.x; p.y=rp2.y; }
+    else { p.onRope=false; p.x=m.x; p.y=m.y; }
+  }
+  else if(drag.mode==='text'){ drag.ref.x=m.x; drag.ref.y=m.y; }
+});
+function endDrag(e){ if(drag){ try{cv.releasePointerCapture(e.pointerId);}catch(_){} drag=null; } }
+cv.addEventListener('pointerup',endDrag);
+cv.addEventListener('pointercancel',endDrag);
+
+// ---- 属性面板 ----
+function buildPanel(){
+  if(!S.sel){ panelEl.classList.remove('show'); panelEl.innerHTML=''; return; }
+  const k=S.sel.kind, o=S.sel.ref; let h='';
+  if(k==='photo'){
+    h+=`<h4>照片</h4>
+      <div class="row"><label>旋转</label><input type="range" min="-0.5" max="0.5" step="0.01" value="${o.rot}" id="pRot"></div>
+      <div class="mini"><button class="btn" id="pTop">置顶</button><button class="btn danger" id="pDel">删除</button></div>`;
+  } else if(k==='text'){
+    const fopt=FONTS.map(f=>`<option value='${f[1]}' ${f[1]===o.font?'selected':''}>${f[0]}</option>`).join('');
+    h+=`<h4>文字</h4>
+      <div class="row"><label>内容</label><input type="text" id="tTxt" value="${o.text.replace(/"/g,'&quot;')}"></div>
+      <div class="row"><label>字体</label><select id="tFont">${fopt}</select></div>
+      <div class="row"><label>字号</label><input type="range" min="14" max="96" step="1" value="${o.size}" id="tSize"></div>
+      <div class="row"><label>填充</label><input type="color" id="tCol" value="${o.color}"><label>描边</label><input type="color" id="tStroke" value="${o.stroke}"></div>
+      <div class="row"><label>描边宽</label><input type="range" min="0" max="14" step="1" value="${o.sw}" id="tSW"></div>
+      <div class="row"><label>旋转</label><input type="range" min="-0.6" max="0.6" step="0.01" value="${o.rot}" id="tRot"></div>
+      <div class="mini"><button class="btn danger" id="tDel">删除</button></div>`;
+  } else if(k==='rope'){
+    h+=`<h4>绳子</h4>
+      <div class="row"><label>垂坠</label><input type="range" min="0" max="120" step="1" value="${o.sag}" id="rSag"></div>
+      <div class="mini"><button class="btn danger" id="rDel">删除这根绳</button></div>`;
+  }
+  panelEl.innerHTML=h; panelEl.classList.add('show');
+  if(k==='photo'){
+    panelEl.querySelector('#pRot').oninput=e=>o.rot=+e.target.value;
+    panelEl.querySelector('#pTop').onclick=()=>{ const i=S.photos.indexOf(o); if(i>=0){S.photos.splice(i,1);S.photos.push(o);} };
+    panelEl.querySelector('#pDel').onclick=()=>{ const i=S.photos.indexOf(o); if(i>=0)S.photos.splice(i,1); S.sel=null; buildPanel(); };
+  } else if(k==='text'){
+    const q=s=>panelEl.querySelector(s);
+    q('#tTxt').oninput=e=>o.text=e.target.value;
+    q('#tFont').onchange=e=>o.font=e.target.value;
+    q('#tSize').oninput=e=>o.size=+e.target.value;
+    q('#tCol').oninput=e=>o.color=e.target.value;
+    q('#tStroke').oninput=e=>o.stroke=e.target.value;
+    q('#tSW').oninput=e=>o.sw=+e.target.value;
+    q('#tRot').oninput=e=>o.rot=+e.target.value;
+    q('#tDel').onclick=()=>{ const i=S.texts.indexOf(o); if(i>=0)S.texts.splice(i,1); S.sel=null; buildPanel(); };
+  } else if(k==='rope'){
+    panelEl.querySelector('#rSag').oninput=e=>o.sag=+e.target.value;
+    panelEl.querySelector('#rDel').onclick=()=>{ const i=S.ropes.indexOf(o); if(i>=0)S.ropes.splice(i,1);
+      S.photos.forEach(p=>{ if(p.onRope&&p.rope===i){p.onRope=false;} else if(p.onRope&&p.rope>i){p.rope--;} });
+      S.sel=null; buildPanel(); };
+  }
+}
+
+// ---- 工具栏 ----
+document.getElementById('file').addEventListener('change',e=>{ readFiles(e.target.files); e.target.value=''; });
+document.getElementById('bPhoto').onclick=()=>document.getElementById('file').click();
+document.getElementById('bRope').onclick=()=>{
+  const y= S.ropes.length? Math.min(H*0.9, S.ropes[S.ropes.length-1].y0+90) : H*0.3;
+  const r={x0:W*0.08,y0:y,x1:W*0.92,y1:y,sag:42};
+  S.ropes.push(r); S.sel={kind:'rope',ref:r}; buildPanel(); toast('新绳子，拖动两端调位置');
+};
+document.getElementById('bText').onclick=()=>{
+  const t={text:'写点什么',x:W*0.5,y:H*0.5,size:36,font:FONTS[0][1],color:'#4a4036',stroke:'#fff8ef',sw:4,rot:0};
+  S.texts.push(t); S.sel={kind:'text',ref:t}; buildPanel();
+  const inp=panelEl.querySelector('#tTxt'); if(inp) inp.focus();
+};
+document.getElementById('bBg').onclick=()=>{ S.wall=(S.wall+1)%WALLS.length; toast('换了底色'); };
+document.getElementById('bWall').onclick=exportWallpaper;
+
+// ---- 拖放本地图片 ----
+['dragover','dragenter'].forEach(ev=>cv.addEventListener(ev,e=>{e.preventDefault();}));
+cv.addEventListener('drop',e=>{ e.preventDefault(); if(e.dataTransfer&&e.dataTransfer.files.length) readFiles(e.dataTransfer.files); });
+// ---- 启动 ----
+S.ropes.push({x0:W*0.08,y0:H*0.30,x1:W*0.92,y1:H*0.30,sag:42});
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now; S.t+=dt;
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---- 测试钩子（供无头/真机自动化用）----
+window.__PW={
+  get S(){return S;},
+  addPhotoFromSrc,
+  exportWallpaper,
+  get blob(){return lastBlob;},
+  buildPanel
+};
+</script>

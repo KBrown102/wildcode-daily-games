@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>信 · 再亮</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;overflow:hidden;background:#141830;}
+  body{font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;}
+  #c{display:block;touch-action:none;cursor:default;}
+  .hud{position:fixed;top:18px;left:20px;color:rgba(232,224,210,.72);
+    font-size:13px;letter-spacing:2px;font-weight:300;pointer-events:none;
+    text-shadow:0 1px 8px rgba(0,0,0,.5);}
+  .hint{position:fixed;top:20px;left:50%;transform:translateX(-50%);
+    color:rgba(232,224,210,.5);font-size:12.5px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;transition:opacity 1.2s ease;text-shadow:0 1px 8px rgba(0,0,0,.5);
+    max-width:90vw;}
+  .poem{position:fixed;bottom:46px;left:50%;transform:translateX(-50%);
+    color:rgba(255,228,190,.92);font-size:15px;letter-spacing:2px;font-weight:300;
+    pointer-events:none;text-align:center;opacity:0;transition:opacity 1.8s ease;
+    text-shadow:0 2px 16px rgba(0,0,0,.55);max-width:86vw;line-height:1.7;}
+  .snd{position:fixed;right:18px;top:18px;
+    background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+    color:rgba(232,224,210,.7);font-size:12px;letter-spacing:2px;font-weight:300;
+    padding:7px 13px;border-radius:999px;cursor:pointer;backdrop-filter:blur(4px);
+    transition:background .3s,color .3s,border-color .3s;user-select:none;}
+  .snd:hover{background:rgba(255,255,255,.12);}
+  .snd.on{background:rgba(255,210,150,.16);border-color:rgba(255,210,150,.4);color:rgba(255,228,190,.95);}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud" id="hud">重新亮起的光 · 0%</div>
+<div class="hint" id="hint">把你的光，轻轻停在它附近，别急——它怕快，可它也想靠近。</div>
+<div class="poem" id="poem">你慢慢又敢信了——<br>这一次，光没有躲开你。</div>
+<div class="snd" id="snd">♪ 声</div>
+<script>
+(function(){
+  'use strict';
+  var cv = document.getElementById('c');
+  var ctx = cv.getContext('2d');
+  var hud = document.getElementById('hud');
+  var hint = document.getElementById('hint');
+  var poem = document.getElementById('poem');
+  var sndBtn = document.getElementById('snd');
+
+  var W=0, H=0, DPR=1;
+  function rgba(r,g,b,a){ return 'rgba('+r+','+g+','+b+','+a+')'; }
+  var TAU = Math.PI*2;
+
+  function layout(){
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*DPR); cv.height = Math.floor(H*DPR);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    buildStars();
+    // 初始：小光停在右上方远处，你的光在左下方
+    crea.homeX = W*0.74; crea.homeY = H*0.40;
+    crea.x = crea.homeX; crea.y = crea.homeY;
+    light.x = W*0.32; light.y = H*0.56;
+    light.px = light.x; light.py = light.y; light.spd = 0;
+  }
+  window.addEventListener('resize', layout);
+
+  // ---- 背景星 ----
+  var stars=[];
+  function buildStars(){
+    stars = [];
+    var n = Math.floor((W*H)/16000);
+    for(var i=0;i<n;i++){
+      stars.push({ x:Math.random()*W, y:Math.random()*H*0.86,
+        r:0.5+Math.random()*1.2, ph:Math.random()*TAU, sp:0.4+Math.random()*1.0 });
+    }
+  }
+
+  // ---- 小光（怕人的那团光） ----
+  var crea = { homeX:0, homeY:0, x:0, y:0, r:14, sparks:[], scared:0, flick:0 };
+  // ---- 你的光（指针） ----
+  var light = { x:0, y:0, px:0, py:0, spd:0, active:false };
+
+  var trust=0, floor=0, ms=0, bloom=0, lastTend=0, lastChime=-10;
+
+  // ---- 输入：把光停在它附近，别急 ----
+  var hintFaded=false;
+  function fadeHint(){ if(hintFaded) return; hintFaded=true; hint.style.opacity='0'; }
+  function pos(e){ var r=cv.getBoundingClientRect(); return { x:e.clientX-r.left, y:e.clientY-r.top }; }
+  function moveLight(e){
+    var p=pos(e); light.x=p.x; light.y=p.y; light.active=true; fadeHint();
+  }
+  cv.addEventListener('pointermove', moveLight);
+  cv.addEventListener('pointerdown', function(e){ initAudio(); moveLight(e); });
+
+  // ---- 声音（懒加载，默认静音） ----
+  var actx=null, ambSrc=null, ambGain=null, soundOn=false;
+  function initAudio(){
+    if(actx) return;
+    try { actx = new (window.AudioContext||window.webkitAudioContext)(); } catch(e){ actx=null; }
+  }
+  function startAmb(){
+    if(!actx || ambSrc) return;
+    var len = Math.floor(actx.sampleRate*2);
+    var buf = actx.createBuffer(1,len,actx.sampleRate);
+    var ch = buf.getChannelData(0);
+    for(var i=0;i<len;i++) ch[i]=Math.random()*2-1;
+    ambSrc = actx.createBufferSource(); ambSrc.buffer=buf; ambSrc.loop=true;
+    var lp = actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=420;
+    ambGain = actx.createGain(); ambGain.gain.value=0.022;
+    ambSrc.connect(lp); lp.connect(ambGain); ambGain.connect(actx.destination);
+    ambSrc.start();
+  }
+  function stopAmb(){
+    if(ambSrc){ try{ambSrc.stop();}catch(e){} try{ambSrc.disconnect();}catch(e){} ambSrc=null; }
+  }
+  function playBell(freq, vol){
+    if(!soundOn || !actx) return;
+    var now = actx.currentTime;
+    if(now - lastChime < 0.08) return;
+    lastChime = now;
+    var o=actx.createOscillator(); o.type='sine'; o.frequency.value=freq;
+    var o2=actx.createOscillator(); o2.type='triangle'; o2.frequency.value=freq*2.0;
+    var g=actx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(vol, now+0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+1.1);
+    var g2=actx.createGain(); g2.gain.value=0.2;
+    var lp=actx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=2400;
+    o.connect(lp); o2.connect(g2); g2.connect(lp); lp.connect(g); g.connect(actx.destination);
+    o.start(now); o.stop(now+1.15); o2.start(now); o2.stop(now+0.6);
+  }
+  sndBtn.addEventListener('click', function(){
+    initAudio();
+    soundOn = !soundOn;
+    if(soundOn){
+      if(actx && actx.state==='suspended') actx.resume();
+      startAmb();
+      sndBtn.textContent='♪ 声·开'; sndBtn.classList.add('on');
+    } else {
+      stopAmb();
+      sndBtn.textContent='♪ 声'; sndBtn.classList.remove('on');
+    }
+  });
+
+  // ---- 更新 ----
+  function update(dt, t){
+    // 你的光速度
+    var prevx=light.px, prevy=light.py;
+    light.spd = Math.hypot(light.x-prevx, light.y-prevy)/Math.max(0.001,dt);
+    light.px=light.x; light.py=light.y;
+
+    var tendR = Math.min(W,H)*0.13;
+    var warnR = tendR*1.7;
+    var d = Math.hypot(light.x-crea.x, light.y-crea.y);
+    var near = d < tendR;
+    var gentle = light.spd < 0.5;
+
+    // 太快地靠近 → 惊退（仅回落到 floor，不归零、不惩罚）
+    if(light.spd > 1.3 && d < warnR){
+      crea.scared = Math.max(crea.scared, 0.55);
+    }
+
+    // 温柔地待着 → 信任缓缓升起（只升不降的温柔版）
+    var tending = near && gentle && crea.scared<=0.01;
+    if(tending){
+      trust = Math.min(1, trust + dt*0.062);
+      if(t - lastTend > 1300){ lastTend=t; playBell(587.33 + trust*180, 0.05); }
+    } else {
+      // 不在温柔地待 → 信任缓缓漂向 floor（永不跌破）
+      trust += (floor - trust) * Math.min(1, dt*0.5);
+      if(trust<0) trust=0;
+    }
+
+    // 里程碑：小光一步步靠近你
+    if(trust>=0.34 && ms<1){ ms=1; floor=Math.max(floor,0.34); approach(0.42); playBell(659.25,0.06); }
+    if(trust>=0.67 && ms<2){ ms=2; floor=Math.max(floor,0.67); approach(0.55); playBell(783.99,0.07); }
+    if(trust>=0.999 && ms<3){ ms=3; floor=1; approach(0.9); bloom=1; playBell(880.0,0.09); }
+
+    // 惊退衰减
+    if(crea.scared>0) crea.scared = Math.max(0, crea.scared - dt*1.1);
+    // 闪烁（越信越稳）
+    crea.flick += dt*(6 - trust*4);
+    // 小光缓向 home（被信任引着靠近你）
+    crea.x += (crea.homeX - crea.x) * Math.min(1, dt*1.4);
+    crea.y += (crea.homeY - crea.y) * Math.min(1, dt*1.4);
+    // 开花时，蜷进你的光里
+    if(bloom>0){
+      crea.x += (light.x - crea.x) * Math.min(1, dt*1.2);
+      crea.y += (light.y - crea.y) * Math.min(1, dt*1.2);
+    }
+    // 环绕火星：随信任增多
+    var want = ms>=3?9:ms>=2?6:ms>=1?3:1;
+    while(crea.sparks.length<want){
+      crea.sparks.push({ a:Math.random()*TAU, rad:0.6+Math.random()*0.7,
+        sp:(0.4+Math.random()*0.6)*(Math.random()<0.5?-1:1), ph:Math.random()*TAU });
+    }
+    while(crea.sparks.length>want){ crea.sparks.pop(); }
+    for(var i=0;i<crea.sparks.length;i++){
+      var s=crea.sparks[i]; s.a += s.sp*dt; s.ph += dt*1.4;
+    }
+  }
+  function approach(frac){
+    crea.homeX += (light.x - crea.homeX)*frac;
+    crea.homeY += (light.y - crea.homeY)*frac;
+  }
+
+  // ---- 绘制 ----
+  function drawBg(){
+    var g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, rgba(18,22,44,1));
+    g.addColorStop(0.55, rgba(28,28,52,1));
+    g.addColorStop(0.82, rgba(42,34,54,1));
+    g.addColorStop(1, rgba(54,40,48,1));
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // 暖池：随信任渐显
+    var pg=ctx.createRadialGradient(crea.x,crea.y,8,crea.x,crea.y,Math.min(W,H)*0.55);
+    pg.addColorStop(0, rgba(255,205,150, 0.03+0.14*trust));
+    pg.addColorStop(1, rgba(255,205,150,0));
+    ctx.fillStyle=pg; ctx.fillRect(0,0,W,H);
+  }
+  function drawStars(t){
+    for(var i=0;i<stars.length;i++){
+      var s=stars[i];
+      var a=0.22+0.42*(0.5+0.5*Math.sin(t*0.0006*s.sp+s.ph));
+      ctx.fillStyle=rgba(220,228,250,a*0.65);
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,TAU); ctx.fill();
+    }
+  }
+  function drawMoon(){
+    var mx=W*0.84, my=H*0.15, mr=Math.min(W,H)*0.045;
+    var g=ctx.createRadialGradient(mx,my,mr*0.3, mx,my,mr*2.4);
+    g.addColorStop(0, rgba(255,238,205,0.45));
+    g.addColorStop(0.32, rgba(245,225,190,0.2));
+    g.addColorStop(1, rgba(245,225,190,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(mx,my,mr*2.4,0,TAU); ctx.fill();
+    ctx.fillStyle=rgba(250,242,222,0.82);
+    ctx.beginPath(); ctx.arc(mx,my,mr,0,TAU); ctx.fill();
+  }
+  function drawLight(){
+    // 你的光：一圈极淡柔晕 + 细环
+    var g=ctx.createRadialGradient(light.x,light.y,2, light.x,light.y, Math.min(W,H)*0.10);
+    g.addColorStop(0, rgba(255,235,200,0.16));
+    g.addColorStop(1, rgba(255,235,200,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(light.x,light.y,Math.min(W,H)*0.10,0,TAU); ctx.fill();
+    ctx.strokeStyle=rgba(255,230,190,0.22);
+    ctx.lineWidth=1.4; ctx.beginPath(); ctx.arc(light.x,light.y,18,0,TAU); ctx.stroke();
+  }
+  function drawCrea(t){
+    var scared=crea.scared;
+    var bright = 0.34 + 0.6*trust;          // 越信越亮
+    if(scared>0) bright *= (1 - 0.5*scared);   // 惊退时暗一下
+    var trem = (1 - trust*0.82) * (scared>0?10:5);  // 越信越稳
+    var jx = Math.sin(crea.flick)*trem;
+    var jy = Math.cos(crea.flick*1.3)*trem*0.7;
+    var cx=crea.x+jx, cy=crea.y+jy;
+    var rr = crea.r * (1 - 0.22*scared + 0.25*bloom);
+    // 晕
+    var hg=ctx.createRadialGradient(cx,cy,2, cx,cy, rr*4.2);
+    hg.addColorStop(0, rgba(255,222,170, 0.32+0.4*trust));
+    hg.addColorStop(1, rgba(255,210,150,0));
+    ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(cx,cy,rr*4.2,0,TAU); ctx.fill();
+    // 环绕火星
+    for(var i=0;i<crea.sparks.length;i++){
+      var s=crea.sparks[i];
+      var sx=cx+Math.cos(s.a)*(rr*(1.4+s.rad)), sy=cy+Math.sin(s.a)*(rr*(1.4+s.rad));
+      var pa=0.5+0.5*Math.sin(s.ph);
+      ctx.fillStyle=rgba(255,238,180, 0.5*pa*trust+0.12);
+      ctx.beginPath(); ctx.arc(sx,sy,1.6,0,TAU); ctx.fill();
+    }
+    // 核心
+    var flick = 1 + (scared>0?0:0.06*Math.sin(crea.flick*2.2));
+    var cg=ctx.createRadialGradient(cx,cy,1, cx,cy, rr);
+    cg.addColorStop(0, rgba(255,248,228, bright*flick));
+    cg.addColorStop(0.6, rgba(255,214,150, bright*0.9));
+    cg.addColorStop(1, rgba(240,170,120, bright*0.4));
+    ctx.fillStyle=cg; ctx.beginPath(); ctx.arc(cx,cy,rr,0,TAU); ctx.fill();
+    // 蜷下时的暖弧（开花）
+    if(bloom>0){
+      ctx.strokeStyle=rgba(255,230,190, 0.5*bloom);
+      ctx.lineWidth=2; ctx.beginPath();
+      ctx.arc(cx,cy,rr*2.4, 0.3, Math.PI-0.3); ctx.stroke();
+    }
+  }
+
+  // ---- 主循环 ----
+  var lastT = (typeof performance!=='undefined'?performance.now():Date.now());
+  function frame(now){
+    var dt = Math.min(0.05, (now-lastT)/1000); lastT=now;
+    update(dt, now);
+
+    drawBg();
+    drawStars(now);
+    drawMoon();
+    drawLight();
+    drawCrea(now);
+
+    hud.textContent = '重新亮起的光 · ' + Math.round(trust*100) + '%';
+    var po = Math.max(0, Math.min(1, (trust-0.85)/0.14));
+    poem.style.opacity = po.toFixed(3);
+
+    requestAnimationFrame(frame);
+  }
+
+  layout();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
