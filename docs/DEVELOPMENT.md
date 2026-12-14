@@ -320,8 +320,9 @@ node tools/shot.cjs --url "file://$(pwd)/index.html" --out _v.png --w 1440 --h 9
 2. **跑三套测试**：`node tests/home.test.cjs`、`node tests/browser.test.cjs`、`node tests/bgm-attach.test.cjs`，全绿。
    browser.test 内置了 hash 路由回退、手机沉浸式、封面懒加载的真浏览器断言。
 3. **`git status` 看改动范围**：只出现这次打算改的文件。提交总数「2167」只是首发基线，新增游戏后会变，以 `git status` 为准。
-4. **隐私自检，结果必须为空**：
-   `git grep -n -I --cached -i -E "E:[\\/]WorkSpeace|C:[\\/]Users|Administrator|@gmail\.com|@qq\.com"`
+4. **隐私自检，结果必须为空**：检查提交范围里有没有内部绝对路径、本机用户名、个人邮箱等。
+   具体正则见本地小纸条 AWS 验收节（正则本身不能在公开文档里写出，否则文档自己会被命中）。
+   命中说明有私密信息进了暂存区，先排除再提交。
 5. **commit → push**：一件事一个 commit，信息写清楚；`git push origin main`。
 6. **等 Pages 部署完**（仓库 Actions 页 `pages-build-deployment` 变绿），线上点一遍：首页、`#/game/` 分享链接、返回键、改动涉及的游戏、手机打开一次。
 7. **分工**：`covers/`、`thumbs/` 只有豆姐改；首页代码、`games-data.js`、manifest、i18n、docs 只有小油桃改。
