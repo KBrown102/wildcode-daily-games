@@ -719,6 +719,49 @@
     .ginfo{gap:6px;}
     .ginfo .gi{font-size:10.5px;padding:2px 8px;}
   }
+  /* ---------- 手机沉浸式详情页（2026-12-15）：iframe 铺满 + 悬浮按钮 + 底部抽屉 ----------
+     触发条件与 AWS 方案一致：窄屏或粗指针（触屏）。电脑端完全不受影响。 */
+  #immerseFab,#immerseSheet{display:none;}
+  @media (max-width:900px),(pointer:coarse){
+    body.immersive{overflow:hidden;overscroll-behavior:none;}
+    #topbar,#tabbar,#mainnav,#search{display:none!important;}
+    #view.game{padding:0;}
+    #view.game .playbar,#view.game .frame-title,#view.game .ginfo,
+    #view.game .right,#view.game .cmt,#view.game .fs-btn,#view.game .frame-hint{display:none!important;}
+    #view.game .stage,#view.game .center,#view.game .frame-wrap{display:block;padding:0;margin:0;width:100%;max-width:none;
+      height:100%;aspect-ratio:auto;border:0;border-radius:0;box-shadow:none;overflow:visible;background:#000;}
+    #view.game .frame-wrap{position:static;}
+    #view.game .frame-wrap iframe{position:fixed;inset:0;width:100vw;height:100dvh;z-index:60;
+      top:env(safe-area-inset-top,0);left:env(safe-area-inset-left,0);
+      width:calc(100vw - env(safe-area-inset-left,0) - env(safe-area-inset-right,0));
+      height:calc(100dvh - env(safe-area-inset-top,0) - env(safe-area-inset-bottom,0));}
+    /* 悬浮小按钮：默认左上，避开多数游戏的分数/暂停（多在右上）；可拖动并记住位置 */
+    #immerseFab{display:flex;position:fixed;z-index:80;left:var(--fabx,10px);top:var(--faby,calc(env(safe-area-inset-top,0px) + 10px));
+      width:38px;height:38px;align-items:center;justify-content:center;border-radius:50%;
+      background:rgba(10,12,18,.62);border:1px solid rgba(255,255,255,.22);color:#fff;font-size:17px;
+      backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);touch-action:none;user-select:none;
+      box-shadow:0 4px 14px rgba(0,0,0,.45);}
+    #immerseSheet{display:block;position:fixed;z-index:90;left:0;right:0;bottom:0;
+      padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px));
+      background:rgba(14,16,23,.96);border-top:1px solid var(--line2);
+      border-radius:18px 18px 0 0;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+      transform:translateY(102%);transition:transform .28s cubic-bezier(.22,1,.36,1);
+      max-height:82dvh;overflow:auto;overscroll-behavior:contain;}
+    #immerseSheet.open{transform:translateY(0);}
+    #immerseSheet .ish-title{font-size:17px;letter-spacing:1px;margin-bottom:6px;}
+    #immerseSheet .ish-meta{font-size:11px;color:var(--mut);margin-bottom:14px;line-height:1.6;}
+    #immerseSheet .ish-row{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px;}
+    #immerseSheet .ish-row button{flex:1;min-width:92px;padding:11px 10px;border-radius:11px;
+      background:var(--panel2);border:1px solid var(--line2);color:var(--ink);font-size:13px;}
+    #immerseSheet .ish-row button.on{color:var(--fav);border-color:rgba(255,125,142,.5);}
+    #immerseSheet .ish-h{font-size:11px;letter-spacing:2px;color:var(--mut);margin:12px 0 8px;}
+    #immerseSheet .ish-rec{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);}
+    #immerseSheet .ish-rec .thumb{width:52px;height:34px;border-radius:7px;background-size:cover;background-position:center;flex:0 0 52px;}
+    #immerseSheet .ish-rec .rt{font-size:13px;}
+    #immerseSheet .ish-rec .rd{font-size:10px;color:var(--mut);margin-top:2px;}
+    #immerseSheet .cmt{margin-top:6px;}
+    #immerseSheet .ish-close{position:absolute;right:14px;top:12px;font-size:20px;color:var(--mut);}
+  }
 </style>
 </head>
 <body>
@@ -1062,6 +1105,7 @@ if(hasLoc()) window.addEventListener('hashchange', applyHash);
 /* 导航统一入口：先同步 state+渲染（桩测可用），再同步 URL */
 function setRoute(view, opts, fromHash){
   opts=opts||{};
+  if(view!=='game' && typeof document!=='undefined' && document.body) document.body.classList.remove('immersive');
   if(!fromHash) saveScroll();   // 离开前用「当前页」的 hash 存滚动位置（必须在改 state 之前）
   if(view==='home'){
     state.view='home'; state.file=null; state.mode='all'; state.cat=null;
@@ -1737,9 +1781,72 @@ function renderGame(){
         '<div class="cmt" id="cmtArea">'+renderComments(g.file)+'</div>'+
       '</div>'+
       '<div class="right"><div class="rh">'+T('ui.detail.related')+'</div>'+rec+'</div>'+
+    '</div>'+
+    /* 手机沉浸式：一个可拖动的悬浮按钮 + 底部抽屉（电脑端 CSS 隐藏） */
+    '<button id="immerseFab" aria-label="'+L('菜单','menu')+'" onclick="toggleImmersiveSheet(event)">☰</button>'+
+    '<div id="immerseSheet">'+
+      '<span class="ish-close" onclick="closeImmersiveSheet()">×</span>'+
+      '<div class="ish-title">'+esc(titleOf(g))+'</div>'+
+      '<div class="ish-meta">'+(g.date?esc(g.date)+' · ':'')+esc(g.kind==='衍生'?T('ui.kind.deriv'):T('ui.kind.game'))+
+        ' · '+hoverTags(g,3).map(esc).join(' · ')+'</div>'+
+      '<div class="ish-row">'+
+        '<button onclick="goBack()">'+esc(T('ui.detail.back'))+'</button>'+
+        '<button id="ishFav" class="'+(on?'on':'')+'" onclick="toggleFavFromBar(\''+g.file+'\')">'+esc(T(on?'ui.detail.favOn':'ui.detail.favOff'))+'</button>'+
+        '<button onclick="openNew(\''+g.file+'\')">'+esc(T('ui.detail.newWindow'))+'</button>'+
+      '</div>'+
+      '<div class="ish-h">'+esc(T('ui.detail.related'))+'</div>'+
+      relatedGames(g.file).map(r=>
+        '<div class="ish-rec" onclick="goGame(\''+r.file+'\')">'+
+          '<div class="thumb" style="background-image:'+coverBg(r)+'"></div>'+
+          '<div><div class="rt">'+esc(titleOf(r))+'</div><div class="rd">'+(r.date||'')+'</div></div></div>').join('')+
+      '<div class="ish-h">'+L('评论','Comments')+'</div>'+
+      '<div class="cmt">'+renderComments(g.file)+'</div>'+
     '</div>';
+  document.body.classList.add('immersive');
+  applyFabPos();
+  bindFabDrag();
   // 记录游玩已在 goGame 完成
 }
+/* ---- 手机沉浸式：悬浮按钮拖动 + 底部抽屉 ---- */
+function immerseOn(){ try{ return window.matchMedia('(max-width:900px),(pointer:coarse)').matches; }catch(e){ return false; } }
+function applyFabPos(){
+  const f=document.getElementById('immerseFab'); if(!f) return;
+  try{ const p=JSON.parse(localStorage.getItem('dg:fabpos')||'null');
+    if(p && typeof p.x==='number' && typeof p.y==='number'){
+      const maxX=Math.max(4,window.innerWidth-46), maxY=Math.max(4,window.innerHeight-46);
+      f.style.setProperty('--fabx', Math.min(Math.max(4,p.x),maxX)+'px');
+      f.style.setProperty('--faby', Math.min(Math.max(4,p.y),maxY)+'px');
+    }
+  }catch(e){}
+}
+function bindFabDrag(){
+  const f=document.getElementById('immerseFab'); if(!f || f._dragBound) return;
+  f._dragBound=true;
+  let sx=0,sy=0,ox=0,oy=0,moved=false;
+  const start=e=>{ const p=e.touches?e.touches[0]:e; sx=p.clientX; sy=p.clientY;
+    const r=f.getBoundingClientRect(); ox=r.left; oy=r.top; moved=false; };
+  const move=e=>{ const p=e.touches?e.touches[0]:e; const dx=p.clientX-sx, dy=p.clientY-sy;
+    if(Math.abs(dx)+Math.abs(dy)>6){
+      moved=true; e.preventDefault();
+      const maxX=Math.max(4,window.innerWidth-46), maxY=Math.max(4,window.innerHeight-46);
+      const x=Math.min(Math.max(4,ox+dx),maxX), y=Math.min(Math.max(4,oy+dy),maxY);
+      f.style.setProperty('--fabx',x+'px'); f.style.setProperty('--faby',y+'px');
+    }
+  };
+  const end=()=>{ if(moved){ try{ localStorage.setItem('dg:fabpos',JSON.stringify({
+      x:parseFloat(f.style.getPropertyValue('--fabx'))||10, y:parseFloat(f.style.getPropertyValue('--faby'))||10})); }catch(e){} }
+    f._dragged=true; setTimeout(()=>{ f._dragged=false; },80); };
+  f.addEventListener('pointerdown',function(e){ if(!immerseOn()) return;
+    f.setPointerCapture&&f.setPointerCapture(e.pointerId); start(e); });
+  f.addEventListener('pointermove',function(e){ if(immerseOn()&&(e.buttons||e.pointerType==='touch')) move(e); });
+  f.addEventListener('pointerup',end); f.addEventListener('pointercancel',end);
+}
+function toggleImmersiveSheet(ev){
+  if(ev){ ev.stopPropagation(); if(ev._handled) return; }
+  const sh=document.getElementById('immerseSheet'); if(!sh) return;
+  sh.classList.toggle('open');
+}
+function closeImmersiveSheet(){ const sh=document.getElementById('immerseSheet'); if(sh) sh.classList.remove('open'); }
 function toggleFavFromBar(file){
   const on=toggleFav(file);
   const b=document.getElementById('favBtn'); if(b){ b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false'); b.textContent=T(on?'ui.detail.favOn':'ui.detail.favOff'); }

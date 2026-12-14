@@ -250,6 +250,27 @@ function ok(name, cond, detail) {
   await sleep(900);
   ok('窄屏点 next 也能翻页', (await ev('document.querySelector(".rail").scrollLeft')) > 10);
 
+  /* ---------------- 8.5 手机沉浸式详情页（2026-12-15） ----------------
+     切到 390×844 触屏视口，验证 iframe 铺满 / 悬浮按钮 / 抽屉 / 锁滚。 */
+  await S('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await S('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await S('Page.navigate', { url: PAGE + '#/game/001-karesansui/index.html' });
+  await sleep(1600);
+  ok('手机：body 进入 immersive', await ev('document.body.classList.contains("immersive")'));
+  ok('手机：悬浮按钮可见', (await ev('getComputedStyle(document.getElementById("immerseFab")).display')) === 'flex');
+  const ifr = JSON.parse(await ev('JSON.stringify((()=>{const e=document.getElementById("gameFrame"),s=getComputedStyle(e),r=e.getBoundingClientRect();return{p:s.position,w:Math.round(r.width),h:Math.round(r.height)};})())'));
+  ok('手机：iframe fixed 铺满视口', ifr.p === 'fixed' && ifr.w >= 380 && ifr.h >= 800, JSON.stringify(ifr));
+  ok('手机：body 锁滚动', (await ev('getComputedStyle(document.body).overflow')) === 'hidden');
+  ok('手机：抽屉默认收起', await ev('!document.getElementById("immerseSheet").classList.contains("open")'));
+  await ev('document.getElementById("immerseFab").click()'); await sleep(350);
+  ok('手机：点按钮抽屉弹出', await ev('document.getElementById("immerseSheet").classList.contains("open")'));
+  ok('手机：抽屉含相关推荐', (await ev('document.querySelectorAll("#immerseSheet .ish-rec").length')) > 0);
+  await ev('goBack()'); await sleep(450);
+  ok('手机：返回退出 immersive', !(await ev('document.body.classList.contains("immersive")')));
+  // 恢复桌面视口，避免影响后续
+  await S('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await S('Emulation.setTouchEmulationEnabled', { enabled: false });
+
   /* ---------------- 9. 零报错 ---------------- */
   const errs = cdp.events.filter(e =>
     e.method === 'Runtime.exceptionThrown' ||
