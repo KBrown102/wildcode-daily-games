@@ -192,8 +192,11 @@ function ok(name, cond, detail) {
   // 把指针挪到空白处：上一节点按钮时指针停在 rail 左缘，会顺带 hover 到第一张卡
   await mouse('mouseMoved', 1430, 12);
   await sleep(900);   // 等淡出过渡（.42s）走完再读，否则会读到 0.001 这种中间值
-  const bg = await ev('getComputedStyle(document.querySelector(".gcard .art")).backgroundImage');
-  ok('卡片默认背景用的是 covers/ 封面', bg.includes('covers/'), bg.slice(0, 90));
+  // 2026-12-15：封面由 CSS 背景改成真 <img loading=lazy>（豆姐第七轮）
+  const cov = await ev('(()=>{const e=document.querySelector(".gcard .cov");return e?{src:e.getAttribute("src"),loading:e.loading,decoding:e.decoding}:null;})()');
+  ok('卡片封面是真 <img src=covers/>', !!(cov && cov.src && cov.src.includes('covers/')), JSON.stringify(cov));
+  ok('封面图 loading=lazy', !!(cov && cov.loading === 'lazy'), JSON.stringify(cov));
+  ok('封面图 decoding=async', !!(cov && cov.decoding === 'async'), JSON.stringify(cov));
   // 注意：file:// 下 fetch 一律失败（跨源），必须用 Image() 真实解码来验图
   ok('封面图存在且可解码',
     await ev(`new Promise(res=>{const i=new Image();i.onload=()=>res(true);i.onerror=()=>res(false);i.src='covers/001-karesansui.webp';})`));
