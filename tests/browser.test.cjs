@@ -112,6 +112,30 @@ function ok(name, cond, detail) {
   await S('Page.navigate', { url: PAGE });
   await sleep(2400);
 
+  /* ---------------- 0. hash 路由 + 返回恢复（2026-12-15 详情页改造） ----------------
+     桩 DOM 测不出地址栏与回退历史，这几条只有真浏览器能验。 */
+  ok('卡片是真 <a href="#/game/...">', await ev(
+    '[...document.querySelectorAll(".gcard")].some(e=>e.tagName==="A"&&(e.getAttribute("href")||"").indexOf("#/game/")===0)'));
+  ok('筛选/排序进 hash', await ev(`(()=>{
+    goBrowse('cat','解谜'); setSort('click'); window.scrollTo(0,600);
+    return location.hash.includes('mode=cat')&&location.hash.includes('cat=')&&location.hash.includes('sort=click');})()`));
+  ok('进游戏 push 到 #/game/', await ev(`(()=>{
+    goGame('001-karesansui/index.html'); return location.hash.indexOf('#/game/')===0;})()`));
+  ok('站内进入打标记', (await ev('sessionStorage.getItem("dg:inApp")')) === '1');
+  await ev('goBack()'); await sleep(500);
+  const bx = JSON.parse(await ev('JSON.stringify({v:state.view,c:state.cat,s:state.sort,y:window.scrollY})'));
+  ok('返回恢复浏览页', bx.v === 'browse', JSON.stringify(bx));
+  ok('返回恢复分类', bx.c === '解谜', JSON.stringify(bx));
+  ok('返回恢复排序', bx.s === 'click', JSON.stringify(bx));
+  ok('返回恢复滚动位置', bx.y > 0, JSON.stringify(bx));
+  // 分享链接直达（用真实文件名，无站内标记）
+  await ev('sessionStorage.setItem("dg:inApp","0"); location.hash="#/game/002-riverlantern/index.html"');
+  await sleep(500);
+  ok('hash 直达进游戏', (await ev('state.view')) === 'game', await ev('state.view'));
+  await ev('goBack()'); await sleep(500);
+  ok('直达返回回首页', (await ev('state.view')) === 'home', await ev('state.view'));
+  await ev('goHome()'); await sleep(600);   // 复位，供后续用例
+
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');
   ok('首页有横向分区（railwrap ≥ 2）', rails >= 2, '实际 ' + rails);
