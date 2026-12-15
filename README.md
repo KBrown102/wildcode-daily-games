@@ -77,7 +77,7 @@
 | | |
 | --- | --- |
 | **在线** | 打开 [Pages 站点](https://kbrown102.github.io/wildcode-daily-games/)，或直接访问分享链接 `…/#/game/477-traffic-pulse/index.html` |
-| **本地** | 双击根目录 `index.html`，或任意 `NNN-slug/index.html` —— **零安装、零外链、离线可玩** |
+| **本地** | 双击根目录 `index.html`，或任意 `games/NNN-slug/index.html` —— **零安装、零外链、离线可玩** |
 | **数据** | 收藏、最近游玩、语言偏好只存在本机浏览器 localStorage，不上传 |
 | **五语** | 中 / 英 / 西 / 葡 / 日 索引切换（`i18n/`） |
 
@@ -147,7 +147,7 @@ flowchart LR
     M["manifest.json<br/>488 款元数据<br/>含 portrait / assets"]
     CSV["i18n/*.csv<br/>五语索引词表"]
     ART["covers/ · thumbs/<br/>封面与缩略图"]
-    GAME["NNN-slug/<br/>自包含游戏目录"]
+    GAME["games/NNN-slug/<br/>自包含游戏目录"]
   end
   subgraph BUILD["构建脚本 · 可重跑"]
     BI["build_index.py"]
@@ -168,8 +168,8 @@ flowchart LR
   IDX --> PAGES["GitHub Pages<br/>静态站点 · 零后端"]
 ```
 
-`NNN-slug/` 里是一款游戏的完整实现：单文件 Canvas 版，或 `game.js` 内核 + `render.js` 渲染层 + `index.html` 粘合，
-需要 3D 时相对路径引用共享库 `_lib/three.js`。
+`games/NNN-slug/` 里是一款游戏的完整实现：单文件 Canvas 版，或 `game.js` 内核 + `render.js` 渲染层 + `index.html` 粘合，
+需要 3D 时相对路径引用共享库 `../../_lib/three.global.js`。
 
 **② 从改动到上线：7 步发布流程**
 

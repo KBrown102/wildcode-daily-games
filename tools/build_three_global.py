@@ -15,7 +15,7 @@ global 版本可用。这里自己转：three 的 module 产物只有一个末�
 用法
 ----
     python tools/build_three_global.py [--ver=0.160.0] [--src=路径]
-产出 _lib/three.global.js，各游戏用普通 <script src="../_lib/three.global.js"> 引入。
+产出 _lib/three.global.js，各游戏用普通 <script src="../../_lib/three.global.js"> 引入。
 """
 import os
 import re

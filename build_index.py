@@ -143,6 +143,12 @@ def build():
 
     def add(src, kind_key, kind_label):
         for g in src:
+            # file 是逻辑 id（不含物理前缀）；物理目录 games/ 只在前端 gameSrc() 拼一次。
+            # 若 manifest 里误写成 games/xxx，分享链接、收藏 key、i18n key 会一起漂掉，
+            # 所以在这里直接报错，而不是静默生成一份看着正常的数据。
+            f = str(g.get('file') or '')
+            if f.startswith('games/') or f.startswith('games\\'):
+                raise ValueError('manifest.file 不能带 games/ 前缀: ' + f)
             key = (kind_key, str(g['id']))
             if key in _seen:
                 continue  # manifest 内重复 id 去重，避免主页出现重复卡片

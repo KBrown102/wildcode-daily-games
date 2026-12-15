@@ -204,7 +204,7 @@ node tools/shot.cjs --url "file://$(pwd)/index.html" --out _v.png --w 1440 --h 9
 | `python tools/make_covers.py --cats` | 重出 21 张玩法类目底图（改了 `CAT_HUES` / 新增玩法类目时跑） |
 | `python tools/make_thumbs.py` | 补缺失的游戏内截图（`--force` 全重截，`--only=a,b` 指定，`--report` 只看覆盖，`--auto` 跳过开场遮罩） |
 | `python tools/build_three_global.py --ver=0.170.0` | 升级 Three.js（下载 module 版 → 转成 `_lib/three.global.js`） |
-| `本地预览.cmd`（双击）或 `python tools/serve.py` | 从站点根起本地服务（默认 8899，`--no-browser` 不开浏览器）。**只在需要 http 时用**——纯玩双击游戏 html 即可，WebGL 不需要服务 |
+| `python tools/serve.py` | 从仓库根起本地服务（默认 8899，`--no-browser` 不开浏览器）。**只在需要 http 时用**——纯玩双击 `games/` 下的游戏 html 即可，WebGL 不需要服务 |
 | `python i18n/extract_texts.py` | 刷新两张游戏文本 CSV（幂等，保留已填译文；`--stats` 只看进度） |
 | `python i18n/build_i18n.py` | 编译 `i18n-data.js`（`--check` 只报缺译） |
 | `node tests/home.test.cjs` | 90 项桩 DOM 断言 |
@@ -330,7 +330,7 @@ node tools/shot.cjs --url "file://$(pwd)/index.html" --out _v.png --w 1440 --h 9
    browser.test 内置了 hash 路由回退、手机沉浸式、封面懒加载的真浏览器断言。
 3. **`git status` 看改动范围**：只出现这次打算改的文件。提交总数「2167」只是首发基线，新增游戏后会变，以 `git status` 为准。
 4. **隐私自检，结果必须为空**：检查提交范围里有没有内部绝对路径、本机用户名、个人邮箱等。
-   具体正则见本地小纸条 AWS 验收节（正则本身不能在公开文档里写出，否则文档自己会被命中）。
+   具体正则见验收记录（正则本身不能在公开文档里写出，否则文档自己会被命中）。
    命中说明有私密信息进了暂存区，先排除再提交。
 5. **commit → push**：一件事一个 commit，信息写清楚；`git push origin main`。
 6. **等 Pages 部署完**（仓库 Actions 页 `pages-build-deployment` 变绿），线上点一遍：首页、`#/game/` 分享链接、返回键、改动涉及的游戏、手机打开一次。
@@ -340,6 +340,7 @@ node tools/shot.cjs --url "file://$(pwd)/index.html" --out _v.png --w 1440 --h 9
 **两条必须记住的坑**（补充 §6.3 / §6.5）：
 - **编号撞车会被 `build_index.py` 静默吞掉**：去重键是 `(kind_key, id)` 而非 file，同 kind 同 id 只留第一个，连 warning 都没有。新游戏编号先查重。
 - **封面文件名错一个字符不报错，只会静默回落渐变**：卡片按 `covers/<目录名>.webp` 找图，找不到不报错、只是那张卡变丑。批量换图务必逐字核对文件名。
+- **`_archive/` 被 `.gitignore` 的 `_*` 规则匹配**：目录里已跟踪的文件不受影响，但**新放进去的文件默认不会被提交**，需要 `git add -f <路径>` 显式加。归档只作留档，别把它当常规产出目录。
 
 ---
 
@@ -347,5 +348,5 @@ node tools/shot.cjs --url "file://$(pwd)/index.html" --out _v.png --w 1440 --h 9
 
 - [ ] 历史 368 款游戏名的 es/pt/ja 翻译（现在回退中文）
 - [ ] 游戏内文本（8791 条）接入语言切换 —— 需逐款改成读词表，或部署后 iframe 注入
-- [x] 根目录历史 `_probe*/_shot*` 调试产物归档到 `_archive/`（2026-12-15，52MB，未删除，见 `_archive/README.md`）
+- [x] 根目录历史 `_probe*/_shot*` 调试产物归档到 `_archive/`（2026-12-15，52MB，未删除，说明见归档目录内文件）
 - [ ] wildcode.club 上线：把 `games-data.js` + `i18n-data.js` 当数据源，做详情页与站点化外壳
