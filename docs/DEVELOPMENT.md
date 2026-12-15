@@ -136,6 +136,10 @@ cd /path/to/wildcode-daily-games
 
 - `tags` 四维齐全，每维 1–3 个，取值只能来自 `tag-taxonomy.json`。
 - 必须加 `tagsLocked: true`。
+- **竖屏设计稿游戏**（固定 `W×H` 且 `H>W`、靠 `min(vw/W, vh/H)` 等比缩放的）追加
+  `"portrait": {"w": 720, "h": 1160}`。`build_index.py` 会透传到 `games-data.js`，
+  PC 详情页据此按该比例改用竖屏 iframe 框，避免写死的 16:9 框把游戏压成中间一条窄带；
+  手机沉浸式已经 `100dvh` 铺满，不受此字段影响。当前 75 款带此字段（2026-12-15）。
 - 追加后校验：`python -c "import json;json.load(open('manifest.json',encoding='utf-8'))"`
 
 **③ 重建索引**

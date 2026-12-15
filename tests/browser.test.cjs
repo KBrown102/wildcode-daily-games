@@ -239,6 +239,31 @@ function ok(name, cond, detail) {
     favL.kids.length === 2 && favL.parent === 'wrap', JSON.stringify(favL));
   await ev('goHome()'); await sleep(350);
 
+  /* ---------------- 0.95 竖屏设计稿游戏详情页框（2026-12-15） ----------------
+     manifest.portrait → build_index.py → games-data.js → g.portrait：
+     PC 端按各自 W/H 给竖屏 iframe 框，否则 16:9 框把等比缩放的游戏压成中间窄带。 */
+  await ev("goGame('468-yoyo/index.html')"); await sleep(900);
+  const pf = await ev(`(()=>{const f=document.querySelector('#view.game .frame-wrap'),i=document.getElementById('gameFrame'),d=i&&i.contentDocument,v=d&&d.querySelector('#view');const r=e=>e?e.getBoundingClientRect():null;
+    return{cls:f&&f.className,pr:f&&f.style.getPropertyValue('--pr'),fw:f&&r(f).width,fh:f&&r(f).height,
+      iw:i&&r(i).width,vw:v&&r(v).width};})()`);
+  ok('竖屏款：frame-wrap 带 portrait 且 --pr=720/1160',
+    /portrait/.test(pf.cls || '') && pf.pr === '720/1160', JSON.stringify(pf));
+  ok('竖屏款：框比例≈720/1160', Math.abs(pf.fw / pf.fh - 720 / 1160) < 0.02, JSON.stringify(pf));
+  ok('竖屏款：高度受 78vh 上限约束', pf.fh <= 0.78 * 900 + 2 && pf.fh <= 820, JSON.stringify(pf));
+  ok('竖屏款：游戏舞台铺满 iframe 宽（>0.9）', pf.vw / pf.iw > 0.9, JSON.stringify(pf));
+  ok('竖屏款：无横向溢出', await ev('document.documentElement.scrollWidth<=window.innerWidth'));
+  await ev("goGame('283-springrun/index.html')"); await sleep(800);
+  const pf2 = await ev(`(()=>{const f=document.querySelector('#view.game .frame-wrap');return{
+    pr:f.style.getPropertyValue('--pr'),ratio:f.getBoundingClientRect().width/f.getBoundingClientRect().height};})()`);
+  ok('竖屏款：比例按各自设计稿（480/900≈0.533）',
+    pf2.pr === '480/900' && Math.abs(pf2.ratio - 480 / 900) < 0.02, JSON.stringify(pf2));
+  await ev("goGame('477-traffic-pulse/index.html')"); await sleep(800);
+  const pf3 = await ev(`(()=>{const f=document.querySelector('#view.game .frame-wrap');return{
+    cls:f.className,ratio:f.getBoundingClientRect().width/f.getBoundingClientRect().height};})()`);
+  ok('横屏款：无 portrait class 且仍是 16/9',
+    !/portrait/.test(pf3.cls) && Math.abs(pf3.ratio - 16 / 9) < 0.02, JSON.stringify(pf3));
+  await ev('goHome()'); await sleep(350);
+
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');
   ok('首页有横向分区（railwrap ≥ 2）', rails >= 2, '实际 ' + rails);
@@ -450,6 +475,12 @@ function ok(name, cond, detail) {
   ok('手机：抽屉含相关推荐', (await ev('document.querySelectorAll("#immerseSheet .ish-rec").length')) > 0);
   await ev('goBack()'); await sleep(450);
   ok('手机：返回退出 immersive', !(await ev('document.body.classList.contains("immersive")')));
+  await ev("goGame('468-yoyo/index.html')"); await sleep(700);
+  const mp = await ev(`(()=>{const i=document.getElementById('gameFrame'),f=document.querySelector('#view.game .frame-wrap'),r=f&&f.getBoundingClientRect();return{
+    cls:f&&f.className,ar:f&&getComputedStyle(f).aspectRatio,pos:i&&getComputedStyle(i).position,
+    fw:r&&r.width,fh:r&&r.height,iw:innerWidth,ih:innerHeight,imm:document.body.classList.contains('immersive')};})()`);
+  ok('手机：竖屏款仍沉浸铺满（PC 竖屏框规则不生效）',
+    mp.imm && mp.pos === 'fixed' && mp.ar === 'auto' && Math.abs(mp.fw - mp.iw) < 2, JSON.stringify(mp));
   // 恢复桌面视口，避免影响后续
   await S('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await S('Emulation.setTouchEmulationEnabled', { enabled: false });

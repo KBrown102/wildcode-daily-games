@@ -164,6 +164,11 @@ def build():
                 tags['play'] = [cat]
             e = {'n': g['id'], 'title': g['title'], 'date': g['date'],
                  'file': g['file'], 'kind': kind_label, 'cat': cat, 'tags': tags}
+            # 竖屏设计稿（固定 W×H + 等比缩放的游戏）：前端详情页据此改用竖屏 iframe 框。
+            # 数据只在 manifest 里维护一次，避免前端硬编码清单随新增游戏漂移。
+            portrait = g.get('portrait')
+            if isinstance(portrait, dict) and portrait.get('w') and portrait.get('h'):
+                e['portrait'] = {'w': int(portrait['w']), 'h': int(portrait['h'])}
             entries.append(e)
 
     add(data.get('games', []), 'g', 'game')
