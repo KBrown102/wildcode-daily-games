@@ -99,6 +99,10 @@ function ok(name, cond, detail) {
   await S('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await S('Page.navigate', { url: PAGE });
   await sleep(2400);
+  /* 用例前置：清掉跨运行残留的游玩计数。--user-data-dir 按随机端口复用时，
+     上次跑留下的 dg:plays=1 会被本次 +1 累加成 2，让「无双渲染」伪红（第 21 轮查清：
+     hook 调用栈只有一次 incPlay，不是产品双渲染）。真双渲染时本次仍会累加到 2，照样能检出。 */
+  await ev('localStorage.removeItem("dg:plays")');
 
   /* ---------------- 0. hash 路由 + 返回恢复（2026-12-15 详情页改造） ----------------
      桩 DOM 测不出地址栏与回退历史，这几条只有真浏览器能验。 */
@@ -109,8 +113,23 @@ function ok(name, cond, detail) {
     return location.hash.includes('mode=cat')&&location.hash.includes('cat=')&&location.hash.includes('sort=click');})()`));
   ok('进游戏 push 到 #/game/', await ev(`(()=>{
     goGame('001-karesansui/index.html'); return location.hash.indexOf('#/game/')===0;})()`));
-  ok('进游戏计数只 +1（无双渲染）',
-    (await ev('JSON.parse(localStorage.getItem("dg:plays")||"{}")["001-karesansui/index.html"]')) === 1);
+  /* 等导航真正落地再读计数：goGame 的 iframe 加载 / renderGame 是异步的，
+     原来紧跟着读固定状态，会让「无双渲染」这条首跑红、复跑绿（AWS 第 20 轮）。
+     改成轮询到计数出现且连续两次不变，最多 3 秒；真双渲染时收敛到 2，仍能被下面检出。 */
+  const nav = await ev(`(async()=>{
+    const key='001-karesansui/index.html';
+    const read=()=>JSON.parse(localStorage.getItem('dg:plays')||'{}')[key]||0;
+    let last=-1;
+    for(let i=0;i<60;i++){
+      const v=read();
+      if(v>0 && v===last && state.view==='game') return {v:v,settled:true};
+      last=v;
+      await new Promise(r=>setTimeout(r,50));
+    }
+    return {v:read(),settled:false};
+  })()`);
+  ok('导航已收敛（等 iframe 落地，不靠固定延时）', nav.settled === true, JSON.stringify(nav));
+  ok('进游戏计数只 +1（无双渲染）', nav.v === 1, JSON.stringify(nav));
   ok('进游戏 depth>0（钻取压栈）', (await ev('history.state && history.state.depth')) > 0);
   await ev('goBack()'); await sleep(500);
   const bx = JSON.parse(await ev('JSON.stringify({v:state.view,c:state.cat,s:state.sort,y:window.scrollY})'));
