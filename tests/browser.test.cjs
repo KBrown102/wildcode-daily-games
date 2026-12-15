@@ -360,7 +360,24 @@ function ok(name, cond, detail) {
   ok('手机：点搜索图标浮层展开', await ev('document.getElementById("searchSheet").classList.contains("open")'));
   await ev('document.getElementById("qs").value="枯山水"; onSheetSearch()'); await sleep(400);
   ok('手机：浮层搜索生效', (await ev('state.q')) === '枯山水' && (await ev('state.view')) === 'browse');
-  await ev('closeSearch()'); await ev('goHome()'); await sleep(400);
+  await ev('closeSearch()'); await sleep(200);
+  /* 8.6 筛选抽屉遮罩 + 收起条入面板（收口 B+C） */
+  await ev('goBrowse("all")'); await sleep(350);
+  await ev('openFilter()'); await sleep(300);
+  ok('手机：抽屉有遮罩', await ev('!!document.getElementById("filterMask")'));
+  ok('手机：body 锁滚（filter-open）', await ev('document.body.classList.contains("filter-open")'));
+  const fc = JSON.parse(await ev(`JSON.stringify((()=>{
+    const box=document.getElementById('tagpanelBox'), f=box&&box.querySelector('.fclose');
+    if(!box||!f) return {ok:false};
+    const br=box.getBoundingClientRect(), fr=f.getBoundingClientRect();
+    return {ok:true, inside:true, gap:Math.round(fr.top-br.top), boxH:Math.round(br.height)};})())`));
+  ok('手机：收起条在面板内部且贴近顶部（不再悬空）', fc.ok && fc.gap < 60, JSON.stringify(fc));
+  // 点面板外的遮罩：关闭抽屉、解锁滚动，且不跳走
+  const before = await ev('location.hash');
+  await ev('document.getElementById("filterMask").click()'); await sleep(350);
+  ok('手机：点遮罩关闭抽屉并解锁', !(await ev('state.filterOpen')) && !(await ev('document.body.classList.contains("filter-open")')));
+  ok('手机：点遮罩不跳到游戏', (await ev('location.hash')) === before);
+  await ev('goHome()'); await sleep(400);
   await S('Page.navigate', { url: PAGE + '#/game/001-karesansui/index.html' });
   await sleep(1600);
   ok('手机：body 进入 immersive', await ev('document.body.classList.contains("immersive")'));

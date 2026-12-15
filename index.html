@@ -754,12 +754,17 @@
       padding:6px 0;margin:6px 0 0;gap:8px;}
     #view .bar .chips{flex:1 1 100%;order:2;}
     #view .grid:not(.list){grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px;}
+    /* 筛选抽屉：遮罩 + 面板。fclose 挪进面板内部，不再用 76dvh 视口定位（此前悬空 312px） */
+    #filterMask{position:fixed;inset:0;z-index:87;background:rgba(0,0,0,.55);
+      -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}
+    body.filter-open{overflow:hidden;overscroll-behavior:none;}
     #tagpanelBox{position:fixed;left:0;right:0;bottom:0;z-index:88;max-height:76dvh;overflow:auto;
-      padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));
+      padding:10px 16px calc(18px + env(safe-area-inset-bottom,0px));
       background:rgba(14,16,23,.98);border-top:1px solid var(--line2);border-radius:18px 18px 0 0;
       box-shadow:0 -20px 60px rgba(0,0,0,.6);}
-    .fclose{position:fixed;left:0;right:0;bottom:calc(76dvh + 4px);z-index:89;text-align:center;
-      background:var(--bg);padding:8px;}
+    .fclose{position:sticky;top:-10px;z-index:2;text-align:center;color:var(--accent);
+      font-size:12.5px;letter-spacing:1px;padding:4px 0 10px;margin-bottom:2px;
+      background:rgba(14,16,23,.98);border-bottom:1px solid var(--line2);cursor:pointer;}
   }
   .right .rh{font-size:12px;letter-spacing:1px;}
   /* 16) 窄屏详情页 */
@@ -1224,6 +1229,8 @@ function navDecision(view, opts){
 /* 导航统一入口：先同步 state+渲染（桩测可用），再同步 URL */
 function setRoute(view, opts, fromHash){
   opts=opts||{};
+  /* 任何页面跳转都先收起筛选抽屉，避免 filter-open 锁滚残留 */
+  if(state.filterOpen){ state.filterOpen=false; syncFilterLock(); }
   var dec=navDecision(view, opts);
   if(dec.goBack && !fromHash && hasLoc()){ history.go(-dec.goBack); return; }  // 一次退到栈底「发现」，popstate 渲染
   if(view!=='game' && typeof document!=='undefined' && document.body) document.body.classList.remove('immersive');
@@ -1829,8 +1836,11 @@ function renderBrowse(){
       (n?'<span class="fsum">'+n+'</span>':'')+
       '<span class="fgo">'+esc(L('展开','Open'))+' ▾</span></div>';
   } else {
-    h+='<div id="tagpanelBox">'+tagPanelHTML()+'</div>';
-    if(mob) h+='<div class="fclose" onclick="closeFilter()">'+esc(L('收起筛选','Collapse'))+'</div>';
+    /* 遮罩：点面板外关闭，同时挡住卡片点击（此前点上方卡片会直接跳走、筛选白设） */
+    if(mob) h+='<div id="filterMask" onclick="closeFilter()"></div>';
+    h+='<div id="tagpanelBox">';
+    if(mob) h+='<div class="fclose" onclick="closeFilter()">▾ '+esc(L('收起筛选','Collapse'))+'</div>';
+    h+=tagPanelHTML()+'</div>';
   }
   if(!list.length){
     const favOnly = (state.filter==='fav' && !hasTagFilter());
@@ -1855,8 +1865,9 @@ function toggleSortMenu(ev){
   m.classList.toggle('hidden');
 }
 function closeSortMenu(){ const m=document.getElementById('sortMenu'); if(m) m.classList.add('hidden'); }
-function openFilter(){ state.filterOpen=true; renderBrowse(); }
-function closeFilter(){ state.filterOpen=false; renderBrowse(); }
+function syncFilterLock(){ if(typeof document!=='undefined' && document.body) document.body.classList.toggle('filter-open', state.filterOpen); }
+function openFilter(){ state.filterOpen=true; syncFilterLock(); renderBrowse(); }
+function closeFilter(){ if(!state.filterOpen) return; state.filterOpen=false; syncFilterLock(); renderBrowse(); }
 function onSearch(){
   const q=document.getElementById('q'); state.q=q?q.value.trim():'';
   if(state.q && state.view!=='browse'){
