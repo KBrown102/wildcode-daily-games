@@ -170,6 +170,10 @@ function ok(name, cond, detail) {
   ok('收藏页底栏高亮「收藏」',
     await ev(`document.querySelector('#tabbar [data-tab=fav]').classList.contains('on')`));
   await ev('goHome()'); await sleep(300);
+  ok('首页隐藏返回按钮', !(await ev('document.body.classList.contains("subview")')));
+  await ev("goCat('解谜')"); await sleep(300);
+  ok('分类二级页显示返回按钮', await ev('document.body.classList.contains("subview")'));
+  await ev('goHome()'); await sleep(300);
 
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');
@@ -309,6 +313,12 @@ function ok(name, cond, detail) {
     (await ev('getComputedStyle(document.getElementById("tabbar")).display')) === 'flex');
   ok('手机：普通页顶栏可见',
     (await ev('getComputedStyle(document.getElementById("topbar")).display')) !== 'none');
+  ok('手机：搜索图标可见', (await ev('getComputedStyle(document.getElementById("searchBtn")).display')) !== 'none');
+  await ev('openSearch()'); await sleep(200);
+  ok('手机：点搜索图标浮层展开', await ev('document.getElementById("searchSheet").classList.contains("open")'));
+  await ev('document.getElementById("qs").value="枯山水"; onSheetSearch()'); await sleep(400);
+  ok('手机：浮层搜索生效', (await ev('state.q')) === '枯山水' && (await ev('state.view')) === 'browse');
+  await ev('closeSearch()'); await ev('goHome()'); await sleep(400);
   await S('Page.navigate', { url: PAGE + '#/game/001-karesansui/index.html' });
   await sleep(1600);
   ok('手机：body 进入 immersive', await ev('document.body.classList.contains("immersive")'));
