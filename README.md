@@ -4,7 +4,7 @@
 <p>
 <img src="https://img.shields.io/badge/games-490-blue?style=flat-square" alt="490 款游戏">
 <img src="https://img.shields.io/badge/i18n-5%20languages-blueviolet?style=flat-square" alt="五语索引">
-<img src="https://img.shields.io/badge/portrait-75%20adapted-orange?style=flat-square" alt="75 款竖屏适配">
+<img src="https://img.shields.io/badge/portrait-76%20adapted-orange?style=flat-square" alt="76 款竖屏适配">
 <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT">
 <img src="https://img.shields.io/badge/deploy-GitHub%20Pages-181717?style=flat-square&logo=github" alt="GitHub Pages">
 </p>
@@ -31,7 +31,7 @@
 </table>
 
 - **PC 分类页**用自适应网格铺满（1440px 下 6 列），工具条吸顶、筛选状态全部写进 URL，链接可分享、刷新不丢。
-- **竖屏设计稿**的游戏不套 16:9 框：`manifest.json` 里记各自的 `{w,h}`，PC 详情页按真实比例出框，75 款受益；手机端本来就走沉浸式全屏。
+- **竖屏设计稿**的游戏不套 16:9 框：`manifest.json` 里记各自的 `{w,h}`，PC 详情页按真实比例出框，76 款受益；手机端本来就走沉浸式全屏。
 - **手机端**导航收进底部 4 个 tab，游戏 iframe 铺满 `100dvh` 并处理安全区；iPad 保持桌面布局。
 
 ---
@@ -194,7 +194,7 @@ flowchart TD
 | --- | --- | --- |
 | 早期（~#400） | Canvas 单文件快速验证 | 「机制有没有意思」 |
 | 中期（#400–445） | 拆 `game.js` 内核 + `render.js` 渲染 + `index.html` 粘合 | 核心逻辑零 DOM 依赖，可 Node 桩测；引入 `noop 恒 0` / 梯度验收 |
-| 后期（#445+） | 部分题材上真 3D（`_lib/` 共享 three.js） | 保留 2D 版做对照；75 款竖屏设计稿按稿出框 |
+| 后期（#445+） | 部分题材上真 3D（`_lib/` 共享 three.js） | 保留 2D 版做对照；76 款竖屏设计稿按稿出框 |
 
 验收纪律：`noop 恒 0`、`strong/random ≥5×` 梯度、`save/restore`、Node 内核桩测、
 CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框、分类网格），完整口径见
@@ -208,12 +208,12 @@ CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框�
 
 | # | 标题 | 核心机制 | 日期 |
 | --- | --- | --- | --- |
-| 479 | [铁壁 · Iron Bulwark](games/479-iron-bulwark/index.html) | 俯视坦克保卫战：守住中央信标，直线弹道 + 可破砖墙，敌军按波次自适应来袭（scout / gunner / heavy），开火与移动解耦、清波回基地耐久，连续击毁叠倍率；累计击杀解锁五款涂装 | 2026-12-16 |
+| 479 | [铁壁 · Iron Bulwark](games/479-iron-bulwark/index.html) | 俯视坦克保卫战：守住底部中央的信标，直线弹道 + 可破砖墙，敌军按波次自适应来袭（scout / gunner / heavy），开火与移动解耦、清波回基地耐久，连续击毁叠倍率；累计击杀解锁五款涂装 | 2026-12-16 |
 | 478 | [玉牌 · Jade Tiles](games/478-jade-tiles/index.html) | 麻将纸牌：点两张相同的「通透牌」（无压牌、左右至少一侧空）成对请走，清空牌阵过关；12 局从 28 张叠到 144 张整副，3 秒连击叠倍率、5 连击送锦囊（提示/重排），死局自动重排绝不卡死 | 2026-12-16 |
 | 477 | [绿灯调度 · Traffic Pulse](games/477-traffic-pulse/index.html) | 全红开局，按 Q / E 切换方向，先清空路口 1.15 秒再放行；四向车流真实跟车排队，连续通过叠倍率，90 秒一班、三城区随最佳分解锁 | 2026-12-15 |
 
 <details>
-<summary><b>精选十款</b>（展开看机制摘要，完整 490 款见 <a href="docs/CATALOG.md">docs/CATALOG.md</a>）</summary>
+<summary><b>精选十款</b>（展开看机制摘要；<a href="docs/CATALOG.md">docs/CATALOG.md</a> 收录到 476，之后的见首页）</summary>
 
 | # | 标题 | 一句话机制 |
 | --- | --- | --- |
