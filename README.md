@@ -119,7 +119,7 @@ flowchart TB
   subgraph H["⑤ 我的调试与会审"]
     H1["真机截图反馈<br/>iPhone / 微信内置 / iPad 等七台"]
     H2["定位根因 → 返工 → 补回归断言"]
-    H3["小纸条轮次制<br/>豆姐 / AWS Quick / DeepSeek 会审"]
+    H3["轮次制纸条会审<br/>豆姐 / AWS Quick / DeepSeek"]
     H1 --> H2 --> H3
   end
   subgraph P["⑥ 收录与回喂"]
