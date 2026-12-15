@@ -358,8 +358,11 @@ function ok(name, cond, detail) {
       const r=e.getBoundingClientRect(); return r.left>=-1 && r.right<=cw+1;});})()`));
   await ev('openSearch()'); await sleep(200);
   ok('手机：点搜索图标浮层展开', await ev('document.getElementById("searchSheet").classList.contains("open")'));
+  ok('手机：搜索浮层输入框已同步聚焦（G）', await ev('document.activeElement===document.getElementById("qs")'),
+    await ev('document.activeElement && document.activeElement.id'));
   await ev('document.getElementById("qs").value="枯山水"; onSheetSearch()'); await sleep(400);
   ok('手机：浮层搜索生效', (await ev('state.q')) === '枯山水' && (await ev('state.view')) === 'browse');
+  ok('手机：搜完浮层自动收起（D）', !(await ev('document.getElementById("searchSheet").classList.contains("open")')));
   await ev('closeSearch()'); await sleep(200);
   /* 8.6 筛选抽屉遮罩 + 收起条入面板（收口 B+C） */
   await ev('goBrowse("all")'); await sleep(350);
