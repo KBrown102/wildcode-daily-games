@@ -428,6 +428,27 @@ function ok(name, cond, detail) {
   await S('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await S('Emulation.setTouchEmulationEnabled', { enabled: false });
 
+  /* ---------------- 8.8 V2 封面预览分支（?v2=1，默认关闭） ---------------- */
+  ok('默认：卡片不引用 covers/v2/',
+    (await ev(`[...document.querySelectorAll('.gcard .cov')].filter(e=>e.getAttribute('src').includes('covers/v2/')).length`)) === 0);
+  await S('Page.navigate', { url: PAGE + '?v2=1#/' }); await sleep(1600);
+  ok('?v2=1：location.search 保留', (await ev('location.search')) === '?v2=1');
+  ok('?v2=1：v2Preview 打开', await ev('v2Preview()'));
+  const v2s = JSON.parse(await ev(`JSON.stringify((()=>{
+    const a=[...document.querySelectorAll('.gcard .cov')];
+    return {total:a.length, v2:a.filter(e=>e.getAttribute('src').includes('covers/v2/')).length,
+            withBack:a.filter(e=>e.getAttribute('onerror')).length,
+            old:a.filter(e=>e.getAttribute('src')==='covers/001-karesansui.webp').length};})())`));
+  ok('?v2=1：登记款改读 v2 且带回落', v2s.v2 > 0 && v2s.withBack === v2s.v2, JSON.stringify(v2s));
+  ok('?v2=1：未登记款仍读 covers/', v2s.old === 1, JSON.stringify(v2s));
+  ok('?v2=1：v2 封面可解码',
+    await ev(`new Promise(res=>{const i=new Image();i.onload=()=>res(true);i.onerror=()=>res(false);i.src='covers/v2/477-traffic-pulse.webp';})`));
+  ok('?v2=1：缺样张时 onerror 回落原封面',
+    await ev(`(()=>{const e=document.querySelector('.gcard .cov[src*="covers/v2/"]');return !!e && /this\\.src='covers\\//.test(e.getAttribute('onerror')||'');})()`));
+  await S('Page.navigate', { url: PAGE + '#/' }); await sleep(1200);
+  ok('去掉 ?v2=1 后恢复默认路径',
+    (await ev(`[...document.querySelectorAll('.gcard .cov')].filter(e=>e.getAttribute('src').includes('covers/v2/')).length`)) === 0);
+
   /* ---------------- 9. 零报错 ---------------- */
   const errs = cdp.events.filter(e =>
     e.method === 'Runtime.exceptionThrown' ||

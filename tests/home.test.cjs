@@ -55,7 +55,7 @@ const API = ['T','TX','titleOf','needOf','catOf','tagLineOf','dimLabel','renderH
   'setLang','renderLangMenu','setTag','clearAllTags','setFilter','setSort','setLayout',
   'goBrowse','goHome','goFilterFav','filteredGames','state','GAMES','TAG_DIMS','TAG_INDEX','LANGS',
   'gcardHTML','heroHTML','sectionHTML','catGridHTML','hashPicks','heroGames','hoverTags','thumbBg',
-  'coverBg','gradOf','railStepPx','railGo','railGlide','railSync','initRails','RAILS',
+  'coverBg','coverImg','coverPath','v2Preview','V2_COVERS','gradOf','railStepPx','railGo','railGlide','railSync','initRails','RAILS',
   'isFav','toggleFav','onSearch'];
 const code = m[1] + '\n;globalThis.__api={' + API.join(',') + ',LANG_get:()=>LANG' +
   '};';
@@ -230,6 +230,25 @@ ok('缺图仍保留渐变兜底', A.coverBg(Object.assign({}, gWithThumb, { cove
 if (gWithThumb) ok('有截图的卡片渲染 .pv 预览层', A.gcardHTML(gWithThumb, '').includes('class="pv"'));
 if (gNoThumb) ok('无截图的卡片不渲染 .pv（避免 404）', !A.gcardHTML(gNoThumb, '').includes('class="pv"'));
 ok('封面与预览是两张不同的图', A.coverBg(gWithThumb) !== A.thumbBg(gWithThumb));
+
+console.log('\n=== V2 封面预览分支（?v2=1，默认关闭）===');
+const gV2 = A.GAMES.find(g => g.file && g.file.indexOf('477-traffic-pulse/') === 0);
+const gOld = A.GAMES.find(g => g.file && g.file.indexOf('001-karesansui/') === 0);
+ok('16 款清单与登记表一致', Object.keys(A.V2_COVERS).length === 16);
+ok('默认关闭：coverPath 走 covers/', A.coverPath(gV2) === 'covers/477-traffic-pulse.webp');
+ok('默认关闭：coverImg 不带回落', !A.coverImg(gV2).includes('onerror'));
+global.location = { search: '?v2=1' };
+ok('?v2=1 打开预览', A.v2Preview() === true);
+ok('?v2=1：登记款 coverPath 走 v2', A.coverPath(gV2) === 'covers/v2/477-traffic-pulse.webp');
+ok('?v2=1：登记款 coverBg 走 v2', A.coverBg(gV2).includes('covers/v2/'));
+ok('?v2=1：登记款 coverImg 走 v2 且带回落',
+  A.coverImg(gV2).includes('covers/v2/477-traffic-pulse.webp') &&
+  A.coverImg(gV2).includes("this.src='covers/477-traffic-pulse.webp'"));
+ok('?v2=1：未登记款仍走 covers/ 且无回落',
+  A.coverPath(gOld) === 'covers/001-karesansui.webp' && !A.coverImg(gOld).includes('onerror'));
+ok('?v2=1：cover===0 仍不输出 img', A.coverImg(Object.assign({}, gV2, { cover: 0 })) === '');
+delete global.location;
+ok('去掉参数后恢复默认', A.v2Preview() === false && A.coverPath(gV2) === 'covers/477-traffic-pulse.webp');
 
 console.log('\n=== 横向列表翻页 ===');
 const sec = A.sectionHTML('ui.sec.new', A.GAMES.slice(0, 6), {});
