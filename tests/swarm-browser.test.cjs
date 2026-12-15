@@ -7,11 +7,13 @@ const PAGE = 'file:///' + path.join(ROOT, 'games', '476-swarm-dive', 'index.html
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function findChrome() {
   if (process.env.CHROME_EXE && fs.existsSync(process.env.CHROME_EXE)) return process.env.CHROME_EXE;
-  const base = path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright');
-  if (!fs.existsSync(base)) return null;
-  for (const d of fs.readdirSync(base).filter(x => x.startsWith('chromium_headless_shell-')).sort().reverse()) {
-    for (const sub of fs.readdirSync(path.join(base, d))) { const exe = path.join(base, d, sub, 'chrome-headless-shell.exe'); if (fs.existsSync(exe)) return exe; }
-  }
+  /* 系统 Chrome 优先；headless-shell 内核在本套 CDP 脚本里会卡 Page.enable timeout，不作兜底。可用 CHROME_EXE 显式覆盖。 */
+  const sys = ['C://Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C://Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium'];
+  for (const exe of sys) if (fs.existsSync(exe)) return exe;
   return null;
 }
 class CDP {

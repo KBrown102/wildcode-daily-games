@@ -3,7 +3,17 @@
 const {spawn}=require('child_process');const fs=require('fs'),os=require('os'),path=require('path');
 const ROOT=path.resolve(__dirname,'..');const PAGE='file:///'+path.join(ROOT,'games', '477-traffic-pulse','index.html').replace(/\\/g,'/');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function findChrome(){if(process.env.CHROME_EXE&&fs.existsSync(process.env.CHROME_EXE))return process.env.CHROME_EXE;/* 系统 Chrome 优先：headless-shell 在某些 Windows 上 Page.enable 会卡死（CDP 扁平会话不响应） */const sys=['C:////Program Files\\Google\\Chrome\\Application\\chrome.exe','C:////Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',path.join(os.homedir(),'AppData','Local','Google','Chrome','Application','chrome.exe'),'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome','/usr/bin/chromium'];for(const exe of sys)if(fs.existsSync(exe))return exe;const base=path.join(os.homedir(),'AppData','Local','ms-playwright');if(!fs.existsSync(base))return null;for(const d of fs.readdirSync(base).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse())for(const sub of fs.readdirSync(path.join(base,d))){const exe=path.join(base,d,sub,'chrome-headless-shell.exe');if(fs.existsSync(exe))return exe;}return null;}
+function findChrome() {
+  if (process.env.CHROME_EXE && fs.existsSync(process.env.CHROME_EXE)) return process.env.CHROME_EXE;
+  /* 系统 Chrome 优先；headless-shell 内核在本套 CDP 脚本里会卡 Page.enable timeout，不作兜底。可用 CHROME_EXE 显式覆盖。 */
+  const sys = ['C://Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C://Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium'];
+  for (const exe of sys) if (fs.existsSync(exe)) return exe;
+  return null;
+}
 class CDP{constructor(ws){this.ws=ws;this.id=0;this.pending=new Map();this.events=[];ws.addEventListener('message',ev=>{const m=JSON.parse(ev.data);if(m.id&&this.pending.has(m.id)){const p=this.pending.get(m.id);this.pending.delete(m.id);m.error?p.rej(new Error(JSON.stringify(m.error))):p.res(m.result);}else if(m.method)this.events.push(m);});}send(method,params,sessionId){const id=++this.id;return new Promise((res,rej)=>{this.pending.set(id,{res,rej});this.ws.send(JSON.stringify({id,method,params:params||{},sessionId}));setTimeout(()=>{if(this.pending.has(id)){this.pending.delete(id);rej(new Error('timeout '+method));}},20000);});}}
 let PASS=0,FAIL=0;const ok=(n,c,e)=>{if(c){PASS++;console.log('  ✓ '+n);}else{FAIL++;console.log('  ✗ '+n+(e===undefined?'':' → '+e));}};
 (async()=>{

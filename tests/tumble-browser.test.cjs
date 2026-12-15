@@ -3,7 +3,17 @@
 const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
 const ROOT=path.resolve(__dirname,'..'),PAGE='file:///'+path.join(ROOT,'games', '472-tumble-tower','index.html').replace(/\\/g,'/');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function chrome(){const b=path.join(os.homedir(),'AppData/Local/ms-playwright');if(!fs.existsSync(b))return null;for(const d of fs.readdirSync(b).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse())for(const s of fs.readdirSync(path.join(b,d))){const p=path.join(b,d,s,'chrome-headless-shell.exe');if(fs.existsSync(p))return p;}return null;}
+function chrome(){
+  if (process.env.CHROME_EXE && fs.existsSync(process.env.CHROME_EXE)) return process.env.CHROME_EXE;
+  /* 系统 Chrome 优先；headless-shell 内核在本套 CDP 脚本里会卡 Page.enable timeout，不作兜底。可用 CHROME_EXE 显式覆盖。 */
+  const sys = ['C://Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C://Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium'];
+  for (const exe of sys) if (fs.existsSync(exe)) return exe;
+  return null;
+}
 let pass=0,fail=0;function ok(n,c,d){if(c){pass++;console.log('  ✓ '+n);}else{fail++;console.log('  ✗ '+n+(d?' → '+d:''));}}
 (async()=>{
  const exe=chrome();if(!exe)throw Error('无 Chrome');const port=9870+Math.floor(Math.random()*120);

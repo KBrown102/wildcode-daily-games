@@ -7,8 +7,7 @@ const PAGE = 'file:///' + path.join(ROOT, 'games', '479-iron-bulwark', 'index.ht
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function findChrome() {
   if (process.env.CHROME_EXE && fs.existsSync(process.env.CHROME_EXE)) return process.env.CHROME_EXE;
-  /* 与其余 *-browser 脚本统一：系统 Chrome 优先。
-     ms-playwright 的 chrome-headless-shell.exe 在本套 CDP 脚本里会卡 Page.enable timeout，不进候选。 */
+  /* 系统 Chrome 优先；headless-shell 内核在本套 CDP 脚本里会卡 Page.enable timeout，不作兜底。可用 CHROME_EXE 显式覆盖。 */
   const sys = ['C://Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C://Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
     path.join(os.homedir(), 'AppData', 'Local', 'Google', 'Chrome', 'Application', 'chrome.exe'),
