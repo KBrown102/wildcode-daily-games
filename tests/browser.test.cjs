@@ -206,7 +206,12 @@ function ok(name, cond, detail) {
   ok('首页隐藏返回按钮', !(await ev('document.body.classList.contains("subview")')));
   await ev("goCat('解谜')"); await sleep(300);
   ok('分类二级页显示返回按钮', await ev('document.body.classList.contains("subview")'));
-  await ev('goHome()'); await sleep(300);
+  /* 键名统一回归：站内从分类页钻进游戏，桌面顶栏「分类」仍高亮（tab 由 browse 统一为 cats） */
+  await ev('goGame("001-karesansui/index.html")'); await sleep(450);
+  ok('分类页钻进游戏：顶栏「分类」高亮（键名统一）',
+    await ev(`document.querySelector('#mainnav [data-nav=cats]').classList.contains('on')`),
+    await ev('JSON.stringify(history.state)'));
+  await ev('goHome()'); await sleep(600);
 
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');
@@ -356,13 +361,26 @@ function ok(name, cond, detail) {
   ok('手机：顶栏 logo/搜索不溢出屏幕', await ev(`(()=>{const cw=document.documentElement.clientWidth;
     return [...document.querySelectorAll('#logo,#searchBtn')].every(e=>{
       const r=e.getBoundingClientRect(); return r.left>=-1 && r.right<=cw+1;});})()`));
+  await ev('goBrowse("all")'); await sleep(350);
   await ev('openSearch()'); await sleep(200);
   ok('手机：点搜索图标浮层展开', await ev('document.getElementById("searchSheet").classList.contains("open")'));
   ok('手机：搜索浮层输入框已同步聚焦（G）', await ev('document.activeElement===document.getElementById("qs")'),
     await ev('document.activeElement && document.activeElement.id'));
-  await ev('document.getElementById("qs").value="枯山水"; onSheetSearch()'); await sleep(400);
-  ok('手机：浮层搜索生效', (await ev('state.q')) === '枯山水' && (await ev('state.view')) === 'browse');
-  ok('手机：搜完浮层自动收起（D）', !(await ev('document.getElementById("searchSheet").classList.contains("open")')));
+  /* D 返工回归：逐字键入时浮层不关、焦点不丢，hash 里 q 始终是完整词 */
+  await ev('document.getElementById("qs").value="方"; onSheetInput()'); await sleep(300);
+  ok('手机：逐字键入第 1 字浮层保持打开',
+    await ev('document.getElementById("searchSheet").classList.contains("open")') &&
+    await ev('document.activeElement===document.getElementById("qs")'));
+  await ev('document.getElementById("qs").value="方块"; onSheetInput()'); await sleep(300);
+  ok('手机：逐字键入第 2 字仍在浮层内且 q 完整',
+    await ev('document.getElementById("searchSheet").classList.contains("open")') &&
+    (await ev('state.q')) === '方块' &&
+    decodeURIComponent(await ev('location.hash')).indexOf('q=方块') >= 0,
+    await ev('state.q + " | " + decodeURIComponent(location.hash)'));
+  await ev('onSheetSearch()'); await sleep(300);
+  ok('手机：回车确认后浮层才收起（D）',
+    !(await ev('document.getElementById("searchSheet").classList.contains("open")')) &&
+    (await ev('state.q')) === '方块' && (await ev('state.view')) === 'browse');
   await ev('closeSearch()'); await sleep(200);
   /* 8.6 筛选抽屉遮罩 + 收起条入面板（收口 B+C） */
   await ev('goBrowse("all")'); await sleep(350);

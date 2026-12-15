@@ -848,7 +848,9 @@
 </div>
 
 <div id="searchSheet">
-  <input id="qs" data-i18n-ph="ui.top.search" placeholder="搜索游戏名 / 编号…" oninput="onSheetSearch()" autocomplete="off">
+  <input id="qs" data-i18n-ph="ui.top.search" placeholder="搜索游戏名 / 编号…"
+         oninput="onSheetInput()" enterkeyhint="search"
+         onkeydown="if(event.key==='Enter'){event.preventDefault();onSheetSearch()}" autocomplete="off">
   <button onclick="closeSearch()" aria-label="Close">✕</button>
 </div>
 
@@ -1215,7 +1217,7 @@ function navDecision(view, opts){
   var rootOk=(hasLoc() && history.state && history.state.dg) ? (history.state.root!==false) : true;
   var target=view==='home' ? 'home' : view==='profile' ? 'me'
     : view==='browse' && opts && opts.filter==='fav' ? 'fav'
-    : view==='browse' ? 'browse' : curTab;
+    : view==='browse' ? 'cats' : curTab;   // 与 topKey/tabFromHash/mainnav 统一用 cats
   if(kind==='drill') return {replace:false, tab:target, goBack:0};
   if(kind==='filter') return {replace:true, tab:curTab, goBack:0};
   // tab：历史栈固定是 [发现(depth0), 当前tab, …钻取]；回发现一次退到底，避免四个 tab 各压一层
@@ -1229,8 +1231,9 @@ function navDecision(view, opts){
 /* 导航统一入口：先同步 state+渲染（桩测可用），再同步 URL */
 function setRoute(view, opts, fromHash){
   opts=opts||{};
-  /* 任何页面跳转都先收起筛选抽屉，避免 filter-open 锁滚残留 */
+  /* 任何页面跳转都先收起筛选抽屉与搜索浮层，避免锁滚残留、浮层盖住游戏页 */
   if(state.filterOpen){ state.filterOpen=false; syncFilterLock(); }
+  closeSearch();
   var dec=navDecision(view, opts);
   if(dec.goBack && !fromHash && hasLoc()){ history.go(-dec.goBack); return; }  // 一次退到栈底「发现」，popstate 渲染
   if(view!=='game' && typeof document!=='undefined' && document.body) document.body.classList.remove('immersive');
@@ -1883,10 +1886,19 @@ function openSearch(){ const s=document.getElementById('searchSheet'); if(!s) re
   /* iOS Safari 只认用户点击同一事件里同步调用的 focus()，setTimeout 里不弹键盘（收口 G） */
   if(qs.focus) qs.focus(); }
 function closeSearch(){ const s=document.getElementById('searchSheet'); if(s) s.classList.remove('open'); }
+/* 逐字输入：只在分类页里实时过滤，浮层保持打开、焦点不丢；首页/我的等只更新输入框，
+   跳转留给回车，否则敲第一个字就钻进分类页、后面每个字都在重渲染（收口 D 返工） */
+function onSheetInput(){
+  const qs=document.getElementById('qs'); state.q=qs.value.trim();
+  const q=document.getElementById('q'); if(q) q.value=state.q;
+  if(state.view!=='browse') return;
+  refreshList(); goHash(null,true);
+}
+/* 回车 / 点搜索键确认：这时才收起浮层；不在分类页则 drill 进分类页 */
 function onSheetSearch(){
   const qs=document.getElementById('qs'); state.q=qs.value.trim();
   const q=document.getElementById('q'); if(q) q.value=state.q;
-  closeSearch();   // 搜完收起浮层，让用户立刻看到结果（收口 D）
+  closeSearch();
   if(state.view!=='browse'){ setRoute('browse',{mode:'all',filter:'all',q:state.q,kind:'drill'}); return; }
   refreshList(); goHash(null,true);
 }
