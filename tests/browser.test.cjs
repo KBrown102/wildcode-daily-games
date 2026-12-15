@@ -213,6 +213,32 @@ function ok(name, cond, detail) {
     await ev('JSON.stringify(history.state)'));
   await ev('goHome()'); await sleep(600);
 
+  /* ---------------- 0.9 PC 分类/收藏页布局回归（2026-12-15，bhead 漏闭合） ----------------
+     症状：漏 </div> 后 bar / 标签面板 / grid 被吞进 .bhead 的 flex 容器，
+     PC 宽屏下 grid 被压成 221px 单列，右侧大片留白；收藏页同病（共用 renderBrowse）。 */
+  await ev('goBrowse("all")'); await sleep(400);
+  const pcL = await ev(`(()=>{const w=document.querySelector('#view .wrap'),b=document.querySelector('#view .bhead'),g=document.querySelector('#view .grid');return{
+    wrap:w.getBoundingClientRect().width,grid:g.getBoundingClientRect().width,
+    cols:getComputedStyle(g).gridTemplateColumns.split(' ').length,
+    parent:g.parentElement.className,kids:[...b.children].map(e=>e.className||e.tagName),
+    barParent:document.querySelector('#view .bar').parentElement.className,
+    tpParent:document.querySelector('#tagpanelBox').parentElement.className};})()`);
+  ok('PC 分类页：bhead 只含标题与计数', pcL.kids.length === 2 && pcL.kids[1] === 'bcnt', JSON.stringify(pcL.kids));
+  ok('PC 分类页：工具条/标签面板/网格直属 wrap',
+    pcL.barParent === 'wrap' && pcL.tpParent === 'wrap' && pcL.parent === 'wrap', JSON.stringify(pcL));
+  ok('PC 分类页：网格铺满内容宽且 ≥4 列', pcL.grid > pcL.wrap * 0.9 && pcL.cols >= 4, JSON.stringify(pcL));
+  ok('PC 分类页：无横向溢出', await ev('document.documentElement.scrollWidth<=window.innerWidth'));
+  await ev('setLayout("list")'); await sleep(300);
+  ok('PC 分类页：列表模式通栏',
+    (await ev('document.querySelector("#view .grid").getBoundingClientRect().width')) > pcL.wrap * 0.9);
+  await ev('setLayout("grid")'); await sleep(200);
+  await ev('goFavTab()'); await sleep(350);
+  const favL = await ev(`(()=>{const b=document.querySelector('#view .bhead'),g=document.querySelector('#view .grid'),e=document.querySelector('#view .empty');return{
+    kids:[...b.children].map(x=>x.className||x.tagName),parent:g?g.parentElement.className:(e?e.parentElement.className:'none')};})()`);
+  ok('PC 收藏页：同一渲染函数未复发',
+    favL.kids.length === 2 && favL.parent === 'wrap', JSON.stringify(favL));
+  await ev('goHome()'); await sleep(350);
+
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');
   ok('首页有横向分区（railwrap ≥ 2）', rails >= 2, '实际 ' + rails);
