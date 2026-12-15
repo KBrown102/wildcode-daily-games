@@ -164,6 +164,10 @@ function ok(name, cond, detail) {
   await ev('goProfile()'); await sleep(300);
   ok('个人页顶栏高亮「我的」',
     await ev(`document.querySelector('#mainnav [data-nav=me]').classList.contains('on')`));
+  ok('个人页内容在前、设置折叠在后', await ev(`(()=>{
+    const ps=[...document.querySelectorAll('.profile .psec')];
+    const one=ps.find(e=>e.classList.contains('psettings'));
+    return !!one && one.tagName==='DETAILS' && ps.indexOf(one)===ps.length-1;})()`));
   await ev('goFavTab()'); await sleep(300);
   ok('收藏页顶栏高亮「收藏」',
     await ev(`document.querySelector('#mainnav [data-nav=fav]').classList.contains('on')`));
