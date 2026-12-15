@@ -186,6 +186,11 @@ els['q'].value = '';
 A.onSearch();
 
 console.log('\n=== 输入法回车 / 组合态兜底 ===');
+ok('#qs 回车带组合态判断', /onkeydown="[^"]*imeComposingEcho/.test(html));
+ok('#qs 有 compositionstart/end', /oncompositionstart="imeStart\(\)"/.test(html) &&
+  /oncompositionend="imeEnd\(\)"/.test(html));
+ok('首页不再有 ?v2=1 / 预览分支痕迹', !html.includes('?v2=1') &&
+  !html.includes('v2Preview') && !html.includes('V2_COVERS'));
 ok('isComposing 的 Enter 被挡', A.imeComposingEcho({ key:'Enter', isComposing:true }) === true);
 ok('keyCode===229 的 Enter 被挡', A.imeComposingEcho({ key:'Enter', keyCode:229 }) === true);
 A.imeStart();
@@ -255,9 +260,6 @@ ok('16 张样张与上线封面逐张字节一致', v2f.length === 16 && v2f.eve
 ok('预览分支已移除（无 v2Preview / V2_COVERS）', A.v2Preview === undefined && A.V2_COVERS === undefined);
 ok('coverPath 恒走 covers/', A.coverPath(gV2) === 'covers/477-traffic-pulse.webp' &&
   A.coverPath(gOld) === 'covers/001-karesansui.webp');
-global.location = { search: '?v2=1' };
-ok('带 ?v2=1 也不改变路径（参数已失效）', A.coverPath(gV2) === 'covers/477-traffic-pulse.webp');
-delete global.location;
 ok('coverBg 双层：封面 + 渐变兜底',
   A.coverBg(gV2).includes('covers/477-traffic-pulse.webp') && A.coverBg(gV2).includes('linear-gradient'));
 ok('coverImg 不带 onerror 回落', !A.coverImg(gV2).includes('onerror') &&

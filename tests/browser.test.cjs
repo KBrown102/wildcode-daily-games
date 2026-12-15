@@ -498,11 +498,6 @@ function ok(name, cond, detail) {
     const a=${JSON.stringify(v2f.map(f => 'covers/' + f))};
     let n=0; for(const s of a){ if(await new Promise(res=>{const i=new Image();i.onload=()=>res(true);i.onerror=()=>res(false);i.src=s;})) n++; }
     return n===a.length;})()`));
-  await S('Page.navigate', { url: PAGE + '?v2=1#/' }); await sleep(1600);
-  ok('?v2=1 参数已失效，封面仍走 covers/',
-    (await ev(`(()=>{const a=[...document.querySelectorAll('.gcard .cov')];return a.length>0 &&
-      a.filter(e=>e.getAttribute('src').includes('covers/v2/')).length===0 &&
-      typeof window.v2Preview==='undefined';})()`)));
   await S('Page.navigate', { url: PAGE + '#/' }); await sleep(1200);
 
   /* ---------------- 9. 零报错 ---------------- */

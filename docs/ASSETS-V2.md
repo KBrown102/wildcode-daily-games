@@ -51,7 +51,7 @@
 ## 四、接入备注（2026-12-15 上线记录）
 
 - 16 张样张已同名覆盖到 `covers/<folder>.webp`，前端 `coverPath()` 恒读 `covers/`；
-  原先的 `?v2=1` 预览分支（`V2_COVERS` / `v2Preview` / `onerror` 回落）已删除，参数失效但不会报错。
+  预览分支（`V2_COVERS` / `v2Preview` / `onerror` 回落）已整体删除，代码与测试里不再留预览开关的痕迹。
 - `covers/v2/` 保留为原始样张留档，便于日后比对与重跑 `tools/import_v2_assets.py`；两处文件逐张字节一致。
 - `icons/` 16 张 512×512 图标已入库，但**前端暂未引用**：现有卡片是 250px 网格卡片，这套方形图标是为后续「手机 App 样式主页布局」准备的，接入需先定布局方案。
 - 已按 `docs/ASSETS.md` 第七节为 16 款补 `games/<folder>/CREDITS.md`，并在 `manifest.json` 对应条目标 `"assets": true`
