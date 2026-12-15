@@ -155,6 +155,22 @@ function ok(name, cond, detail) {
   ok('连退两级落到发现', (await ev('state.view')) === 'home', await ev('state.view'));
   await ev('goHome()'); await sleep(400);                 // 复位
 
+  /* ---------------- 0.8 一级导航统一 + 真 a（导航改造第 4 步） ---------------- */
+  ok('顶栏四个一级入口',
+    await ev(`[...document.querySelectorAll('#mainnav .nv')].map(e=>e.dataset.nav).join(',')==='home,cats,fav,me'`));
+  ok('顶栏/底栏/logo 都是真 <a>', await ev(`
+    document.getElementById('logo').tagName==='A' &&
+    [...document.querySelectorAll('#mainnav .nv,#tabbar a')].every(e=>e.tagName==='A'&&e.getAttribute('href'))`));
+  await ev('goProfile()'); await sleep(300);
+  ok('个人页顶栏高亮「我的」',
+    await ev(`document.querySelector('#mainnav [data-nav=me]').classList.contains('on')`));
+  await ev('goFavTab()'); await sleep(300);
+  ok('收藏页顶栏高亮「收藏」',
+    await ev(`document.querySelector('#mainnav [data-nav=fav]').classList.contains('on')`));
+  ok('收藏页底栏高亮「收藏」',
+    await ev(`document.querySelector('#tabbar [data-tab=fav]').classList.contains('on')`));
+  await ev('goHome()'); await sleep(300);
+
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');
   ok('首页有横向分区（railwrap ≥ 2）', rails >= 2, '实际 ' + rails);
