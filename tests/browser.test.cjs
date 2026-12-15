@@ -288,6 +288,16 @@ function ok(name, cond, detail) {
   await sleep(900);
   ok('窄屏点 next 也能翻页', (await ev('document.querySelector(".rail").scrollLeft')) > 10);
 
+  /* ---------------- 8.4 断档区：1000px 鼠标窗口（导航改造第 5 步） ---------------- */
+  await S('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+  await S('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await S('Page.navigate', { url: PAGE + '#/' });
+  await sleep(600);
+  ok('1000px 鼠标：底栏不可见', (await ev('getComputedStyle(document.getElementById("tabbar")).display')) === 'none');
+  ok('1000px 鼠标：顶栏四入口可见',
+    await ev(`[...document.querySelectorAll('#mainnav .nv')].every(e=>getComputedStyle(e).display!=='none')`));
+  ok('1000px 鼠标：无横向溢出', await ev('document.documentElement.scrollWidth<=window.innerWidth'));
+
   /* ---------------- 8.5 手机沉浸式详情页（2026-12-15） ----------------
      切到 390×844 触屏视口，验证 iframe 铺满 / 悬浮按钮 / 抽屉 / 锁滚。 */
   await S('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
