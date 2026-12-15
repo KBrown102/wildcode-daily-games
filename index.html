@@ -1151,7 +1151,7 @@ function goHash(file, replace, topTab){
   catch(e){ st = {dg:1, depth:0, tab:'home'}; }
   /* tab = 当前所属一级入口；depth = 从「发现」钻取了几层，回退时一次退到底 */
   var next = {dg:1, depth: replace ? st.depth : st.depth+1,
-              tab: topTab || st.tab || 'home'};
+              tab: topTab || st.tab || 'home', root: st.root!==false};
   try{
     if(replace && history.replaceState) history.replaceState(next,'',want);
     else if(history.pushState) history.pushState(next,'',want);
@@ -1165,6 +1165,14 @@ function applyHash(){
   var raw=location.hash||'';
   if(raw===lastWrittenHash) return false;   // 同一次变更只渲染一次（popstate + hashchange 会同帧触发）
   lastWrittenHash=raw;
+  /* E：手改地址栏产生的历史条目 state 是 null，在这里补一条带 root:false 的 state。
+     root:false = 栈底不是「发现」（没法往前垫一条），切回发现改用 replace，不用 goBack。 */
+  try{
+    if(!history.state || !history.state.dg){
+      var rh; try{ rh=decodeURIComponent(raw); }catch(e){ rh=raw; }
+      history.replaceState({dg:1, depth:0, tab:tabFromHash(rh), root:false}, '', location.href);
+    }
+  }catch(e){}
   var h; try{ h=decodeURIComponent(raw); }catch(e){ h=raw; }
   var m=/^#\/game\/(.+)$/.exec(h);
   if(m && gameByFile(m[1])){ goGame(m[1], true); return true; }
@@ -1198,6 +1206,8 @@ function navDecision(view, opts){
   var kind=(opts&&opts.kind)||'filter';
   var curTab=(hasLoc() && history.state && history.state.dg) ? (history.state.tab||'home') : 'home';
   var depth=(hasLoc() && history.state && history.state.dg) ? (history.state.depth||0) : 0;
+  /* root=false：栈底不是「发现」（手改地址栏进来的），不能 goBack 退到底，改 replace 回首页 */
+  var rootOk=(hasLoc() && history.state && history.state.dg) ? (history.state.root!==false) : true;
   var target=view==='home' ? 'home' : view==='profile' ? 'me'
     : view==='browse' && opts && opts.filter==='fav' ? 'fav'
     : view==='browse' ? 'browse' : curTab;
@@ -1205,7 +1215,7 @@ function navDecision(view, opts){
   if(kind==='filter') return {replace:true, tab:curTab, goBack:0};
   // tab：历史栈固定是 [发现(depth0), 当前tab, …钻取]；回发现一次退到底，避免四个 tab 各压一层
   if(target==='home'){
-    if(depth>0) return {replace:false, tab:'home', goBack:depth};
+    if(depth>0 && rootOk) return {replace:false, tab:'home', goBack:depth};
     return {replace:true, tab:'home', goBack:0};
   }
   // 发现 → 其他 tab：push；其他 tab 之间平级：replace
@@ -2102,11 +2112,33 @@ function saveProfile(){
   saveUser(u); refreshAuthBar(); toast(T('ui.prof.saved'));
 }
 
+/* 从 hash 推断所属一级入口，给深链/手改地址栏补 state.tab 用 */
+function tabFromHash(h){
+  if(h==='#/fav') return 'fav';
+  if(h==='#/me'||h==='#/profile') return 'me';
+  if(h.indexOf('#/browse?')===0) return 'cats';
+  return 'home';   // #/game/ 与 #/ 都归「发现」
+}
 /* ============================ 启动 ============================ */
 /* 深链：优先 #/game/<file>（可分享、返回键可用）；兼容旧 ?cat= / ?play= */
 function boot(){
   if(hasLoc() && !(history.state && history.state.dg)){
-    try{ history.replaceState({dg:1, depth:0}, '', location.href); }catch(e){}
+    try{
+      var raw0=location.hash||''; try{ raw0=decodeURIComponent(raw0); }catch(e){}
+      var isRoot=(raw0===''||raw0==='#'||raw0==='#/');
+      var tab0=tabFromHash(raw0);
+      if(!isRoot){
+        /* 分享/深链：先垫一条「发现」当栈底，再把目标页 push 上去。
+           栈恒为 [发现, …]：「回发现一次退到底」与系统返回键都落发现，不离站。
+           state 带 tab：直达分类页后「分类→收藏」才能正确判 replace。 */
+        var deep=location.href;
+        var rootUrl=location.pathname+location.search+'#/';
+        history.replaceState({dg:1, depth:0, tab:'home', root:true}, '', rootUrl);
+        history.pushState({dg:1, depth:1, tab:tab0, root:true}, '', deep);
+      }else{
+        history.replaceState({dg:1, depth:0, tab:'home', root:true}, '', location.href);
+      }
+    }catch(e){}
   }
   applyI18n();       // 先应用语言：<title> / 顶栏 / placeholder / 语言菜单
   ensureGuest();     // 无登录入口：自动建立游客身份，顶栏头像/收藏/打卡开箱即用

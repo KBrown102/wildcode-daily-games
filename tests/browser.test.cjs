@@ -138,6 +138,35 @@ function ok(name, cond, detail) {
   ok('直达返回回首页', (await ev('state.view')) === 'home', await ev('state.view'));
   await ev('goHome()'); await sleep(600);   // 复位，供后续用例
 
+  /* ---------------- 0.4 分享深链：boot 垫发现页栈底（收口 F，2026-12-15） ---------------- */
+  // 用真实 navigate 触发 boot 垫片（replaceState 模拟不到 boot 里的垫页逻辑）
+  await S('Page.navigate', { url: 'about:blank' });
+  await S('Page.navigate', { url: PAGE + '#/browse?mode=cat&cat=物理' }); await sleep(1400);
+  ok('深链分类页：state 带 tab=cats 且 depth=1',
+    (await ev('history.state.tab')) === 'cats' && (await ev('history.state.depth')) === 1,
+    await ev('JSON.stringify(history.state)'));
+  await ev('goProfile()'); await sleep(300);                  // 点「我的」
+  ok('深链页切「我的」仍是平级 replace（depth 不变）', (await ev('history.state.depth')) === 1,
+    await ev('JSON.stringify(history.state)'));
+  await ev('goHome()'); await sleep(700);                     // 点「发现」→ goBack 到栈底
+  ok('深链页切回发现落到 #/（不是回到物理分类页）',
+    (await ev('state.view')) === 'home' && (await ev('location.hash')) === '#/',
+    await ev('state.view + " | " + location.hash'));
+  // 系统返回键：从深链直达游戏按返回，回发现且留在站内
+  await S('Page.navigate', { url: 'about:blank' });
+  await S('Page.navigate', { url: PAGE + '#/game/001-karesansui/index.html' }); await sleep(1400);
+  ok('深链游戏：栈底已垫发现（depth=1,root=true）',
+    (await ev('history.state.depth')) === 1 && (await ev('history.state.root')) === true);
+  await ev('history.back()'); await sleep(700);
+  ok('深链游戏按系统返回：回发现且留站内', (await ev('state.view')) === 'home' && !(await ev('location.hash')).startsWith('#/game/'),
+    await ev('state.view + " | " + location.hash'));
+  // E：手改地址栏产生的 state=null，applyHash 入口补 root:false 兜底
+  await ev('history.replaceState(null,"","#/fav"); lastWrittenHash=null; applyHash()'); await sleep(400);
+  ok('state=null 兜底补 root:false + tab=fav',
+    (await ev('history.state.root')) === false && (await ev('history.state.tab')) === 'fav',
+    await ev('JSON.stringify(history.state)'));
+  await ev('goHome()'); await sleep(500);
+
   /* ---------------- 0.5 tab 回起点 + 连退两级（2026-12-15 导航改造第 3 步） ---------------- */
   await ev('goHome()'); await sleep(400);
   await ev("goBrowse('all')"); await sleep(300);          // 发现 → 分类 tab（push）
