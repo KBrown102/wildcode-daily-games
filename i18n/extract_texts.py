@@ -23,6 +23,13 @@ MANIFEST = os.path.join(ROOT, 'manifest.json')
 GAMES_CSV = os.path.join(HERE, 'games.csv')
 INGAME_CSV = os.path.join(HERE, 'in-game-texts.csv')
 
+def game_path(rel):
+    """物理目录已归位到 games/，但 manifest 的 file 仍是逻辑 id（不带 games/）。
+    兼容尚未归位的另一台机器：根目录能找到就直接用，否则拼 games/ 前缀。"""
+    p = os.path.join(ROOT, rel)
+    return p if os.path.exists(p) else os.path.join(ROOT, 'games', rel)
+
+
 CJK = re.compile(r'[\u4e00-\u9fa5]')
 # 明显是代码/CSS/URL 的片段，不作为文案抽取
 NOISE = re.compile(r'(function|return|var |const |let |\{|\}|<|>|=>|;\s*$|url\(|#[\w-]+\s*\{)')
@@ -169,7 +176,7 @@ def build_ingame():
         rel = str(g.get('file', ''))
         if not rel:
             continue
-        path = os.path.join(ROOT, rel)
+        path = game_path(rel)
         if not os.path.exists(path):
             continue
         for t in extract_from_file(path):

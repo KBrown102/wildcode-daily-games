@@ -389,7 +389,7 @@ if(!through && dd<hitD){ /* 环碰撞反弹 */ }
 ### 多款 3D 游戏共用还是每款单带？
 
 **共用一份**，放在站点根的 `_lib/three.global.js`，所有 3D 游戏统一写
-`<script src="../_lib/three.global.js"></script>`。
+`<script src="../../_lib/three.global.js"></script>`。
 
 理由不是省磁盘，是省**下载**和**维护**：
 

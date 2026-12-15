@@ -37,6 +37,13 @@ BUDGET = 2200          # 虚拟时间快进毫秒
 QUALITY = 82
 
 
+def game_path(rel):
+    """物理目录已归位到 games/，但 manifest 的 file 仍是逻辑 id（不带 games/）。
+    兼容尚未归位的另一台机器：根目录能找到就直接用，否则拼 games/ 前缀。"""
+    p = os.path.join(ROOT, rel)
+    return p if os.path.exists(p) else os.path.join(ROOT, 'games', rel)
+
+
 def find_chrome():
     env = os.environ.get('CHROME_EXE')
     if env and os.path.exists(env):
@@ -101,7 +108,7 @@ def one(chrome, g, force=False, auto=False):
     rel = g.get('file', '')
     if not folder or not rel:
         return ('skip', folder)
-    src = os.path.join(ROOT, rel)
+    src = game_path(rel)
     if not os.path.exists(src):
         return ('missing', folder)
     dest = os.path.join(OUT_DIR, folder + '.webp')

@@ -1,7 +1,7 @@
 # `_lib/` — 跨游戏共享库
 
 这里的文件**不属于任何单个游戏**，而是给多个游戏共用的。各游戏用普通
-`<script src="../_lib/xxx.js"></script>` 引入，**不要复制进游戏文件夹**。
+`<script src="../../_lib/xxx.js"></script>` 引入，**不要复制进游戏文件夹**。
 
 ---
 
@@ -43,7 +43,7 @@ python tools/build_three_global.py --ver=0.170.0
 ### 用法
 
 ```html
-<script src="../_lib/three.global.js"></script>
+<script src="../../_lib/three.global.js"></script>
 <script>
 (function(){
   if(!window.THREE){ /* 显示降级提示，不要留一块黑屏 */ return; }
@@ -60,7 +60,7 @@ python tools/build_three_global.py --ver=0.170.0
 2. **`CanvasTexture` 必须设 `colorSpace = THREE.SRGBColorSpace`**。r152 之后
    颜色管理默认开启，漏了这一步，画在 canvas 上的纹理整体发暗发灰（看起来像
    "被蒙了一层"），而且**不报任何错**。
-3. **发布到线上时 `_lib/` 要一起上传**。相对路径 `../_lib/three.global.js`
+3. **发布到线上时 `_lib/` 要一起上传**。相对路径 `../../_lib/three.global.js`
    在站点目录结构里必须成立，否则 404 → `window.THREE` 不存在 → 白屏。
 
 ---
@@ -74,7 +74,7 @@ python tools/build_three_global.py --ver=0.170.0
 
 ```html
 <!-- ① 在第一个 <script> 之前引引擎 -->
-<script src="../_lib/bgm.js"></script>
+<script src="../../_lib/bgm.js"></script>
 
 <!-- ② 在 </body> 之前起播（此时还没有用户手势也不要紧，引擎会等着） -->
 <script>if (window.BGM) BGM.play('zen', { volume: 0.45 });</script>
@@ -113,7 +113,7 @@ if (window.BGM) BGM.setMuted(muted);
    而且用户调静音的动作不该改变播放进度。
 3. **调度对齐的是 `AudioContext.currentTime`，不是 `setTimeout` 的累加**。
    后者在切后台、掉帧时会越漂越远，回到前台会一口气倒出欠下的拍子。
-4. **预览面板里听不到**。面板是把单个 HTML 喂进沙箱路径的，兄弟目录 `../_lib/`
+4. **预览面板里听不到**。面板是把单个 HTML 喂进沙箱路径的，兄弟目录 `../../_lib/`
    不在路径里——和 `three.global.js` 那个坑同源。要看效果用 `本地预览.cmd`
    或直接开站点。代码有 `if (!window.BGM) return;` 兜底，不会因此报错。
 
@@ -128,7 +128,7 @@ node tests/bgm-attach.test.cjs   # 每接一款自动多 5 项：真的响了、
 
 ## 分发：共用一份，不内嵌、不引外链
 
-**所有 3D 游戏共用这一份**，统一写 `<script src="../_lib/three.global.js"></script>`，
+**所有 3D 游戏共用这一份**，统一写 `<script src="../../_lib/three.global.js"></script>`，
 不要复制进各游戏文件夹。
 
 | 方案 | 首款 | 之后每款 | 改引擎 bug |
