@@ -3,7 +3,7 @@
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm');
 const ROOT=path.join(__dirname,'..');
-const FILE=path.join(ROOT,'470-hoop-roll','index.html');
+const FILE=path.join(ROOT,'games', '470-hoop-roll','index.html');
 const html=fs.readFileSync(FILE,'utf8');
 let pass=0,fail=0;
 function T(n,c,e){ if(c){pass++;console.log('  ✓ '+n+(e?'  '+e:''));}else{fail++;console.log('  ✗ '+n+(e?'  '+e:''));} }

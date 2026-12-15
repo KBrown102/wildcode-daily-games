@@ -11,7 +11,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '450-stardust-pusher', 'index.html').replace(/\\/g, '/') + '?auto=1';
+const PAGE = 'file:///' + path.join(ROOT, 'games', '450-stardust-pusher', 'index.html').replace(/\\/g, '/') + '?auto=1';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function findChrome() {

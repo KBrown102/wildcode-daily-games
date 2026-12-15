@@ -44,7 +44,7 @@ def load_json(path, default=None):
 
 def get_html(entry):
     f = entry.get('file', '')
-    p = os.path.join(HERE, f) if f else ''
+    p = os.path.join(HERE, 'games', f) if f else ''
     if p and os.path.exists(p):
         try:
             return open(p, 'r', encoding='utf-8', errors='ignore').read()

@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>摇沙成光 · Swirl Bloom</title>
+<script src="../../_lib/bgm.js"></script>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;background:#0a0f1f;overflow:hidden;
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-user-select:none;user-select:none;
+    -webkit-tap-highlight-color:transparent;touch-action:none;}
+  #cv{position:fixed;inset:0;display:block;}
+  /* ---------- HUD ---------- */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0;transition:opacity .5s;}
+  #hud.on{opacity:1;}
+  .chip{position:fixed;background:rgba(14,20,40,.55);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);
+    border:1px solid rgba(170,185,230,.22);border-radius:13px;color:#d8e2f6;padding:7px 13px;
+    font-size:14px;letter-spacing:.4px;}
+  #lvChip{left:12px;top:12px;}
+  #lvChip b{color:#ffe2b3;font-size:17px;font-weight:600;}
+  #timeChip{left:12px;top:56px;font-size:13px;color:#a9b8dd;}
+  #btnMute{position:fixed;width:42px;height:42px;border-radius:12px;right:12px;bottom:calc(18px + env(safe-area-inset-bottom));
+    border:1px solid rgba(170,185,230,.22);background:rgba(14,20,40,.55);color:#d8e2f6;font-size:17px;
+    cursor:pointer;pointer-events:auto;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);
+    display:flex;align-items:center;justify-content:center;}
+  #hint{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    font-size:12px;color:#8ea0c8;white-space:nowrap;text-align:center;opacity:.85;}
+  /* ---------- overlays ---------- */
+  .overlay{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;
+    background:rgba(6,9,20,.7);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);}
+  html.autoshot .overlay{display:none!important;}
+  .card{width:min(88vw,430px);max-height:88vh;overflow:auto;background:linear-gradient(165deg,rgba(24,32,62,.95),rgba(12,17,34,.95));
+    border:1px solid rgba(170,190,240,.22);border-radius:20px;padding:26px 24px;text-align:center;color:#dbe4f7;
+    box-shadow:0 18px 50px rgba(0,0,0,.5);}
+  .card h1{margin:0 0 6px;font-size:27px;font-weight:700;color:#f6ecd9;letter-spacing:2px;}
+  .card h1 .en{display:block;font-size:12px;font-weight:400;color:#8fa2cc;letter-spacing:3px;margin-top:5px;}
+  .card p{margin:10px 0;font-size:13.5px;line-height:1.75;color:#a9b8dc;}
+  .card .sub{font-size:12px;color:#7f90ba;}
+  .btn{display:inline-block;margin:14px 6px 4px;padding:11px 34px;border-radius:14px;border:none;cursor:pointer;
+    font-size:16px;font-weight:600;color:#20140a;background:linear-gradient(160deg,#f0c98e,#dfa35f);
+    box-shadow:0 4px 14px rgba(224,163,95,.32);font-family:inherit;}
+  .btn.ghost{background:rgba(120,140,200,.14);color:#c6d2ee;box-shadow:none;border:1px solid rgba(150,170,220,.25);padding:10px 22px;}
+  #lvGrid{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:14px 0 2px;}
+  .lvBtn{width:44px;height:44px;border-radius:12px;border:1px solid rgba(150,175,230,.28);cursor:pointer;
+    background:rgba(40,54,100,.55);color:#c9d6f2;font-size:15px;font-family:inherit;position:relative;}
+  .lvBtn.locked{opacity:.32;cursor:default;}
+  .lvBtn .st{position:absolute;bottom:1px;left:0;right:0;font-size:8.5px;color:#ffdf9f;letter-spacing:1px;}
+  #starsBig{font-size:26px;letter-spacing:6px;color:#ffd98e;margin:6px 0 2px;}
+  .stat{font-size:13px;color:#a9b8dc;margin:3px 0;}
+  .stat b{color:#ffe2b3;}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud">
+  <div class="chip" id="lvChip">第 <b id="lvNum">1</b> 关</div>
+  <div class="chip" id="timeChip">0.0s</div>
+  <button id="btnMute" aria-label="静音">🔊</button>
+  <div id="hint">在盏中画圈摇动 · 同色沙会相认抱团</div>
+</div>
+
+<div class="overlay" id="ovStart">
+  <div class="card">
+    <h1>摇沙成光<span class="en">SWIRL BLOOM</span></h1>
+    <p>一盏混色的沙，等你摇开。<br>
+    按住画圈，指尖旋涡会带动沙流——<b style="color:#f0c98e">同色的沙会慢慢相认、抱团</b>，<br>
+    团成一珠，便化作一盏灯。<br>
+    <span class="sub">全部成珠即通关 · 不摇它就静静停着，不必着急</span></p>
+    <div id="lvGrid"></div>
+    <button class="btn" id="btnStart">开 始</button>
+  </div>
+</div>
+
+<div class="overlay" id="ovDone" style="display:none">
+  <div class="card">
+    <h1 id="doneTitle">一盏灯亮了</h1>
+    <div id="starsBig">★☆☆</div>
+    <div class="stat">用时 <b id="doneTime">0.0s</b> <span id="doneBest"></span></div>
+    <p class="sub" id="doneWord">乱过之后，各自找到了自己的颜色。</p>
+    <button class="btn" id="btnNext">下一盏</button>
+    <button class="btn ghost" id="btnReplay">再摇一次</button>
+  </div>
+</div>
+
+<div class="overlay" id="ovAll" style="display:none">
+  <div class="card">
+    <h1>八盏全亮</h1>
+    <p>摇过的每一盏都没有白摇。<br><span class="sub">可以在选关里挑一盏，试试更快的星。</span></p>
+    <button class="btn" id="btnBack">回到灯架</button>
+  </div>
+</div>
+
+<script>
+(function () {
+'use strict';
+/* ================= 基础 ================= */
+var $ = function (id) { return document.getElementById(id); };
+var clamp = function (v, a, b) { return v < a ? a : (v > b ? b : v); };
+var TAU = Math.PI * 2;
+var lerp = function (a, b, t) { return a + (b - a) * t; };
+
+var TUNE = {
+  GRAIN_R: 5.5, SEP: 13, SEP_X: 15,
+  K_ATT: 9, KR: 580, KR_X: 680,
+  DAMP: 0.9, JITTER: 130, KFLOW: 6,
+  WMAX: 3.2, VMAX: 330,
+  R: 300, PILLAR_R: 46, LOCKK: 6.8
+};
+
+var COLORS = [
+  { name: '朱柿',   hex: '#C4553B', glow: '196,85,59'  },
+  { name: '藤黄',   hex: '#E0AE45', glow: '224,174,69' },
+  { name: '石绿',   hex: '#5E9C7F', glow: '94,156,127' },
+  { name: '天水碧', hex: '#6FA8C9', glow: '111,168,201'},
+  { name: '紫藤',   hex: '#9B7FC4', glow: '155,127,196'},
+  { name: '海棠',   hex: '#D96C8B', glow: '217,108,139'}
+];
+var PENTA = [0, 2, 4, 7, 9, 12]; // 宫商角徵羽 + 高宫
+
+var LEVELS = [
+  { c: 3, n: 24 },
+  { c: 3, n: 30 },
+  { c: 4, n: 26 },
+  { c: 4, n: 34 },
+  { c: 5, n: 28 },
+  { c: 5, n: 34, pillar: true },
+  { c: 5, n: 42, pillar: true },
+  { c: 6, n: 36, pillar: true }
+];
+// 3 星阈值（秒），由模拟标定（ω=0.8 闲适手感）×1.6 后取 5 的倍数
+var PAR3 = [20, 35, 25, 35, 40, 110, 80, 140];
+
+var SAVE_KEY = 'swirl_';
+function loadSave() {
+  var s = { unlocked: 1, stars: {}, best: {}, muted: false };
+  try {
+    var raw = localStorage.getItem(SAVE_KEY + 'save');
+    if (raw) { var o = JSON.parse(raw); for (var k in s) if (o[k] !== undefined) s[k] = o[k]; }
+  } catch (e) {}
+  return s;
+}
+function persist() { try { localStorage.setItem(SAVE_KEY + 'save', JSON.stringify(save)); } catch (e) {} }
+var save = loadSave();
+
+/* ================= 画布 ================= */
+var cv = $('cv'), ctx = cv.getContext('2d');
+var W = 0, H = 0, S = 1, OX = 0, OY = 0, DPR = 1;
+var STW = 720, STH = 960; // 逻辑舞台
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2.2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  S = Math.min(W / STW, H / STH);
+  OX = (W - STW * S) / 2; OY = (H - STH * S) / 2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+/* ================= 状态 ================= */
+var st = {
+  mode: 'start',           // start | play | condensing-wait | complete | all
+  level: 0,
+  grains: [],              // {x,y,vx,vy,ci,shade}
+  orbs: [],                // {x,y,ci,r,ang,orbR,born}
+  condensing: [],          // {ci,cx,cy,t,pts:[{x,y}]}
+  fx: [],                  // {type,x,y,t,ci,...}
+  pillar: false,
+  A: 0, omega: 0,
+  time: 0, doneTimer: -1,
+  progress: [],            // 每色凝聚比例
+  autoSpin: false,
+  muted: save.muted,
+  frame: 0
+};
+var CX = STW / 2, CY = 455;
+
+/* ================= 星尘背景（预烘焙） ================= */
+var motes = [];
+(function () {
+  var rnd = mulberry(20261202);
+  for (var i = 0; i < 46; i++) motes.push({ x: rnd() * STW, y: rnd() * STH, r: .6 + rnd() * 1.4, tw: rnd() * TAU, sp: .3 + rnd() * .8 });
+})();
+function mulberry(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/* ================= 光尘 sprite 预烘焙（每色一张，避免 shadowBlur） ================= */
+var sprites = {};
+(function () {
+  var SZ = 64;
+  for (var c = 0; c < COLORS.length; c++) {
+    var oc = document.createElement('canvas'); oc.width = SZ; oc.height = SZ;
+    var g = oc.getContext('2d');
+    var gr = g.createRadialGradient(SZ / 2, SZ / 2, 1, SZ / 2, SZ / 2, SZ / 2);
+    var rgb = COLORS[c].glow;
+    gr.addColorStop(0, 'rgba(' + rgb + ',0.95)');
+    gr.addColorStop(0.35, 'rgba(' + rgb + ',0.55)');
+    gr.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = gr; g.fillRect(0, 0, SZ, SZ);
+    // 中心实心核
+    g.beginPath(); g.arc(SZ / 2, SZ / 2, 7, 0, TAU);
+    g.fillStyle = COLORS[c].hex; g.fill();
+    sprites[c] = oc;
+  }
+})();
+
+/* ================= 音频 ================= */
+var AC = null;
+function ensureAudio() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (AC && AC.state === 'suspended') { try { AC.resume(); } catch (e) {} }
+}
+function noteFreq(i) { return 261.63 * Math.pow(2, PENTA[i % PENTA.length] / 12); }
+function playNote(ci, vol, dur) {
+  if (!AC || st.muted) return;
+  vol = vol || .5; dur = dur || 1.1;
+  var t0 = AC.currentTime;
+  var o = AC.createOscillator(), g = AC.createGain();
+  o.type = 'sine'; o.frequency.value = noteFreq(ci);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+  // 泛音一层，柔
+  var o2 = AC.createOscillator(), g2 = AC.createGain();
+  o2.type = 'triangle'; o2.frequency.value = noteFreq(ci) * 2;
+  g2.gain.setValueAtTime(0, t0);
+  g2.gain.linearRampToValueAtTime(vol * 0.18, t0 + 0.02);
+  g2.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.7);
+  o2.connect(g2); g2.connect(AC.destination);
+  o2.start(t0); o2.stop(t0 + dur);
+}
+function lockSound(ci) {
+  playNote(ci, .5, 1.3);
+  setTimeout(function () { playNote(ci, .2, .9); }, 130);
+}
+function completeSound() {
+  var n = st.levelCfg ? st.levelCfg.c : 5;
+  for (var i = 0; i < n; i++) (function (k) {
+    setTimeout(function () { playNote(k % PENTA.length, .34, 1.2); }, k * 140);
+  })(i);
+  setTimeout(function () { playNote(0, .4, 2.2); }, n * 140 + 200);
+}
+
+/* ================= 关卡 ================= */
+function startLevel(idx) {
+  var L = LEVELS[idx];
+  st.level = idx; st.levelCfg = L;
+  st.grains = []; st.orbs = []; st.condensing = []; st.fx = [];
+  st.pillar = !!L.pillar;
+  st.A = 0; st.omega = 0; st.time = 0; st.doneTimer = -1;
+  st.progress = []; st.mode = 'play';
+  st.rng = mulberry(97 + idx * 131);
+  var rnd = mulberry(97 + idx * 131);
+  for (var c = 0; c < L.c; c++) {
+    for (var k = 0; k < L.n; k++) {
+      // 拒绝采样，避免初始重叠
+      var x, y, ok = false, tries = 0;
+      while (!ok && tries < 60) {
+        var ang = rnd() * TAU, rr = Math.sqrt(rnd()) * (TUNE.R - 26);
+        x = CX + Math.cos(ang) * rr; y = CY + Math.sin(ang) * rr;
+        ok = true;
+        if (st.pillar && Math.hypot(x - CX, y - CY) < TUNE.PILLAR_R + 16) ok = false;
+        if (ok) for (var j = 0; j < st.grains.length; j++) {
+          var g = st.grains[j];
+          if ((g.x - x) * (g.x - x) + (g.y - y) * (g.y - y) < 90) { ok = false; break; }
+        }
+        tries++;
+      }
+      st.grains.push({ x: x, y: y, vx: 0, vy: 0, ci: c, shade: .8 + rnd() * .4 });
+    }
+    st.progress.push(0);
+  }
+  $('lvNum').textContent = idx + 1;
+  $('hud').classList.add('on');
+}
+
+/* ================= 指尖旋涡 ================= */
+var ptr = { down: false, x: 0, y: 0, t: 0, prevAng: 0, hasAng: false };
+function toStage(e) {
+  return { x: (e.clientX - OX) / S, y: (e.clientY - OY) / S };
+}
+cv.addEventListener('pointerdown', function (e) {
+  ensureAudio();
+  var p = toStage(e);
+  ptr.down = true; ptr.x = p.x; ptr.y = p.y; ptr.t = performance.now(); ptr.hasAng = false;
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+});
+cv.addEventListener('pointermove', function (e) {
+  if (!ptr.down) return;
+  var p = toStage(e);
+  var now = performance.now();
+  var dt = Math.max(1, now - ptr.t) / 1000;
+  var spd = Math.hypot(p.x - ptr.x, p.y - ptr.y) / dt;
+  // 角速度
+  var ang = Math.atan2(p.y - CY, p.x - CX);
+  var dth = 0;
+  if (ptr.hasAng) {
+    dth = ang - ptr.prevAng;
+    while (dth > Math.PI) dth -= TAU;
+    while (dth < -Math.PI) dth += TAU;
+  }
+  ptr.prevAng = ang; ptr.hasAng = true;
+  var wRaw = clamp(dth / dt, -6, 6);
+  st.A = clamp(Math.max(st.A, spd / 620), 0, 1);
+  if (Math.abs(wRaw) > .4) {
+    var tgt = clamp(wRaw * .6, -TUNE.WMAX, TUNE.WMAX);
+    st.omega += (tgt - st.omega) * .3;
+  }
+  ptr.x = p.x; ptr.y = p.y; ptr.t = now;
+});
+function ptrUp() { ptr.down = false; }
+window.addEventListener('pointerup', ptrUp);
+window.addEventListener('pointercancel', ptrUp);
+
+/* ================= 物理 ================= */
+function physicsStep(dt) {
+  var T = TUNE, G = st.grains, n = G.length, i, j;
+  // 冻结门：无搅动 → 一动不动（noop 恒 0）
+  if (st.A < 0.02) {
+    st.omega *= Math.pow(0.02, dt);
+    return;
+  }
+  var damp = Math.pow(T.DAMP, dt * 60);
+  for (i = 0; i < n; i++) { G[i].fx = 0; G[i].fy = 0; }
+  // 成对作用（同色全局吸引 + 短距排斥 / 异色短距排斥）
+  for (i = 0; i < n; i++) {
+    var a = G[i];
+    for (j = i + 1; j < n; j++) {
+      var b = G[j];
+      var dx = b.x - a.x, dy = b.y - a.y;
+      var d2 = dx * dx + dy * dy;
+      if (d2 < 1e-6) { d2 = 1e-6; dx = 0.01; dy = 0; }
+      var d = Math.sqrt(d2);
+      var same = a.ci === b.ci;
+      if (same && d > T.SEP * 1.15) {
+        // 全局同色吸引：恒定小加速度，保证最终必然合珠
+        var inv = T.K_ATT / d;
+        var axx = dx * inv, ayy = dy * inv;
+        a.fx += axx; a.fy += ayy;
+        b.fx -= axx; b.fy -= ayy;
+      }
+      var sep = same ? T.SEP : T.SEP_X;
+      if (d < sep) {
+        var push = (same ? T.KR : T.KR_X) * (1 - d / sep) / d;
+        var px = dx * push, py = dy * push;
+        a.fx -= px; a.fy -= py;
+        b.fx += px; b.fy += py;
+      }
+    }
+  }
+  // 旋涡流（固体旋转趋近）+ 抖动
+  var om = st.omega;
+  for (i = 0; i < n; i++) {
+    var g = G[i];
+    var rx = g.x - CX, ry = g.y - CY;
+    var dist = Math.sqrt(rx * rx + ry * ry) || 1;
+    var tx = -ry / dist, ty = rx / dist;
+    var vTan = g.vx * tx + g.vy * ty;
+    var vWant = clamp(om * Math.min(dist, T.R), -T.VMAX, T.VMAX);
+    var af = clamp((vWant - vTan) * T.KFLOW, -620, 620);
+    g.fx += tx * af; g.fy += ty * af;
+    // 向心一点，别甩出盏
+    g.fx += -rx / dist * 10 * st.A;
+    g.fy += -ry / dist * 10 * st.A;
+    g.vx += (g.fx + (st.rng() - .5) * T.JITTER) * dt;
+    g.vy += (g.fy + (st.rng() - .5) * T.JITTER) * dt;
+    g.vx *= damp; g.vy *= damp;
+    var sp2 = g.vx * g.vx + g.vy * g.vy;
+    if (sp2 > T.VMAX * T.VMAX) { var s = T.VMAX / Math.sqrt(sp2); g.vx *= s; g.vy *= s; }
+    g.x += g.vx * dt; g.y += g.vy * dt;
+    // 盏壁
+    var rx2 = g.x - CX, ry2 = g.y - CY;
+    var dC = Math.sqrt(rx2 * rx2 + ry2 * ry2) || 1;
+    var lim = T.R - T.GRAIN_R - 2;
+    if (dC > lim) {
+      var nx = rx2 / dC, ny = ry2 / dC;
+      g.x = CX + nx * lim; g.y = CY + ny * lim;
+      var vr = g.vx * nx + g.vy * ny;
+      if (vr > 0) { g.vx -= nx * vr * 1.4; g.vy -= ny * vr * 1.4; }
+    }
+    // 中柱
+    if (st.pillar && dC < T.PILLAR_R + T.GRAIN_R) {
+      if (dC < 1) { dC = 1; rx2 = 1; ry2 = 0; }
+      var nx2 = rx2 / dC, ny2 = ry2 / dC;
+      g.x = CX + nx2 * (T.PILLAR_R + T.GRAIN_R);
+      g.y = CY + ny2 * (T.PILLAR_R + T.GRAIN_R);
+      var vr2 = g.vx * nx2 + g.vy * ny2;
+      if (vr2 < 0) { g.vx -= nx2 * vr2 * 1.4; g.vy -= ny2 * vr2 * 1.4; }
+    }
+    if (!isFinite(g.x) || !isFinite(g.y)) { g.x = CX; g.y = CY; g.vx = 0; g.vy = 0; }
+  }
+}
+
+/* ================= 凝聚检测 ================= */
+function lockRadius(n) { return Math.sqrt(n) * TUNE.LOCKK; }
+function checkCondense() {
+  var byC = {};
+  var i;
+  for (i = 0; i < st.grains.length; i++) {
+    var g = st.grains[i];
+    (byC[g.ci] = byC[g.ci] || []).push(g);
+  }
+  for (var c = 0; c < st.levelCfg.c; c++) {
+    var arr = byC[c];
+    if (!arr || arr.length === 0) { st.progress[c] = 1; continue; }
+    var cx = 0, cy = 0;
+    for (i = 0; i < arr.length; i++) { cx += arr[i].x; cy += arr[i].y; }
+    cx /= arr.length; cy /= arr.length;
+    var RL = lockRadius(arr.length), inside = 0, far = 0;
+    for (i = 0; i < arr.length; i++) {
+      var dd = Math.hypot(arr[i].x - cx, arr[i].y - cy);
+      if (dd < RL) inside++;
+      if (dd > far) far = dd;
+    }
+    st.progress[c] = Math.max(st.progress[c] || 0, inside / arr.length); // 棘轮：只增不减
+    if (far < RL && arr.length >= 2) lockColor(c, arr, cx, cy);
+  }
+}
+function lockColor(ci, arr, cx, cy) {
+  var pts = [];
+  for (var i = 0; i < arr.length; i++) pts.push({ x: arr[i].x, y: arr[i].y });
+  var set = {}; arr.forEach(function (g) { set[g] = 1; });
+  st.grains = st.grains.filter(function (g) { return !set[g]; });
+  st.condensing.push({ ci: ci, cx: cx, cy: cy, t: 0, pts: pts });
+  st.fx.push({ type: 'ring', x: cx, y: cy, t: 0, ci: ci });
+  for (var k = 0; k < 10; k++) {
+    var a = st.rng() * TAU, rr = 14 + st.rng() * 30;
+    st.fx.push({ type: 'mote', x: cx + Math.cos(a) * rr, y: cy + Math.sin(a) * rr, vx: Math.cos(a) * 24, vy: -34 - st.rng() * 40, t: 0, ci: ci });
+  }
+  lockSound(ci);
+}
+
+/* ================= 主循环 ================= */
+var lastT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  var dt = clamp((now - lastT) / 1000, 0.001, 0.033);
+  lastT = now;
+  st.frame++;
+
+  if (st.mode === 'play') {
+    if (st.autoSpin) { st.A = 1; st.omega += (1.25 - st.omega) * .1; }
+    else if (!ptr.down) {
+      st.A *= Math.pow(0.05, dt);
+      if (st.A < 0.02) st.A = 0;
+      st.omega *= Math.pow(0.06, dt);
+    }
+    st.time += dt;
+    physicsStep(dt);
+    if (st.frame % 12 === 0) checkCondense();
+    // 凝聚动画
+    for (var i = st.condensing.length - 1; i >= 0; i--) {
+      var cg = st.condensing[i];
+      cg.t += dt / 0.55;
+      if (cg.t >= 1) {
+        var orb = { ci: cg.ci, ang: Math.atan2(cg.cy - CY, cg.cx - CX) || .6, orbR: Math.hypot(cg.cx - CX, cg.cy - CY) * .55 + 60, r: 9 + Math.sqrt(cg.pts.length) * 1.7, born: 0 };
+        orb.orbR = clamp(orb.orbR, 90, TUNE.R - 40);
+        st.orbs.push(orb);
+        st.condensing.splice(i, 1);
+      }
+    }
+    // 通关判定
+    if (st.grains.length === 0 && st.condensing.length === 0) {
+      if (st.doneTimer < 0) st.doneTimer = 0;
+      st.doneTimer += dt;
+      if (st.doneTimer > 1.0) finishLevel();
+    } else st.doneTimer = -1;
+  }
+
+  // fx 推进（任何模式都跑，overlay 后面也柔和）
+  for (var f = st.fx.length - 1; f >= 0; f--) {
+    var e = st.fx[f];
+    e.t += dt;
+    if (e.type === 'mote') { e.x += e.vx * dt; e.y += e.vy * dt; e.vy -= 18 * dt; }
+    if (e.t > 1.6) st.fx.splice(f, 1);
+  }
+  for (var o = 0; o < st.orbs.length; o++) { st.orbs[o].born = Math.min(1, st.orbs[o].born + dt * 1.6); st.orbs[o].ang += dt * 0.06; }
+
+  render(now / 1000);
+  updateHUD();
+}
+
+function finishLevel() {
+  st.mode = 'complete';
+  completeSound();
+  var t = st.time, par = PAR3[st.level];
+  var stars = t <= par ? 3 : (t <= par * 1.8 ? 2 : 1);
+  var prev = save.stars[st.level] || 0;
+  if (stars > prev) save.stars[st.level] = stars;
+  var bkey = 't' + st.level;
+  if (!save.best[bkey] || t < save.best[bkey]) save.best[bkey] = Math.round(t * 10) / 10;
+  save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, st.level + 2));
+  persist();
+  $('doneTime').textContent = t.toFixed(1) + 's';
+  $('doneBest').textContent = '最佳 ' + save.best[bkey].toFixed(1) + 's';
+  $('starsBig').textContent = ['☆☆☆', '★☆☆', '★★☆', '★★★'][stars];
+  $('doneTitle').textContent = st.level === LEVELS.length - 1 ? '最后一盏也亮了' : '一盏灯亮了';
+  $('btnNext').textContent = st.level === LEVELS.length - 1 ? '看完这页' : '下一盏';
+  $('ovDone').style.display = 'flex';
+}
+
+/* ================= 渲染 ================= */
+function render(tm) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // 背景：整屏深靛夜
+  var bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0a0f1f'); bg.addColorStop(0.55, '#0d1428'); bg.addColorStop(1, '#0a0f20');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(DPR * S, 0, 0, DPR * S, DPR * OX, DPR * OY);
+  // 舞台内的星尘
+  for (var m = 0; m < motes.length; m++) {
+    var mo = motes[m];
+    var tw = 0.35 + 0.3 * Math.sin(tm * mo.sp + mo.tw);
+    ctx.globalAlpha = tw;
+    ctx.fillStyle = '#bcd2f5';
+    ctx.beginPath(); ctx.arc(mo.x, mo.y, mo.r, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // 盏底阴影
+  var vg = ctx.createRadialGradient(CX, CY + 14, TUNE.R * .3, CX, CY + 14, TUNE.R * 1.12);
+  vg.addColorStop(0, 'rgba(5,8,18,0.55)'); vg.addColorStop(1, 'rgba(5,8,18,0)');
+  ctx.fillStyle = vg;
+  ctx.beginPath(); ctx.ellipse(CX, CY + 14, TUNE.R * 1.1, TUNE.R * 1.06, 0, 0, TAU); ctx.fill();
+  // 盏内微光
+  var ig = ctx.createRadialGradient(CX, CY - 40, 30, CX, CY, TUNE.R);
+  ig.addColorStop(0, 'rgba(150,175,235,0.075)'); ig.addColorStop(1, 'rgba(150,175,235,0.02)');
+  ctx.fillStyle = ig;
+  ctx.beginPath(); ctx.arc(CX, CY, TUNE.R, 0, TAU); ctx.fill();
+
+  // 中柱
+  if (st.pillar) {
+    var pg = ctx.createRadialGradient(CX - 8, CY - 10, 4, CX, CY, TUNE.PILLAR_R);
+    pg.addColorStop(0, 'rgba(190,205,245,0.16)'); pg.addColorStop(1, 'rgba(30,40,75,0.9)');
+    ctx.fillStyle = pg;
+    ctx.beginPath(); ctx.arc(CX, CY, TUNE.PILLAR_R, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(190,205,245,0.28)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(CX, CY, TUNE.PILLAR_R, 0, TAU); ctx.stroke();
+  }
+
+  // 已成珠：行星式缓转 + 辉光
+  for (var oi = 0; oi < st.orbs.length; oi++) {
+    var ob = st.orbs[oi];
+    var ox = CX + Math.cos(ob.ang) * ob.orbR * 0.62;
+    var oy = CY + Math.sin(ob.ang) * ob.orbR * 0.62;
+    ob.dx = ox; ob.dy = oy;
+    var br = ob.r * (2.4 + 0.5 * Math.sin(tm * 2 + oi));
+    ctx.globalAlpha = .5 * ob.born;
+    ctx.drawImage(sprites[ob.ci], ox - br / 2, oy - br / 2, br, br);
+    ctx.globalAlpha = 1;
+  }
+
+  // 沙粒（sprite 批量贴）
+  var GS = TUNE.GRAIN_R * 4.6;
+  for (var gi = 0; gi < st.grains.length; gi++) {
+    var g = st.grains[gi];
+    ctx.globalAlpha = 0.55 + 0.25 * g.shade;
+    ctx.drawImage(sprites[g.ci], g.x - GS / 2, g.y - GS / 2, GS, GS);
+  }
+  ctx.globalAlpha = 1;
+  // 实心核（小圆批量，每色一条 path）
+  for (var c = 0; c < COLORS.length; c++) {
+    ctx.beginPath();
+    var any = false;
+    for (var gi2 = 0; gi2 < st.grains.length; gi2++) {
+      var g2 = st.grains[gi2];
+      if (g2.ci !== c) continue;
+      any = true;
+      ctx.moveTo(g2.x + TUNE.GRAIN_R * g2.shade, g2.y);
+      ctx.arc(g2.x, g2.y, TUNE.GRAIN_R * g2.shade, 0, TAU);
+    }
+    if (any) { ctx.fillStyle = COLORS[c].hex; ctx.fill(); }
+  }
+
+  // 凝聚动画
+  for (var ci = 0; ci < st.condensing.length; ci++) {
+    var cg = st.condensing[ci];
+    var tt = Math.min(1, cg.t), e2 = 1 - Math.pow(1 - tt, 3);
+    ctx.beginPath();
+    for (var pi = 0; pi < cg.pts.length; pi++) {
+      var p0 = cg.pts[pi];
+      var spA = e2 * 2.4;
+      var px = lerp(p0.x, cg.cx, e2) + Math.cos(spA + pi) * (1 - e2) * 10;
+      var py = lerp(p0.y, cg.cy, e2) + Math.sin(spA + pi) * (1 - e2) * 10;
+      ctx.moveTo(px + TUNE.GRAIN_R, py);
+      ctx.arc(px, py, TUNE.GRAIN_R * (1 + e2 * .4), 0, TAU);
+    }
+    ctx.fillStyle = COLORS[cg.ci].hex; ctx.fill();
+    var gl = 40 + e2 * 70;
+    ctx.globalAlpha = .35 + e2 * .4;
+    ctx.drawImage(sprites[cg.ci], cg.cx - gl / 2, cg.cy - gl / 2, gl, gl);
+    ctx.globalAlpha = 1;
+  }
+
+  // 成珠后的实体球
+  for (var oi2 = 0; oi2 < st.orbs.length; oi2++) {
+    var ob2 = st.orbs[oi2];
+    ctx.beginPath();
+    ctx.arc(ob2.dx, ob2.dy, ob2.r, 0, TAU);
+    ctx.fillStyle = COLORS[ob2.ci].hex; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,240,210,0.5)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(ob2.dx, ob2.dy, ob2.r + 2.5 + Math.sin(tm * 2 + oi2) * 1, 0, TAU); ctx.stroke();
+  }
+
+  // 盏沿（画在沙上面，玻璃感）
+  ctx.strokeStyle = 'rgba(185,200,240,0.32)'; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.arc(CX, CY, TUNE.R, 0, TAU); ctx.stroke();
+  ctx.strokeStyle = 'rgba(230,238,255,0.20)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(CX, CY, TUNE.R - 5, 0, TAU); ctx.stroke();
+  // 左上高光弧
+  ctx.strokeStyle = 'rgba(240,245,255,0.30)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(CX, CY, TUNE.R - 3, Math.PI * 1.12, Math.PI * 1.42); ctx.stroke();
+  ctx.beginPath(); ctx.arc(CX, CY, TUNE.R - 3, Math.PI * 0.62, Math.PI * 0.8); ctx.stroke();
+
+  // 指尖旋涡指示
+  if (st.mode === 'play' && st.A > 0.05) {
+    ctx.globalAlpha = clamp(st.A, 0, 1) * .3;
+    ctx.strokeStyle = '#e8d9b8'; ctx.lineWidth = 2;
+    var ra = tm * st.omega * 1.4;
+    ctx.beginPath(); ctx.arc(CX, CY, TUNE.R - 12, ra, ra + 2.1); ctx.stroke();
+    ctx.beginPath(); ctx.arc(CX, CY, TUNE.R - 12, ra + Math.PI, ra + Math.PI + 2.1); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // fx
+  for (var fi = 0; fi < st.fx.length; fi++) {
+    var e3 = st.fx[fi];
+    if (e3.type === 'ring') {
+      var rt = e3.t / 0.9;
+      if (rt < 1) {
+        ctx.globalAlpha = (1 - rt) * .7;
+        ctx.strokeStyle = COLORS[e3.ci].hex; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(e3.x, e3.y, 8 + rt * 52, 0, TAU); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    } else if (e3.type === 'mote') {
+      var mt = e3.t / 1.4;
+      if (mt < 1) {
+        ctx.globalAlpha = (1 - mt) * .85;
+        ctx.fillStyle = COLORS[e3.ci].hex;
+        ctx.beginPath(); ctx.arc(e3.x, e3.y, 2.2, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  // 顶部每色进度（小珠 + 环）
+  if (st.mode === 'play' && st.levelCfg) {
+    var n = st.levelCfg.c, R0 = 13, gap = 34;
+    var x0 = CX - (n - 1) * gap / 2;
+    for (var c2 = 0; c2 < n; c2++) {
+      var x = x0 + c2 * gap, y = CY - TUNE.R - 34;
+      var pr = st.progress[c2] || 0;
+      ctx.strokeStyle = 'rgba(160,180,225,0.22)'; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(x, y, R0, 0, TAU); ctx.stroke();
+      if (pr > 0.02) {
+        ctx.strokeStyle = COLORS[c2].hex; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(x, y, R0, -Math.PI / 2, -Math.PI / 2 + TAU * pr); ctx.stroke();
+      }
+      ctx.globalAlpha = .25 + pr * .75;
+      ctx.drawImage(sprites[c2], x - R0 * .8, y - R0 * .8, R0 * 1.6, R0 * 1.6);
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+function updateHUD() {
+  $('timeChip').textContent = st.time.toFixed(1) + 's';
+}
+
+/* ================= UI 绑定 ================= */
+function buildLevelGrid() {
+  var grid = $('lvGrid'); grid.innerHTML = '';
+  for (var i = 0; i < LEVELS.length; i++) {
+    var b = document.createElement('button');
+    b.className = 'lvBtn' + (i < save.unlocked ? '' : ' locked');
+    b.textContent = i + 1;
+    var s = save.stars[i] || 0;
+    if (s > 0) {
+      var sp = document.createElement('span');
+      sp.className = 'st';
+      sp.textContent = '★★★'.slice(0, s);
+      b.appendChild(sp);
+    }
+    (function (idx, locked) {
+      b.addEventListener('click', function () {
+        ensureAudio();
+        if (locked) return;
+        $('ovStart').style.display = 'none';
+        $('ovDone').style.display = 'none';
+        startLevel(idx);
+      });
+    })(i, i >= save.unlocked);
+    grid.appendChild(b);
+  }
+}
+$('btnStart').addEventListener('click', function () {
+  ensureAudio();
+  $('ovStart').style.display = 'none';
+  startLevel(Math.min(save.unlocked - 1, LEVELS.length - 1));
+});
+$('btnNext').addEventListener('click', function () {
+  ensureAudio();
+  $('ovDone').style.display = 'none';
+  if (st.level === LEVELS.length - 1) {
+    $('ovAll').style.display = 'flex'; st.mode = 'all';
+  } else startLevel(st.level + 1);
+});
+$('btnReplay').addEventListener('click', function () {
+  ensureAudio();
+  $('ovDone').style.display = 'none';
+  startLevel(st.level);
+});
+$('btnBack').addEventListener('click', function () {
+  $('ovAll').style.display = 'none';
+  $('ovStart').style.display = 'flex';
+  st.mode = 'start';
+  buildLevelGrid();
+});
+function applyMute() {
+  $('btnMute').textContent = st.muted ? '🔇' : '🔊';
+  $('btnMute').setAttribute('aria-pressed', st.muted ? 'true' : 'false');
+  if (window.BGM) BGM.setMuted(st.muted);
+}
+$('btnMute').addEventListener('click', function () {
+  st.muted = !st.muted;
+  save.muted = st.muted; persist();
+  applyMute();
+});
+applyMute();
+
+/* ================= auto 截图模式 ================= */
+var qs = location.search;
+if (/[?&]auto=1/.test(qs)) {
+  document.documentElement.classList.add('autoshot');
+  $('hud').classList.add('on');
+  startLevel(0);
+  st.autoSpin = true;
+  // 同步推进 ~8.5s，让缩略图截到「正在摇、同色已抱团/成珠」的场面
+  for (var i = 0; i < 510; i++) {
+    st.A = 1; st.omega = 1.25;
+    st.time += 1 / 60;
+    physicsStep(1 / 60);
+    if (i % 12 === 0) checkCondense();
+  }
+}
+
+buildLevelGrid();
+requestAnimationFrame(function (t) { lastT = t; requestAnimationFrame(frame); });
+
+/* ================= 测试钩子 ================= */
+window.__swirl = {
+  st: st, TUNE: TUNE, LEVELS: LEVELS, COLORS: COLORS, PAR3: PAR3,
+  startLevel: startLevel, physicsStep: physicsStep, checkCondense: checkCondense,
+  finishLevel: finishLevel,
+  setSwirl: function (a, w) { st.A = a; st.omega = w; }
+};
+})();
+</script>
+<script>if (window.BGM) BGM.play('zen', { volume: 0.45 });</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 /* 475 投石机 · 物理内核回归 */
 'use strict';
-const T = require('../475-trebuchet/physics.js');
+const T = require('../games/475-trebuchet/physics.js');
 let pass = 0, fail = 0;
 function ok(name, cond, extra) { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name + (extra === undefined ? '' : ' → ' + extra)); } }
 function runShot(w, angle = T.RELEASE_DEFAULT, power = .86, ammo = 'stone', max = 1200) { T.launch(w, angle, power, ammo); for (let i = 0; i < max; i++) T.step(w, 1 / 120); }

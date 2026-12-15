@@ -1,6 +1,6 @@
 /* 476 蜂阵 · 内核回归（纯 Node，直测 sim.js） */
 'use strict';
-const S = require('../476-swarm-dive/sim.js');
+const S = require('../games/476-swarm-dive/sim.js');
 const DT = S.STEP;
 let pass = 0, fail = 0;
 function ok(name, cond, extra) { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ ' + name + (extra === undefined ? '' : ' → ' + extra)); } }

@@ -3,7 +3,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '476-swarm-dive', 'index.html').replace(/\\/g, '/');
+const PAGE = 'file:///' + path.join(ROOT, 'games', '476-swarm-dive', 'index.html').replace(/\\/g, '/');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function findChrome() {
   if (process.env.CHROME_EXE && fs.existsSync(process.env.CHROME_EXE)) return process.env.CHROME_EXE;

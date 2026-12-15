@@ -38,7 +38,7 @@ if __name__ == '__main__':
     with socketserver.TCPServer(('127.0.0.1', PORT), Handler) as srv:
         print('站点根目录: %s' % ROOT)
         print('首页:       http://127.0.0.1:%d/' % PORT)
-        print('3D 篮球:    http://127.0.0.1:%d/383-hoop-streak/index.html' % PORT)
+        print('3D 篮球:    http://127.0.0.1:%d/games/383-hoop-streak/index.html' % PORT)
         print('按 Ctrl+C 停止')
         if not NO_BROWSER:
             threading.Timer(0.6, open_browser).start()

@@ -76,7 +76,7 @@ function attached() {
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   const out = [], seen = new Set();
   for (const g of [...m.games, ...(m.derivatives || [])]) {
-    const f = path.join(ROOT, g.folder, 'index.html');
+    const f = path.join(ROOT, 'games', g.folder, 'index.html');
     if (seen.has(g.folder) || !fs.existsSync(f)) continue;
     seen.add(g.folder);
     const s = fs.readFileSync(f, 'utf8');

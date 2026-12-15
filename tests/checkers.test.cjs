@@ -1,6 +1,6 @@
 // 474 逐格成王 · 跳棋内核规则 harness（Node 直跑，零 DOM）
 'use strict';
-const R = require('../474-checkers/rules.js');
+const R = require('../games/474-checkers/rules.js');
 let PASS = 0, FAIL = 0;
 const ok = (n, c, d) => { if (c) { PASS++; console.log('  ✓ ' + n + (d ? '  ' + d : '')); } else { FAIL++; console.log('  ✗ ' + n + (d ? '  →  ' + d : '')); } };
 const empty = () => Array.from({ length: 8 }, () => Array(8).fill(0));

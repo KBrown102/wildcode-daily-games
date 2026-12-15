@@ -1,6 +1,6 @@
 /* 477 红绿灯调度 · 纯内核回归 */
 'use strict';
-const S = require('../477-traffic-pulse/sim.js');
+const S = require('../games/477-traffic-pulse/sim.js');
 let pass=0,fail=0;
 const ok=(n,c,e)=>{if(c){pass++;console.log('  ✓ '+n);}else{fail++;console.log('  ✗ '+n+(e===undefined?'':' → '+e));}};
 const stepN=(w,n)=>{for(let i=0;i<n;i++){S.step(w,S.STEP);w.events.length=0;}};

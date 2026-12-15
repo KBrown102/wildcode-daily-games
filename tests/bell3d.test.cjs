@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '428-bell-chime', 'index.html').replace(/\\/g, '/');
+const PAGE = 'file:///' + path.join(ROOT, 'games', '428-bell-chime', 'index.html').replace(/\\/g, '/');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function findChrome() {
@@ -229,8 +229,8 @@ function ok(name, cond, detail) {
   /* 10. 缺 _lib 时的兜底文案 */
   const fake = path.join(os.tmpdir(), 'bell3d-nolib-' + port);
   fs.mkdirSync(path.join(fake, 'game'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, '428-bell-chime', 'index.html'), path.join(fake, 'game', 'index.html'));
-  fs.copyFileSync(path.join(ROOT, '428-bell-chime', 'game.js'), path.join(fake, 'game', 'game.js'));
+  fs.copyFileSync(path.join(ROOT, 'games', '428-bell-chime', 'index.html'), path.join(fake, 'game', 'index.html'));
+  fs.copyFileSync(path.join(ROOT, 'games', '428-bell-chime', 'game.js'), path.join(fake, 'game', 'game.js'));
   const { targetId: t2 } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s2 } = await cdp.send('Target.attachToTarget', { targetId: t2, flatten: true });
   await cdp.sendTo(s2, 'Page.enable');

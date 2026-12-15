@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>回响 · Echo Bloom</title>
+<style>
+  :root{
+    --bg0:#06100f; --bg1:#0a1716; --panel:rgba(18,32,30,.62);
+    --line:rgba(150,210,190,.14); --txt:#eafff7; --dim:#8fb3a8;
+    --accent:#7fe3c4; --accent2:#ffd58a; --warm:#FF8A4C;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:radial-gradient(120% 90% at 50% -10%,#10302b 0%,var(--bg0) 60%);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;
+    -webkit-user-select:none;user-select:none;touch-action:manipulation;}
+  #app{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:18px;padding:14px;}
+  #stage{position:relative;flex:0 0 auto;}
+  #board{display:block;border-radius:18px;
+    background:linear-gradient(180deg,#0a1716,#05100e);
+    box-shadow:0 0 0 1px var(--line),0 18px 60px -20px rgba(40,200,160,.22),inset 0 0 60px rgba(0,0,0,.7);}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;border-radius:18px;background:rgba(5,14,13,.80);backdrop-filter:blur(6px);text-align:center;padding:20px;
+    transition:opacity .25s ease;}
+  #overlay.hide{opacity:0;pointer-events:none;}
+  #overlay h1{margin:0;font-size:27px;letter-spacing:.06em;
+    background:linear-gradient(90deg,#7fe3c4,#ffd58a);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  #overlay p{margin:2px 0;color:var(--dim);font-size:13px;line-height:1.7;max-width:320px;}
+  .btn{cursor:pointer;border:none;border-radius:11px;padding:11px 26px;font-size:15px;font-weight:600;color:#04201a;
+    background:linear-gradient(90deg,#7fe3c4,#ffd58a);box-shadow:0 8px 24px -8px rgba(127,227,196,.6);}
+  .btn.ghost{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1px var(--line);}
+  #side{flex:0 0 auto;width:190px;display:flex;flex-direction:column;gap:12px;}
+  .card{background:var(--panel);border-radius:14px;padding:12px 14px;box-shadow:0 0 0 1px var(--line);}
+  .label{font-size:11px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;}
+  .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px;}
+  .val.small{font-size:15px;color:var(--dim);font-weight:600;}
+  .row2{display:flex;gap:10px;}
+  .row2 .card{flex:1;padding:10px 12px;}
+  #btns{display:flex;flex-direction:column;gap:8px;}
+  #btns button{cursor:pointer;border:none;border-radius:11px;padding:10px;font-size:14px;font-weight:600;color:var(--txt);
+    background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);}
+  #btns button:active{background:rgba(127,227,196,.18);}
+  #btns button.primary{background:linear-gradient(90deg,#7fe3c4,#ffd58a);color:#04201a;}
+  #topbar{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:10px 14px;z-index:6;font-size:12px;color:var(--dim);}
+  #topbar .links{display:flex;gap:14px;}
+  #topbar a{color:var(--dim);text-decoration:none;}
+  #muteBtn{cursor:pointer;background:none;border:none;color:var(--dim);font-size:13px;}
+  @media (max-width:760px){
+    #app{flex-direction:column;gap:10px;padding:6px;justify-content:flex-start;}
+    #side{width:auto;flex-direction:row;flex-wrap:wrap;order:2;gap:8px;}
+    .card{padding:8px 12px;flex:1;min-width:80px;}
+    .val{font-size:20px;}
+    .label{font-size:9px;}
+    #btns{flex-direction:row;order:3;width:100%;}
+    #btns button{flex:1;}
+  }
+  html.autoshot #overlay{display:none!important;}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div class="links"><a href="../../index.html">← 游戏实验场</a></div>
+  <button id="muteBtn">🔊 音效</button>
+</div>
+
+<div id="app">
+  <div id="stage">
+    <canvas id="board"></canvas>
+    <div id="overlay">
+      <h1>回响 · Echo Bloom</h1>
+      <p>看光垫亮起、听它们唱歌，再照着顺序把它们一一唤醒。接得越长，花园开得越满。</p>
+      <p style="opacity:.7">轻触 / 点击音垫即可复现 · 桌面端按 1–6 或方向键 · 接错不焦虑，三颗心用尽才温柔收束</p>
+      <button class="btn" id="startBtn">开始挑战</button>
+    </div>
+  </div>
+
+  <div id="side">
+    <div class="card"><div class="label">分数 Score</div><div class="val" id="score">0</div></div>
+    <div class="card"><div class="label">最佳 Best</div><div class="val small" id="best">0</div></div>
+    <div class="row2">
+      <div class="card"><div class="label">回响层</div><div class="val small" id="rounds">—</div></div>
+      <div class="card"><div class="label">连击</div><div class="val small" id="combo">0</div></div>
+    </div>
+    <div class="card"><div class="label">心 Hearts</div><div class="val small" id="hearts">♥♥♥</div></div>
+    <div class="card"><div class="label">音景 Soundscape</div><div class="val small" id="variant">静夜</div></div>
+    <div id="btns">
+      <button id="modeBtn">切换：轻奏</button>
+      <button id="replayBtn">重播序列</button>
+      <button id="newgame" class="primary">↻ 重新开始</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var PI2 = Math.PI * 2;
+  var PAD_COUNT = 6;
+  var PENTA = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25];
+  var HUES = {
+    default: [350, 25, 55, 145, 195, 268],
+    star:    [205, 230, 265, 190, 280, 160],
+    aurora:  [330, 20, 45, 140, 300, 60]
+  };
+  var BG = {
+    default: ['#10302b', '#05100e'],
+    star:    ['#0c1f3a', '#040a18'],
+    aurora:  ['#2a1230', '#120612']
+  };
+
+  var state = {
+    phase: "menu",            // menu | watch | input | freestyle | over
+    sequence: [],
+    inputIdx: 0,
+    score: 0,
+    best: 0,
+    bestLength: 0,
+    hearts: 3,
+    maxHearts: 3,
+    combo: 0,
+    rounds: 0,
+    bloomPetals: 0,
+    variant: "default",
+    mute: false,
+    unlocked: { star: false, aurora: false },
+    watchStart: 0,
+    watchDur: 0,
+    stepDur: 600,
+    litDur: 300,
+    litPad: -1,
+    prevStep: -2,
+    padLit: [0,0,0,0,0,0]
+  };
+
+  // ---------- persistence ----------
+  var LS_KEY = "echobloom_v1";
+  function loadSave(){
+    try{
+      var s = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+      state.best = s.best || 0;
+      state.bestLength = s.bestLength || 0;
+      state.mute = !!s.mute;
+      state.unlocked = s.unlocked || { star:false, aurora:false };
+    }catch(e){}
+  }
+  function persist(){
+    try{ localStorage.setItem(LS_KEY, JSON.stringify({
+      best: state.best, bestLength: state.bestLength, mute: !!state.mute, unlocked: state.unlocked
+    })); }catch(e){}
+  }
+  function applyUnlocked(){
+    state.variant = state.unlocked.aurora ? "aurora" : state.unlocked.star ? "star" : "default";
+  }
+
+  // ---------- audio ----------
+  var actx = null;
+  function audio(){
+    if(!actx){ try{ actx = new (window.AudioContext || window.webkitAudioContext)(); }catch(e){ actx = null; } }
+    return actx;
+  }
+  function tone(freq, dur, type, vol){
+    if(state.mute) return;
+    var a = audio(); if(!a) return;
+    try{
+      if(a.state === "suspended") a.resume();
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = type || "triangle"; o.frequency.value = freq;
+      var t = a.currentTime;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol || 0.16, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (dur || 0.22));
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + (dur || 0.22) + 0.03);
+    }catch(e){}
+  }
+  function padTone(i){ tone(PENTA[i % PENTA.length], 0.26, "sine", 0.18); tone(PENTA[i % PENTA.length] * 2, 0.12, "triangle", 0.05); }
+  function successTone(){
+    if(state.mute) return;
+    [392.00, 493.88, 587.33].forEach(function(f, k){ setTimeout(function(){ tone(f, 0.4, "sine", 0.14); }, k * 70); });
+  }
+  function errorTone(){ tone(155, 0.45, "sawtooth", 0.12); tone(116, 0.6, "sine", 0.10); }
+
+  // ---------- particles ----------
+  var sparks = [];   // bloom / hit sparks
+  var flies = [];    // fireflies
+  function burst(x, y, hue, n){
+    n = n || 14;
+    for(var i = 0; i < n; i++){
+      var a = Math.random() * PI2, sp = 50 + Math.random() * 160;
+      sparks.push({ x:x, y:y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, life:1, hue:hue });
+    }
+  }
+  function initFlies(S){
+    flies = [];
+    var n = Math.round(S / 26);
+    for(var i = 0; i < n; i++){
+      flies.push({
+        x: Math.random()*S, y: Math.random()*S,
+        vx: (Math.random()-0.5)*14, vy: (Math.random()-0.5)*10,
+        ph: Math.random()*PI2, hue: Math.random()<0.5 ? 150 : 45
+      });
+    }
+  }
+
+  // ---------- core logic ----------
+  function randPad(){ return Math.floor(Math.random() * PAD_COUNT); }
+
+  function startWatch(gap){
+    state.phase = "watch";
+    state.inputIdx = 0;
+    state.litPad = -1;
+    state.prevStep = -2;
+    state.stepDur = Math.max(380, 620 - state.sequence.length * 16);
+    state.litDur = state.stepDur * 0.5;
+    state.watchDur = state.sequence.length * state.stepDur + 240;
+    state.watchStart = T + (gap || 0);
+  }
+  function startChallenge(){
+    state.phase = "watch";
+    state.sequence = [randPad()];
+    state.score = 0; state.combo = 0; state.rounds = 0; state.bloomPetals = 0;
+    state.hearts = state.maxHearts;
+    state.inputIdx = 0;
+    applyUnlocked();
+    startWatch(0);
+    overlay.classList.add("hide");
+    updateHUD();
+  }
+  function startFreestyle(){
+    state.phase = "freestyle";
+    applyUnlocked();
+    overlay.classList.add("hide");
+    updateHUD();
+  }
+  function lightPad(i){ state.padLit[i] = T + 220; padTone(i); }
+  function comboMult(){ return 1 + Math.min(state.combo, 10) * 0.1; }
+
+  function success(){
+    state.combo++;
+    state.rounds++;
+    state.score += Math.round(state.sequence.length * 10 * comboMult());
+    state.bloomPetals = state.rounds;
+    state.bestLength = Math.max(state.bestLength, state.sequence.length);
+    if(state.bestLength >= 5) state.unlocked.star = true;
+    if(state.bestLength >= 10) state.unlocked.aurora = true;
+    applyUnlocked();
+    if(state.score > state.best) state.best = state.score;
+    burst(cx, cy, 45, 16);
+    successTone();
+    persist();
+    state.sequence.push(randPad());
+    startWatch(460);
+    updateHUD();
+  }
+  function miss(){
+    state.hearts--;
+    state.combo = 0;
+    errorTone();
+    if(state.hearts <= 0){ gameOver(); }
+    else { startWatch(320); }
+    updateHUD();
+  }
+  function gameOver(){
+    state.phase = "over";
+    if(state.score > state.best) state.best = state.score;
+    persist();
+    showOverlay("本局收束 · Echo", "回响接到第 " + state.rounds + " 层 · 得分 " + state.score + " · 最佳 " + state.best +
+      "<br>光会一遍遍回来——再来一局，把花园开得更满。", "再来一局");
+    updateHUD();
+  }
+
+  // player input on a pad
+  function tap(i){
+    if(i < 0 || i >= PAD_COUNT) return;
+    if(state.phase === "input"){
+      lightPad(i);
+      if(i === state.sequence[state.inputIdx]){
+        state.inputIdx++;
+        if(state.inputIdx >= state.sequence.length) success();
+      } else {
+        miss();
+      }
+    } else if(state.phase === "freestyle"){
+      lightPad(i);
+    }
+  }
+  function replay(){
+    if(state.phase === "input"){
+      state.inputIdx = 0;
+      startWatch(160);
+      updateHUD();
+    }
+  }
+
+  // ---------- render ----------
+  var boardCv = document.getElementById("board"), bctx = boardCv.getContext("2d");
+  var S = 480, dpr = 1, cx = 240, cy = 240, R = 160, padR = 54;
+  var padPos = [];
+  function resize(){
+    dpr = Math.min(window.devicePixelRatio || 1, 2.6);
+    var availW = Math.min(window.innerWidth - (window.innerWidth > 760 ? 232 : 24), 560);
+    var availH = window.innerHeight - (window.innerWidth > 760 ? 60 : 220);
+    if(window.innerWidth <= 760) availH = Math.min(availH, Math.max(300, window.innerHeight * 0.6));
+    S = Math.max(300, Math.floor(Math.min(availW, availH)));
+    cx = S/2; cy = S/2; R = S * 0.34; padR = S * 0.115;
+    boardCv.style.width = S + "px"; boardCv.style.height = S + "px";
+    boardCv.width = Math.floor(S * dpr); boardCv.height = Math.floor(S * dpr);
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    padPos = [];
+    for(var i = 0; i < PAD_COUNT; i++){
+      var ang = -Math.PI/2 + i * (PI2 / PAD_COUNT);
+      padPos.push({ x: cx + R * Math.cos(ang), y: cy + R * Math.sin(ang) });
+    }
+    initFlies(S);
+    draw();
+  }
+
+  function drawPad(g, p, i){
+    var hue = HUES[state.variant][i % PAD_COUNT];
+    var lit = (T < state.padLit[i]) || (state.phase === "watch" && state.litPad === i);
+    var rr = padR;
+    // soft halo
+    g.save();
+    var halo = g.createRadialGradient(p.x, p.y, rr*0.2, p.x, p.y, rr * (lit ? 1.9 : 1.4));
+    halo.addColorStop(0, "hsla(" + hue + ",90%," + (lit ? 72 : 48) + "%," + (lit ? 0.95 : 0.32) + ")");
+    halo.addColorStop(1, "hsla(" + hue + ",90%,50%,0)");
+    g.fillStyle = halo;
+    g.beginPath(); g.arc(p.x, p.y, rr * (lit ? 1.9 : 1.4), 0, PI2); g.fill();
+    g.restore();
+    // core disc
+    g.save();
+    var core = g.createRadialGradient(p.x - rr*0.25, p.y - rr*0.25, rr*0.1, p.x, p.y, rr);
+    core.addColorStop(0, "hsla(" + hue + ",95%," + (lit ? 88 : 60) + "%,1)");
+    core.addColorStop(1, "hsla(" + hue + ",85%," + (lit ? 55 : 32) + "%,1)");
+    g.fillStyle = core;
+    g.beginPath(); g.arc(p.x, p.y, rr, 0, PI2); g.fill();
+    g.lineWidth = 2; g.strokeStyle = "hsla(" + hue + ",95%,85%," + (lit ? 0.9 : 0.4) + ")";
+    g.beginPath(); g.arc(p.x, p.y, rr, 0, PI2); g.stroke();
+    g.restore();
+  }
+
+  function drawBloom(g){
+    var petals = state.bloomPetals;
+    if(petals <= 0) return;
+    var rad = S * 0.085 * (0.55 + Math.min(petals, 14)/14 * 0.95);
+    // core glow
+    g.save();
+    var grad = g.createRadialGradient(cx, cy, 0, cx, cy, rad * 1.9);
+    grad.addColorStop(0, "rgba(255,228,176,.92)");
+    grad.addColorStop(1, "rgba(255,200,120,0)");
+    g.fillStyle = grad; g.beginPath(); g.arc(cx, cy, rad * 1.9, 0, PI2); g.fill();
+    // petals
+    var n = Math.max(1, Math.min(petals, 16));
+    for(var i = 0; i < n; i++){
+      var a = -Math.PI/2 + i * (PI2 / n);
+      g.save(); g.translate(cx, cy); g.rotate(a);
+      var pg = g.createLinearGradient(0, 0, 0, -rad * 1.5);
+      pg.addColorStop(0, "rgba(255,232,184,.95)");
+      pg.addColorStop(1, "rgba(255,184,120,0)");
+      g.fillStyle = pg;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.quadraticCurveTo(rad*0.55, -rad*0.95, 0, -rad*1.55);
+      g.quadraticCurveTo(-rad*0.55, -rad*0.95, 0, 0);
+      g.closePath(); g.fill();
+      g.restore();
+    }
+    g.restore();
+  }
+
+  function draw(){
+    var bg = BG[state.variant];
+    var g = bctx;
+    // background
+    var bgGrad = g.createLinearGradient(0, 0, 0, S);
+    bgGrad.addColorStop(0, bg[0]); bgGrad.addColorStop(1, bg[1]);
+    g.fillStyle = bgGrad; g.fillRect(0, 0, S, S);
+    // fireflies
+    g.save();
+    for(var f = 0; f < flies.length; f++){
+      var fl = flies[f];
+      var tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(T/600 + fl.ph));
+      g.globalAlpha = tw * 0.7;
+      g.fillStyle = "hsl(" + fl.hue + ",90%,72%)";
+      g.beginPath(); g.arc(fl.x, fl.y, 1.8, 0, PI2); g.fill();
+    }
+    g.restore(); g.globalAlpha = 1;
+    // garden ring
+    g.save();
+    g.lineWidth = 1.5; g.strokeStyle = "rgba(150,230,200,.16)";
+    g.beginPath(); g.arc(cx, cy, R + padR*0.5, 0, PI2); g.stroke();
+    g.restore();
+    // pads
+    for(var i = 0; i < PAD_COUNT; i++) drawPad(g, padPos[i], i);
+    // bloom
+    drawBloom(g);
+    // sparks (additive)
+    g.save(); g.globalCompositeOperation = "lighter";
+    for(var s = 0; s < sparks.length; s++){
+      var sp = sparks[s];
+      g.globalAlpha = Math.max(0, sp.life) * 0.9;
+      g.fillStyle = "hsl(" + sp.hue + ",95%,72%)";
+      g.beginPath(); g.arc(sp.x, sp.y, 3.0, 0, PI2); g.fill();
+    }
+    g.restore(); g.globalAlpha = 1;
+  }
+
+  function updateHUD(){
+    document.getElementById("score").textContent = state.score;
+    document.getElementById("best").textContent = state.best;
+    var shown = (state.phase === "watch" || state.phase === "input") ? state.sequence.length : "—";
+    document.getElementById("rounds").textContent = shown;
+    document.getElementById("combo").textContent = state.combo;
+    var h = "";
+    for(var k = 0; k < state.maxHearts; k++) h += (k < state.hearts) ? "♥" : "♡";
+    document.getElementById("hearts").textContent = h;
+    document.getElementById("variant").textContent =
+      state.variant === "aurora" ? "霞光" : state.variant === "star" ? "星河" : "静夜";
+    document.getElementById("modeBtn").textContent =
+      (state.phase === "freestyle") ? "切换：挑战" : "切换：轻奏";
+  }
+
+  // ---------- input ----------
+  var overlay = document.getElementById("overlay");
+  function showOverlay(title, desc, btn){
+    overlay.innerHTML = "<h1>" + title + "</h1><p>" + desc + "</p><button class='btn' id='ovBtn'>" + btn + "</button>";
+    overlay.classList.remove("hide");
+    document.getElementById("ovBtn").addEventListener("click", function(){ audio(); startChallenge(); });
+  }
+  function padAt(x, y){
+    for(var i = 0; i < PAD_COUNT; i++){
+      var dx = x - padPos[i].x, dy = y - padPos[i].y;
+      if(dx*dx + dy*dy <= padR*padR) return i;
+    }
+    return -1;
+  }
+  var muteBtn = document.getElementById("muteBtn");
+  function refreshMute(){ muteBtn.textContent = state.mute ? "🔇 静音" : "🔊 音效"; }
+  muteBtn.addEventListener("click", function(){ state.mute = !state.mute; persist(); refreshMute(); if(!state.mute) audio(); });
+
+  document.getElementById("startBtn").addEventListener("click", function(){ audio(); startChallenge(); });
+  document.getElementById("newgame").addEventListener("click", function(){ audio(); startChallenge(); });
+  document.getElementById("replayBtn").addEventListener("click", function(){ audio(); replay(); });
+  document.getElementById("modeBtn").addEventListener("click", function(){
+    audio();
+    if(state.phase === "freestyle") startChallenge();
+    else startFreestyle();
+  });
+
+  boardCv.addEventListener("pointerdown", function(e){
+    e.preventDefault(); audio();
+    if(state.phase === "menu"){ startChallenge(); return; }
+    if(state.phase === "over"){ startChallenge(); return; }
+    var rect = boardCv.getBoundingClientRect();
+    var x = (e.clientX - rect.left), y = (e.clientY - rect.top);
+    var p = padAt(x, y);
+    if(p >= 0) tap(p);
+  }, { passive:false });
+
+  window.addEventListener("keydown", function(e){
+    if(state.phase === "menu" || state.phase === "over"){
+      if(e.key === "Enter" || e.key === " "){ audio(); startChallenge(); e.preventDefault(); }
+      return;
+    }
+    if(e.key === "r" || e.key === "R"){ audio(); replay(); return; }
+    var map = { "1":0, "2":1, "3":2, "4":3, "5":4, "6":5,
+      "a":0, "s":1, "d":2, "f":3, "g":4, "h":5,
+      "ArrowLeft":0, "ArrowUp":1, "ArrowRight":2, "ArrowDown":3, " ":4, "Enter":5 };
+    if(map.hasOwnProperty(e.key)){
+      audio(); tap(map[e.key]); e.preventDefault();
+    }
+  });
+
+  window.addEventListener("resize", resize);
+
+  // ---------- loop ----------
+  var lastT = 0, T = 0;
+  function frame(t){
+    T = t;
+    var dt = lastT ? (t - lastT)/1000 : 0; lastT = t; if(dt > 0.1) dt = 0.1;
+    // watch -> input transition
+    if(state.phase === "watch"){
+      var el = T - state.watchStart;
+      if(el >= 0){
+        var step = Math.floor(el / state.stepDur);
+        if(step < state.sequence.length && el <= step * state.stepDur + state.litDur){
+          state.litPad = state.sequence[step];
+          if(step !== state.prevStep){ padTone(state.sequence[step]); state.prevStep = step; }
+        } else {
+          state.litPad = -1;
+        }
+        if(el >= state.watchDur){ state.phase = "input"; state.inputIdx = 0; state.litPad = -1; updateHUD(); }
+      }
+    }
+    // fireflies drift
+    for(var f = 0; f < flies.length; f++){
+      var fl = flies[f];
+      fl.x += fl.vx * dt; fl.y += fl.vy * dt;
+      if(fl.x < 0) fl.x += S; if(fl.x > S) fl.x -= S;
+      if(fl.y < 0) fl.y += S; if(fl.y > S) fl.y -= S;
+    }
+    // sparks
+    if(sparks.length){
+      for(var s = sparks.length - 1; s >= 0; s--){
+        var sp = sparks[s];
+        sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.vx *= 0.92; sp.vy *= 0.92; sp.life -= dt * 1.8;
+        if(sp.life <= 0) sparks.splice(s, 1);
+      }
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- auto mode (thumbnail) ----------
+  var params = location.search || "";
+  loadSave(); refreshMute(); resize(); updateHUD();
+  if(params.indexOf("auto=1") >= 0){
+    document.documentElement.classList.add("autoshot");
+    state.sequence = [0, 2, 4, 1];
+    state.bloomPetals = 4; state.rounds = 4; state.score = 120;
+    state.phase = "watch"; state.watchStart = T; startWatch(0);
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- test hooks ----------
+  window.__ECHO = {
+    get state(){ return state; },
+    get cx(){ return cx; }, get cy(){ return cy; }, get padR(){ return padR; },
+    get padPos(){ return padPos; },
+    start: startChallenge,
+    freestyle: startFreestyle,
+    tap: tap,
+    replay: replay,
+    skipWatch: function(){ if(state.phase === "watch"){ state.phase = "input"; state.inputIdx = 0; state.litPad = -1; } },
+    success: success,
+    miss: miss,
+    setSeq: function(arr){ state.sequence = arr.slice(); },
+    frame: function(t){ frame(t); },
+    draw: draw,
+    updateHUD: updateHUD
+  };
+})();
+</script>
+</body>
+</html>

@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
-const FILE = path.join(ROOT, '451-swirl-sand', 'index.html');
+const FILE = path.join(ROOT, 'games', '451-swirl-sand', 'index.html');
 const html = fs.readFileSync(FILE, 'utf8');
 
 let pass = 0, fail = 0;

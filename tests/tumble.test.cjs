@@ -1,7 +1,7 @@
 // 472 叠不倒 · 无头内核测试（真物理 / noop / 计分 / 图鉴 / 结算 / auto）
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm');
-const ROOT=path.resolve(__dirname,'..'),FILE=path.join(ROOT,'472-tumble-tower','game.js');
+const ROOT=path.resolve(__dirname,'..'),FILE=path.join(ROOT,'games', '472-tumble-tower','game.js');
 const code=fs.readFileSync(FILE,'utf8');
 let pass=0,fail=0;
 function T(n,c,e){if(c){pass++;console.log('  ✓ '+n+(e?'  '+e:''));}else{fail++;console.log('  ✗ '+n+(e?' → '+e:''));}}
@@ -19,8 +19,8 @@ function harness(search){
 const H=harness(''),S=H.S;
 console.log('\n[组0] 加载与常量');
 T('主脚本加载零异常',!!S);
-T('共享 BGM 引入',fs.readFileSync(path.join(ROOT,'472-tumble-tower','index.html'),'utf8').includes('../_lib/bgm.js'));
-T('关闭局内遮罩统一走 CSS',fs.readFileSync(path.join(ROOT,'472-tumble-tower','style.css'),'utf8').includes('#ovBook,#ovResult{display:none}'));
+T('共享 BGM 引入',fs.readFileSync(path.join(ROOT,'games', '472-tumble-tower','index.html'),'utf8').includes('../_lib/bgm.js'));
+T('关闭局内遮罩统一走 CSS',fs.readFileSync(path.join(ROOT,'games', '472-tumble-tower','style.css'),'utf8').includes('#ovBook,#ovResult{display:none}'));
 T('五款不倒翁',S.DOLLS.length===5);
 T('解锁阈值递增',S.DOLLS.every((x,i)=>!i||x.need>S.DOLLS[i-1].need));
 T('不同翁真改物理参数',new Set(S.DOLLS.map(x=>x.K)).size===5&&new Set(S.DOLLS.map(x=>x.damp)).size===5);

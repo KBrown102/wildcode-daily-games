@@ -1,9 +1,9 @@
 // 469 套圈 · 无头物理与全流程回归
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm');
-const ROOT=path.join(__dirname,'..'),html=fs.readFileSync(path.join(ROOT,'469-ring-toss/index.html'),'utf8'),code=fs.readFileSync(path.join(ROOT,'469-ring-toss/game.js'),'utf8');
+const ROOT=path.join(__dirname,'..'),html=fs.readFileSync(path.join(ROOT,'games', '469-ring-toss/index.html'),'utf8'),code=fs.readFileSync(path.join(ROOT,'games', '469-ring-toss/game.js'),'utf8');
 let pass=0,fail=0;function T(n,c,d){if(c){pass++;console.log('  ✓ '+n+(d?'  '+d:''));}else{fail++;console.log('  ✗ '+n+(d?'  '+d:''));}}
-T('共享 BGM 引擎',html.includes('../_lib/bgm.js'));T('bright 预设',html.includes("BGM.play('bright'"));T('静音联动',code.includes('BGM.setMuted'));T('auto 截图',code.includes("get('auto')"));T('auto 隐藏遮罩',fs.readFileSync(path.join(ROOT,'469-ring-toss/style.css'),'utf8').includes('html.autoshot .overlay{display:none!important}'));
+T('共享 BGM 引擎',html.includes('../_lib/bgm.js'));T('bright 预设',html.includes("BGM.play('bright'"));T('静音联动',code.includes('BGM.setMuted'));T('auto 截图',code.includes("get('auto')"));T('auto 隐藏遮罩',fs.readFileSync(path.join(ROOT,'games', '469-ring-toss/style.css'),'utf8').includes('html.autoshot .overlay{display:none!important}'));
 function ctxStub(){const noop=()=>{};return new Proxy({createLinearGradient:()=>({addColorStop:noop}),createRadialGradient:()=>({addColorStop:noop}),measureText:()=>({width:10})},{get:(o,k)=>k in o?o[k]:noop,set:()=>true});}
 function harness(search=''){
  const els={},store={};function el(id){if(!els[id])els[id]={id,style:{},textContent:'',innerHTML:'',disabled:false,classList:{add:()=>{},remove:()=>{},contains:()=>false},addEventListener:()=>{},appendChild:()=>{},setAttribute:()=>{},getAttribute:()=>''};return els[id];}

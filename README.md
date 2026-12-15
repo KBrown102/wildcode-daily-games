@@ -48,14 +48,14 @@
 
 <table>
 <tr>
-<td align="center"><img src="349-strata/shot_02_play.png" width="300" alt="层叠"><br/><sub>和风米纸 · 349 层叠</sub></td>
-<td align="center"><img src="317-puttgreen/shot-desktop.png" width="300" alt="推杆"><br/><sub>绿茵极简 · 317 推杆绿径</sub></td>
-<td align="center"><img src="321-starbeat/shot-desktop.png" width="300" alt="星拍"><br/><sub>深靛霓虹 · 321 星拍</sub></td>
+<td align="center"><img src="games/349-strata/shot_02_play.png" width="300" alt="层叠"><br/><sub>和风米纸 · 349 层叠</sub></td>
+<td align="center"><img src="games/317-puttgreen/shot-desktop.png" width="300" alt="推杆"><br/><sub>绿茵极简 · 317 推杆绿径</sub></td>
+<td align="center"><img src="games/321-starbeat/shot-desktop.png" width="300" alt="星拍"><br/><sub>深靛霓虹 · 321 星拍</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="077.01-craneshang/s2_hang.png" width="300" alt="纸鹤"><br/><sub>暮紫纸鹤 · 077 千纸鹤</sub></td>
-<td align="center"><img src="340-marblestar/shot2_flying.png" width="300" alt="弹星"><br/><sub>竖屏星海 · 340 弹星</sub></td>
-<td align="center"><img src="316-forgecraft/shot-desktop.png" width="300" alt="锻冶"><br/><sub>暗木合成 · 316 锻冶</sub></td>
+<td align="center"><img src="games/077.01-craneshang/s2_hang.png" width="300" alt="纸鹤"><br/><sub>暮紫纸鹤 · 077 千纸鹤</sub></td>
+<td align="center"><img src="games/340-marblestar/shot2_flying.png" width="300" alt="弹星"><br/><sub>竖屏星海 · 340 弹星</sub></td>
+<td align="center"><img src="games/316-forgecraft/shot-desktop.png" width="300" alt="锻冶"><br/><sub>暗木合成 · 316 锻冶</sub></td>
 </tr>
 </table>
 
@@ -131,7 +131,7 @@ flowchart TB
 ```
 
 举个能对上的例子：某次脑里跑出的种子是「过马路 / 车流 / 十字路口 / 红绿灯」，
-最后长成 [477 绿灯调度](477-traffic-pulse/index.html)。竖屏被压成窄带、分类页挤成单列、
+最后长成 [477 绿灯调度](games/477-traffic-pulse/index.html)。竖屏被压成窄带、分类页挤成单列、
 手机顶栏溢出这类症状，也都是「我测试、修改」那段回到制作段返工修掉的 —— 图里那条虚线回边就是它。
 
 <details>
@@ -208,23 +208,23 @@ CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框�
 
 | # | 标题 | 核心机制 | 日期 |
 | --- | --- | --- | --- |
-| 477 | [绿灯调度 · Traffic Pulse](477-traffic-pulse/index.html) | 全红开局，按 Q / E 切换方向，先清空路口 1.15 秒再放行；四向车流真实跟车排队，连续通过叠倍率，90 秒一班、三城区随最佳分解锁 | 2026-12-15 |
+| 477 | [绿灯调度 · Traffic Pulse](games/477-traffic-pulse/index.html) | 全红开局，按 Q / E 切换方向，先清空路口 1.15 秒再放行；四向车流真实跟车排队，连续通过叠倍率，90 秒一班、三城区随最佳分解锁 | 2026-12-15 |
 
 <details>
 <summary><b>精选十款</b>（展开看机制摘要，完整 488 款见 <a href="docs/CATALOG.md">docs/CATALOG.md</a>）</summary>
 
 | # | 标题 | 一句话机制 |
 | --- | --- | --- |
-| 476 | [蜂阵 · Swarm Dive](476-swarm-dive/index.html) | 固定编队俯冲式街机射击，敌机离队沿弧线追人，像素掩体逐格蚀刻 |
-| 475 | [投石机 · Trebuchet Bench](475-trebuchet/index.html) | 配重扭矩驱动臂架，石子走真抛物线，12 根木梁 Verlet 约束真实倒塌 |
-| 445 | [水机套圈 · Aqua Rings](445-aqua-rings/index.html) | 泵水托圈、倾斜横移、松手沉落，柱尖漏斗引导穿孔 |
-| 404 | [光融 · Lumen Merge](404-lumen-merge/index.html) | 深靛星空 2048 光点合成，合并瞬间粒子爆裂＋五声音阶升调 |
-| 403 | [落袋 · Pocket Master](403-pocket-master/index.html) | 顶视霓虹台球，拉弓蓄势＋圆圆弹性碰撞＋六袋入袋 |
-| 434 | [风车磨坊 · Windmill Mill](434-windmill/index.html) | 连续量调帆＋谷闸刹车，扭矩/磨阻/过热/精度耦合出粉 |
-| 435 | [纸船 · Paper Drift](435-paper-drift/index.html) | 俯视水墨溪流 steering，顺流满 100 手动触发 4.5s 静水 |
-| 450 | [星屑推台 · Stardust Pusher](450-stardust-pusher/index.html) | 伪 3D 推币机，投币→蓄势→收割的节奏 |
-| 393 | [浮光田 · Lumina Field](393-lumina-field/index.html) | 夜色池塘种会吐光的草，关掉页面仍在长，回来结算离线收成 |
-| 377 | [窗棂 · Lattice Weave](377-lattice-weave/index.html) | 暖木米纸窗棂落块拼砌，满行满列即「落成」并连消 |
+| 476 | [蜂阵 · Swarm Dive](games/476-swarm-dive/index.html) | 固定编队俯冲式街机射击，敌机离队沿弧线追人，像素掩体逐格蚀刻 |
+| 475 | [投石机 · Trebuchet Bench](games/475-trebuchet/index.html) | 配重扭矩驱动臂架，石子走真抛物线，12 根木梁 Verlet 约束真实倒塌 |
+| 445 | [水机套圈 · Aqua Rings](games/445-aqua-rings/index.html) | 泵水托圈、倾斜横移、松手沉落，柱尖漏斗引导穿孔 |
+| 404 | [光融 · Lumen Merge](games/404-lumen-merge/index.html) | 深靛星空 2048 光点合成，合并瞬间粒子爆裂＋五声音阶升调 |
+| 403 | [落袋 · Pocket Master](games/403-pocket-master/index.html) | 顶视霓虹台球，拉弓蓄势＋圆圆弹性碰撞＋六袋入袋 |
+| 434 | [风车磨坊 · Windmill Mill](games/434-windmill/index.html) | 连续量调帆＋谷闸刹车，扭矩/磨阻/过热/精度耦合出粉 |
+| 435 | [纸船 · Paper Drift](games/435-paper-drift/index.html) | 俯视水墨溪流 steering，顺流满 100 手动触发 4.5s 静水 |
+| 450 | [星屑推台 · Stardust Pusher](games/450-stardust-pusher/index.html) | 伪 3D 推币机，投币→蓄势→收割的节奏 |
+| 393 | [浮光田 · Lumina Field](games/393-lumina-field/index.html) | 夜色池塘种会吐光的草，关掉页面仍在长，回来结算离线收成 |
+| 377 | [窗棂 · Lattice Weave](games/377-lattice-weave/index.html) | 暖木米纸窗棂落块拼砌，满行满列即「落成」并连消 |
 
 </details>
 
@@ -233,7 +233,7 @@ CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框�
 | 路径 | 内容 |
 | --- | --- |
 | `index.html` | 首页：日历 / 分类 / 收藏 / 最近游玩 |
-| `NNN-slug/` | 每款游戏一个目录，自包含、相对路径引用共享库 |
+| `games/NNN-slug/` | 每款游戏一个目录，自包含、相对路径引用共享库 |
 | `_lib/` | 共享库（bgm / three.js / 控制组件，MIT 声明见 `_lib/THREE-LICENSE.txt`） |
 | `covers/` · `thumbs/` | 488 款封面与缩略图 |
 | `docs/` | 设计文档、开发手册、测试方法、[全量目录](docs/CATALOG.md) |

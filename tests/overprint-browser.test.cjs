@@ -1,7 +1,7 @@
 // 473 套印 · 真浏览器 CDP 专项（真实DOM开局 + 真刷墨/对位/拓印 + 揭纸）
 'use strict';
 const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
-const ROOT=path.resolve(__dirname,'..'),PAGE='file:///'+path.join(ROOT,'473-overprint','index.html').replace(/\\/g,'/');
+const ROOT=path.resolve(__dirname,'..'),PAGE='file:///'+path.join(ROOT,'games', '473-overprint','index.html').replace(/\\/g,'/');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function chrome(){const b=path.join(os.homedir(),'AppData/Local/ms-playwright');if(!fs.existsSync(b))return null;for(const d of fs.readdirSync(b).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse())for(const s of fs.readdirSync(path.join(b,d))){const p=path.join(b,d,s,'chrome-headless-shell.exe');if(fs.existsSync(p))return p;}return null;}
 let pass=0,fail=0;function ok(n,c,d){if(c){pass++;console.log('  ✓ '+n);}else{fail++;console.log('  ✗ '+n+(d?' → '+d:''));}}

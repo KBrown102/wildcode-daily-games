@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>落袋 · Pocket Master</title>
+<style>
+  :root{
+    --bg0:#070b14; --bg1:#0d1626; --panel:rgba(18,26,44,.72);
+    --line:rgba(120,170,230,.12); --txt:#e9f0fb; --dim:#8ba3c8;
+    --accent:#5ee0ff; --accent2:#ff7ad9; --good:#7CFFB2;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:radial-gradient(130% 90% at 50% -12%,#16233f 0%,var(--bg0) 62%);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;
+    -webkit-user-select:none;user-select:none;touch-action:none;}
+  #app{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:18px;padding:14px;}
+  #stage{position:relative;flex:0 0 auto;}
+  #board{display:block;border-radius:16px;
+    box-shadow:0 0 0 1px var(--line),0 22px 70px -22px rgba(94,224,255,.30),inset 0 0 60px rgba(0,0,0,.55);}
+  #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;border-radius:16px;background:rgba(6,10,20,.80);backdrop-filter:blur(7px);text-align:center;padding:22px;
+    transition:opacity .25s ease;}
+  #overlay.hide{opacity:0;pointer-events:none;}
+  #overlay h1{margin:0;font-size:30px;letter-spacing:.05em;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent;}
+  #overlay p{margin:2px 0;color:var(--dim);font-size:13px;line-height:1.7;max-width:320px;}
+  #overlay .stat{font-size:14px;color:var(--txt);}
+  #overlay .stat b{color:var(--accent);font-variant-numeric:tabular-nums;}
+  .btn{cursor:pointer;border:none;border-radius:12px;padding:12px 30px;font-size:16px;font-weight:700;color:#06121a;
+    background:linear-gradient(90deg,var(--accent),#7CFFB2);box-shadow:0 10px 28px -10px rgba(94,224,255,.65);}
+  .btn.ghost{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1px var(--line);}
+  #side{flex:0 0 auto;width:196px;display:flex;flex-direction:column;gap:11px;}
+  .card{background:var(--panel);border-radius:14px;padding:11px 14px;box-shadow:0 0 0 1px var(--line);}
+  .label{font-size:11px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;}
+  .val{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px;line-height:1.1;}
+  .val.small{font-size:15px;color:var(--dim);font-weight:700;}
+  #topbar{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:10px 14px;z-index:6;font-size:12px;color:var(--dim);}
+  #topbar .links{display:flex;gap:14px;}
+  #topbar a{color:var(--dim);text-decoration:none;}
+  #muteBtn{cursor:pointer;background:none;border:none;color:var(--dim);font-size:13px;}
+  #toast{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:9;pointer-events:none;
+    background:rgba(10,16,28,.88);color:var(--txt);padding:9px 18px;border-radius:12px;font-size:14px;font-weight:600;
+    box-shadow:0 0 0 1px var(--line);opacity:0;transition:opacity .2s ease, transform .2s ease;letter-spacing:.02em;}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(4px);}
+  #touch{position:fixed;left:0;right:0;bottom:0;display:none;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    background:linear-gradient(0deg,rgba(6,10,20,.96),rgba(6,10,20,0));justify-content:center;z-index:5;}
+  #touch button{flex:1;max-width:96px;height:54px;border:none;border-radius:13px;font-size:20px;font-weight:700;color:var(--txt);
+    background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);}
+  #touch button:active{background:rgba(94,224,255,.22);}
+  @media (max-width:780px){
+    #app{flex-direction:column;gap:8px;padding:6px;justify-content:flex-start;}
+    #side{width:auto;flex-direction:row;flex-wrap:wrap;order:2;gap:7px;}
+    .card{padding:7px 11px;flex:1;min-width:80px;}
+    .val{font-size:19px;}
+    #touch{display:flex;}
+    .label{font-size:9px;}
+  }
+  html.autoshot #overlay{display:none!important;}
+  html.autoshot #touch{display:none!important;}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div class="links"><a href="../../index.html">← 游戏实验场</a></div>
+  <button id="muteBtn">🔊 音效</button>
+</div>
+
+<div id="app">
+  <div id="stage">
+    <canvas id="board"></canvas>
+    <div id="overlay">
+      <h1>落袋 · Pocket Master</h1>
+      <p>从白球向后拉、松手击球。把桌上的彩球全部打进袋，连消拿连击，清台进下一局。</p>
+      <p style="opacity:.72">拖拽瞄准蓄力 · 母球落袋会自动归位，不会判负 · 桌面也用鼠标拖拽</p>
+      <button class="btn" id="startBtn">开球</button>
+    </div>
+  </div>
+
+  <div id="side">
+    <div class="card"><div class="label">总分 Score</div><div class="val" id="score">0</div></div>
+    <div class="card"><div class="label">最佳 Best</div><div class="val small" id="best">0</div></div>
+    <div class="miniWrap" style="display:flex;gap:9px;margin-top:9px">
+      <div class="card" style="flex:1;padding:8px 10px"><div class="label">局 Round</div><div class="val small" id="round" style="font-size:18px">1</div></div>
+      <div class="card" style="flex:1;padding:8px 10px"><div class="label">余球 Balls</div><div class="val small" id="balls" style="font-size:18px">0</div></div>
+    </div>
+    <div class="card"><div class="label">连击 Combo</div><div class="val small" id="combo" style="font-size:18px">0</div></div>
+    <div class="card"><div class="label">皮肤 Skin</div><div class="val small" id="skin" style="font-size:15px">霓虹</div></div>
+    <div class="card"><div class="label">生涯入袋 Potted</div><div class="val small" id="career" style="font-size:15px">0</div></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="touch">
+  <button data-act="restart">↺ 重开</button>
+  <button data-act="aim">🎯 瞄准</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  // ====================== 存档 ======================
+  var SAVE_KEY = "pocketmaster_v1";
+  var save = (function(){
+    var d = { best:0, career:0, bestCombo:0, muted:false };
+    try { var s = JSON.parse(localStorage.getItem(SAVE_KEY)); if(s) for(var k in d) if(s[k]!==undefined) d[k]=s[k]; } catch(e){}
+    return d;
+  })();
+  function persist(){ try{ localStorage.setItem(SAVE_KEY, JSON.stringify(save)); }catch(e){} }
+
+  // ====================== 音频（五声音阶） ======================
+  var PENTA = [392.00, 440.00, 523.25, 587.33, 659.25]; // G A C D E
+  var actx = null;
+  function audio(){
+    if(save.muted) return null;
+    if(!actx){ try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return null; } }
+    if(actx.state === "suspended"){ actx.resume().catch(function(){}); }
+    return actx;
+  }
+  function tone(freq, dur, type, vol, when){
+    var a = audio(); if(!a) return;
+    var t0 = a.currentTime + (when||0);
+    var o = a.createOscillator(), g = a.createGain();
+    o.type = type||"sine"; o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.18, t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+(dur||0.18));
+    o.connect(g); g.connect(a.destination);
+    o.start(t0); o.stop(t0+(dur||0.18)+0.02);
+  }
+  function sndStrike(power){ tone(140 + power*120, 0.12, "triangle", 0.22); tone(220+power*160,0.08,"sine",0.10); }
+  function sndClack(strength){ var v = Math.min(0.22, 0.04+strength*0.18); tone(520+Math.random()*220, 0.06, "square", v); }
+  function sndPocket(){ tone(PENTA[2], 0.22, "sine", 0.22); tone(PENTA[3], 0.20, "sine", 0.16, 0.04); }
+  function sndScratch(){ tone(150, 0.3, "sawtooth", 0.16); }
+  function sndClear(){ for(var i=0;i<5;i++) tone(PENTA[i%5], 0.30, "sine", 0.20, i*0.09); }
+  function sndUnlock(){ for(var i=0;i<4;i++) tone(PENTA[(i+2)%5]*1.5, 0.25, "triangle", 0.18, i*0.07); }
+
+  // ====================== 画布与布局 ======================
+  var cv = document.getElementById("board");
+  var ctx = cv.getContext("2d");
+  var DPR = Math.min(2.6, window.devicePixelRatio||1);
+  var W=0, H=0;            // CSS 像素尺寸
+  var L = null;            // 桌面布局（rails / playRect / pockets / r）
+
+  function computeLayout(){
+    var sideW = (window.innerWidth>780) ? 220 : 0;
+    var topPad = 78, botPad = (window.innerWidth>780) ? 24 : 78;
+    var maxW = Math.max(280, window.innerWidth - sideW - 28);
+    var maxH = Math.max(240, window.innerHeight - topPad - botPad);
+    // 2:1 横向桌面
+    var w, h;
+    if(maxW/maxH >= 2){ h = maxH; w = h*2; if(w>maxW){ w=maxW; h=w/2; } }
+    else { w = maxW; h = w/2; if(h>maxH){ h=maxH; w=h*2; } }
+    W = Math.round(w); H = Math.round(h);
+    cv.style.width = W+"px"; cv.style.height = H+"px";
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+
+    var rail = Math.max(10, H*0.07);
+    var pad = rail + 2;
+    var px0 = pad, py0 = pad, px1 = W-pad, py1 = H-pad;
+    var r = Math.max(7, Math.min(16, H*0.036));
+    var pockets = [
+      {x:px0,y:py0}, {x:(px0+px1)/2,y:py0-2}, {x:px1,y:py0},
+      {x:px0,y:py1}, {x:(px0+px1)/2,y:py1+2}, {x:px1,y:py1}
+    ];
+    var pf = Math.max(1.5, 1.95 - 0.05*Math.max(0,(state?state.round-1:0)));
+    L = {
+      rail:rail, px0:px0, py0:py0, px1:px1, py1:py1,
+      r:r, pockets:pockets,
+      pocketR: r*pf, captureR: r*pf*0.92,
+      cueSpot: { x: px0 + (px1-px0)*0.22, y: (py0+py1)/2 }
+    };
+  }
+
+  // ====================== 状态 ======================
+  var state = null;
+  function newState(){
+    return {
+      phase:"menu",            // menu | aim | sim | clear
+      score:0, round:1, shots:0, combo:0, maxComboRound:0,
+      balls:[],                // 彩球
+      cue:{x:0,y:0,vx:0,vy:0,r:12,potted:false},
+      aiming:false, aimX:0, aimY:0,
+      potsThisShot:0,
+      roundStart:0, roundTime:0,
+      fx:[],                   // 视觉粒子
+      clearBonus:0, clearStats:null
+    };
+  }
+
+  // 生成三角形球堆
+  function rackBalls(){
+    var R = state.round>=3 ? 5 : 4;          // 行数
+    var n = R*(R+1)/2;
+    var r = L.r;
+    var gap = r*2.06;
+    var apexX = L.px0 + (L.px1-L.px0)*0.66;
+    var cy = (L.py0+L.py1)/2;
+    var cols = [];
+    var idx=0;
+    for(var row=0; row<R; row++){
+      for(var c=0; c<=row; c++){
+        var x = apexX + row*gap*0.866;
+        var y = cy + (c - row/2)*gap;
+        var hue = (idx*137.5) % 360;
+        cols.push({ x:x, y:y, vx:0, vy:0, r:r, potted:false, hue:hue, num:idx });
+        idx++;
+      }
+    }
+    state.balls = cols;
+    state.cue.x = L.cueSpot.x; state.cue.y = L.cueSpot.y;
+    state.cue.vx=0; state.cue.vy=0; state.cue.potted=false; state.cue.r = L.r;
+    state.potsThisShot = 0;
+  }
+
+  function aliveBalls(){ var a=[]; for(var i=0;i<state.balls.length;i++) if(!state.balls[i].potted) a.push(state.balls[i]); return a; }
+
+  // ====================== 物理 ======================
+  var FRICTION = 240;     // px/s^2 线性减速
+  var REST_BALL = 0.96;
+  var REST_WALL = 0.86;
+  var STOP_V = 7;         // 静止阈值 px/s
+  var MAX_SPEED = 1500;
+
+  function integrate(dt){
+    var all = aliveBalls();
+    all.push(state.cue);
+    var i, b;
+    // 移动 + 摩擦
+    for(i=0;i<all.length;i++){
+      b = all[i];
+      if(b.vx===0 && b.vy===0) continue;
+      var sp = Math.hypot(b.vx,b.vy);
+      if(sp>0){ var ns = sp - FRICTION*dt; if(ns<0) ns=0; var f=ns/sp; b.vx*=f; b.vy*=f; }
+      b.x += b.vx*dt; b.y += b.vy*dt;
+      if(Math.hypot(b.vx,b.vy) < STOP_V){ b.vx=0; b.vy=0; }
+    }
+    // 球-球碰撞
+    for(i=0;i<all.length;i++){
+      for(var j=i+1;j<all.length;j++){
+        var a1=all[i], a2=all[j];
+        var dx=a2.x-a1.x, dy=a2.y-a1.y; var d=Math.hypot(dx,dy); var minD=a1.r+a2.r;
+        if(d>0 && d<minD){
+          var nx=dx/d, ny=dy/d;
+          // 位置修正
+          var overlap=(minD-d);
+          a1.x-=nx*overlap/2; a1.y-=ny*overlap/2;
+          a2.x+=nx*overlap/2; a2.y+=ny*overlap/2;
+          // 法向相对速度
+          var rvx=a2.vx-a1.vx, rvy=a2.vy-a1.vy;
+          var vn = rvx*nx + rvy*ny;
+          if(vn<0){
+            var jimp = -(1+REST_BALL)*vn/2; // 等质量
+            a1.vx -= jimp*nx; a1.vy -= jimp*ny;
+            a2.vx += jimp*nx; a2.vy += jimp*ny;
+            var strength = Math.min(1, Math.abs(vn)/900);
+            sndClack(strength);
+            spawnSpark((a1.x+a2.x)/2,(a1.y+a2.y)/2, strength);
+          }
+        }
+      }
+    }
+    // 库边 + 袋口
+    for(i=0;i<all.length;i++){
+      b = all[i];
+      // 袋口捕获
+      for(var p=0;p<L.pockets.length;p++){
+        var pk=L.pockets[p];
+        if(Math.hypot(b.x-pk.x, b.y-pk.y) < L.captureR){
+          potBall(b, b===state.cue);
+          break;
+        }
+      }
+      if(b.potted) continue;
+      // 库边反弹（playRect 内）
+      if(b.x < L.px0+b.r){ b.x=L.px0+b.r; b.vx=Math.abs(b.vx)*REST_WALL; }
+      else if(b.x > L.px1-b.r){ b.x=L.px1-b.r; b.vx=-Math.abs(b.vx)*REST_WALL; }
+      if(b.y < L.py0+b.r){ b.y=L.py0+b.r; b.vy=Math.abs(b.vy)*REST_WALL; }
+      else if(b.y > L.py1-b.r){ b.y=L.py1-b.r; b.vy=-Math.abs(b.vy)*REST_WALL; }
+    }
+  }
+
+  function anyMoving(){
+    if(Math.hypot(state.cue.vx,state.cue.vy)>0) return true;
+    var a=aliveBalls(); for(var i=0;i<a.length;i++) if(Math.hypot(a[i].vx,a[i].vy)>0) return true;
+    return false;
+  }
+
+  function potBall(b, isCue){
+    b.potted = true; b.vx=0; b.vy=0;
+    spawnPocketBurst(b.x,b.y, isCue?200: b.hue);
+    if(isCue){
+      state.cue.potted = true;
+      sndScratch();
+      state.combo = 0;
+      state.score = Math.max(0, state.score-150);
+      toast("母球落袋 −150");
+    } else {
+      state.potsThisShot++;
+      var mult = 1 + 0.5*(state.potsThisShot-1); // 一杆多球连击
+      var gain = Math.round(100*mult);
+      state.score += gain;
+      state.combo++;
+      if(state.combo>state.maxComboRound) state.maxComboRound=state.combo;
+      if(state.combo>save.bestCombo){ save.bestCombo=state.combo; }
+      save.career++;
+      sndPocket();
+      if(state.potsThisShot>=2) toast("一杆 "+state.potsThisShot+" 连击 ×"+mult.toFixed(1));
+    }
+    persist();
+  }
+
+  // 本杆静止后结算
+  function resolveShot(){
+    state.combo = 0; // 一杆结束，连击归零（连击只在一杆内累计）
+    if(state.cue.potted){
+      // 母球归位（安全垫）
+      state.cue.potted=false;
+      var spot = findFreeSpot(L.cueSpot.x, L.cueSpot.y);
+      state.cue.x=spot.x; state.cue.y=spot.y; state.cue.vx=0; state.cue.vy=0; state.cue.r=L.r;
+    }
+    // 是否清台
+    if(aliveBalls().length===0){
+      // 清台奖励
+      var tSec = (performance.now()-state.roundStart)/1000;
+      var timeBonus = Math.max(0, Math.round((35 - tSec)*8));
+      var bonus = 500 + timeBonus + state.maxComboRound*60;
+      state.score += bonus;
+      state.clearBonus = bonus;
+      state.clearStats = { tSec:tSec, bonus:bonus, maxCombo:state.maxComboRound };
+      if(state.score>save.best) save.best=state.score;
+      state.phase="clear";
+      sndClear();
+      checkUnlock();
+      persist();
+      showClear();
+    } else {
+      state.phase="aim";
+    }
+  }
+
+  function findFreeSpot(x,y){
+    var tries=0;
+    while(tries<60){
+      var ok=true;
+      var a=aliveBalls();
+      for(var i=0;i<a.length;i++){ if(Math.hypot(a[i].x-x,a[i].y-y)<a[i].r*2.2){ ok=false; break; } }
+      if(ok && x>L.px0+L.r && x<L.px1-L.r && y>L.py0+L.r && y<L.py1-L.r) return {x:x,y:y};
+      x += (Math.random()-0.5)*L.r*3; y += (Math.random()-0.5)*L.r*3;
+      x=Math.max(L.px0+L.r, Math.min(L.px1-L.r, x));
+      y=Math.max(L.py0+L.r, Math.min(L.py1-L.r, y));
+      tries++;
+    }
+    return {x:L.cueSpot.x,y:L.cueSpot.y};
+  }
+
+  // ====================== 视觉特效 ======================
+  function spawnSpark(x,y,s){
+    var n=Math.round(4+s*6);
+    for(var i=0;i<n;i++){
+      var a=Math.random()*Math.PI*2, v=60+Math.random()*180*s;
+      state.fx.push({x:x,y:y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:0.4+Math.random()*0.3,age:0,c:"#bfefff"});
+    }
+  }
+  function spawnPocketBurst(x,y,hue){
+    var col = (hue===200)? "#ff8aa8" : "hsl("+hue+",90%,65%)";
+    for(var i=0;i<14;i++){
+      var a=Math.random()*Math.PI*2, v=80+Math.random()*220;
+      state.fx.push({x:x,y:y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:0.5+Math.random()*0.4,age:0,c:col});
+    }
+  }
+
+  // ====================== 渲染 ======================
+  function skinFelt(){
+    var tier = Math.floor(save.career/100); // 0 霓虹 / 1 极光 / 2 落日
+    if(tier>=2) return {a:"#3a1530", b:"#160a1c", rail:"#5a2a3a", name:"落日"};
+    if(tier===1) return {a:"#0d2f3a", b:"#06141c", rail:"#1d4a52", name:"极光"};
+    return {a:"#0c2034", b:"#06101c", rail:"#1a3550", name:"霓虹"};
+  }
+
+  function render(){
+    if(!L) return;
+    var felt = skinFelt();
+    // 台面
+    ctx.clearRect(0,0,W,H);
+    // 外框木纹
+    roundRect(2,2,W-4,H-4,16); ctx.fillStyle=felt.rail; ctx.fill();
+    // 台呢
+    roundRect(L.px0-4, L.py0-4, (L.px1-L.px0)+8, (L.py1-L.py0)+8, 10);
+    var g = ctx.createLinearGradient(0,L.py0,0,L.py1);
+    g.addColorStop(0,felt.a); g.addColorStop(1,felt.b);
+    ctx.fillStyle=g; ctx.fill();
+    // 台呢纹理（极淡网格）
+    ctx.save(); ctx.globalAlpha=0.05; ctx.strokeStyle="#9fd8ff"; ctx.lineWidth=1;
+    for(var gx=L.px0; gx<L.px1; gx+=Math.max(18,H*0.09)){ ctx.beginPath(); ctx.moveTo(gx,L.py0); ctx.lineTo(gx,L.py1); ctx.stroke(); }
+    ctx.restore();
+    // 袋口
+    for(var p=0;p<L.pockets.length;p++){
+      var pk=L.pockets[p];
+      ctx.beginPath(); ctx.arc(pk.x,pk.y,L.pocketR,0,Math.PI*2);
+      ctx.fillStyle="rgba(2,6,12,0.95)"; ctx.fill();
+      ctx.lineWidth=2.5; ctx.strokeStyle="rgba(94,224,255,0.55)"; ctx.stroke();
+    }
+    // 目标球光圈（袋口到球提示弱引导，省略）
+    // 球
+    var all = aliveBalls(); all.push(state.cue);
+    for(var i=0;i<all.length;i++){ drawBall(all[i]); }
+    // 瞄准线
+    if(state.phase==="aim" && state.aiming){ drawAim(); }
+    // 特效
+    for(var f=0; f<state.fx.length; f++){
+      var e=state.fx[f]; var k=1-e.age/e.life;
+      ctx.globalAlpha=Math.max(0,k); ctx.fillStyle=e.c;
+      ctx.beginPath(); ctx.arc(e.x,e.y,2.0*k+0.6,0,Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+
+  function drawBall(b){
+    var r=b.r; if(!(r>0)||!isFinite(r)) r = (L&&L.r)||12;   // 防御：缺半径也不让整帧崩
+    // 阴影
+    ctx.beginPath(); ctx.ellipse(b.x+r*0.18, b.y+r*0.30, r*0.95, r*0.7, 0, 0, Math.PI*2);
+    ctx.fillStyle="rgba(0,0,0,0.32)"; ctx.fill();
+    // 发光
+    ctx.save(); ctx.globalCompositeOperation="lighter";
+    var gg=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,r*2.0);
+    var hue = (b===state.cue)? 190 : b.hue;
+    gg.addColorStop(0, (b===state.cue)?"rgba(220,245,255,0.55)":"hsla("+hue+",95%,60%,0.45)");
+    gg.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(b.x,b.y,r*2.0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    // 球体
+    var bg=ctx.createRadialGradient(b.x-r*0.35,b.y-r*0.4,r*0.2,b.x,b.y,r);
+    if(b===state.cue){ bg.addColorStop(0,"#ffffff"); bg.addColorStop(1,"#cfe6f5"); }
+    else { bg.addColorStop(0,"hsl("+b.hue+",95%,72%)"); bg.addColorStop(1,"hsl("+b.hue+",85%,42%)"); }
+    ctx.beginPath(); ctx.arc(b.x,b.y,r,0,Math.PI*2); ctx.fillStyle=bg; ctx.fill();
+    // 高光
+    ctx.beginPath(); ctx.arc(b.x-r*0.32,b.y-r*0.36,r*0.28,0,Math.PI*2);
+    ctx.fillStyle="rgba(255,255,255,0.75)"; ctx.fill();
+  }
+
+  function drawAim(){
+    var cue=state.cue;
+    // 方向：从指针指向母球（拉弓）
+    var dx=cue.x-state.aimX, dy=cue.y-state.aimY;
+    var dist=Math.hypot(dx,dy);
+    if(dist<4) return;
+    var ux=dx/dist, uy=dy/dist;
+    var power=Math.min(1, dist/(W*0.22));
+    var speed = 380 + power*(MAX_SPEED-380);
+    // 预测射线：找最近球或边界
+    var maxLen = Math.max(L.px1-L.px0, L.py1-L.py0);
+    var hit=null, hitT=maxLen;
+    var a=aliveBalls();
+    for(var i=0;i<a.length;i++){
+      var t=rayCircle(cue.x,cue.y,ux,uy,a[i].x,a[i].y,cue.r+a[i].r);
+      if(t!==null && t>0 && t<hitT){ hitT=t; hit=a[i]; }
+    }
+    // 边界
+    var bt=rayBounds(cue.x,cue.y,ux,uy);
+    if(bt!==null && bt<hitT){ hitT=bt; hit=null; }
+    var ex=cue.x+ux*hitT, ey=cue.y+uy*hitT;
+    // 线
+    ctx.save();
+    ctx.setLineDash([8,8]); ctx.lineWidth=2; ctx.strokeStyle="rgba(255,255,255,0.65)";
+    ctx.beginPath(); ctx.moveTo(cue.x,cue.y); ctx.lineTo(ex,ey); ctx.stroke();
+    ctx.setLineDash([]);
+    if(hit){
+      // 目标球被撞方向
+      var nx=hit.x-ex, ny=hit.y-ey; var nl=Math.hypot(nx,ny)||1; nx/=nl; ny/=nl;
+      ctx.strokeStyle="rgba(124,255,178,0.8)"; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.moveTo(hit.x,hit.y); ctx.lineTo(hit.x+nx*40, hit.y+ny*40); ctx.stroke();
+      ctx.beginPath(); ctx.arc(ex,ey,cue.r,0,Math.PI*2); ctx.strokeStyle="rgba(255,255,255,0.5)"; ctx.stroke();
+    }
+    // 力度环
+    ctx.beginPath(); ctx.arc(cue.x,cue.y,cue.r+6+power*8,0,Math.PI*2*(0.25+0.75*power));
+    ctx.strokeStyle = power>0.85? "#ff7ad9" : "#5ee0ff"; ctx.lineWidth=3; ctx.stroke();
+    ctx.restore();
+  }
+
+  function rayCircle(ox,oy,dx,dy,cx,cy,rad){
+    var fx=ox-cx, fy=oy-cy;
+    var b2=2*(fx*dx+fy*dy);
+    var c2=fx*fx+fy*fy-rad*rad;
+    var disc=b2*b2-4*c2;
+    if(disc<0) return null;
+    var s=Math.sqrt(disc);
+    var t1=(-b2-s)/2, t2=(-b2+s)/2;
+    if(t1>0) return t1; if(t2>0) return t2; return null;
+  }
+  function rayBounds(ox,oy,dx,dy){
+    var t=Infinity;
+    if(dx>1e-6) t=Math.min(t,(L.px1-L.r-ox)/dx);
+    if(dx<-1e-6) t=Math.min(t,(L.px0+L.r-ox)/dx);
+    if(dy>1e-6) t=Math.min(t,(L.py1-L.r-oy)/dy);
+    if(dy<-1e-6) t=Math.min(t,(L.py0+L.r-oy)/dy);
+    return (t<0||!isFinite(t))?null:t;
+  }
+
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+
+  // ====================== 输入 ======================
+  function pointerPos(e){
+    var rect=cv.getBoundingClientRect();
+    var cx, cy;
+    if(e.touches && e.touches[0]){ cx=e.touches[0].clientX; cy=e.touches[0].clientY; }
+    else if(e.changedTouches && e.changedTouches[0]){ cx=e.changedTouches[0].clientX; cy=e.changedTouches[0].clientY; }
+    else { cx=e.clientX; cy=e.clientY; }
+    return { x:(cx-rect.left)*(W/rect.width), y:(cy-rect.top)*(H/rect.height) };
+  }
+  function onDown(e){
+    if(!state || state.phase!=="aim") return;
+    e.preventDefault();
+    state.aiming=true; var p=pointerPos(e); state.aimX=p.x; state.aimY=p.y;
+  }
+  function onMove(e){
+    if(!state || !state.aiming) return;
+    e.preventDefault(); var p=pointerPos(e); state.aimX=p.x; state.aimY=p.y;
+  }
+  function onUp(e){
+    if(!state || !state.aiming) return;
+    e.preventDefault();
+    state.aiming=false;
+    var dx=state.cue.x-state.aimX, dy=state.cue.y-state.aimY;
+    var dist=Math.hypot(dx,dy);
+    if(dist<10) return;
+    var ux=dx/dist, uy=dy/dist;
+    var power=Math.min(1, dist/(W*0.22));
+    var speed=380 + power*(MAX_SPEED-380);
+    state.cue.vx=ux*speed; state.cue.vy=uy*speed;
+    state.shots++;
+    state.potsThisShot=0;
+    state.phase="sim";
+    sndStrike(power);
+    hideOverlay();
+  }
+  cv.addEventListener("mousedown", onDown);
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+  cv.addEventListener("touchstart", onDown, {passive:false});
+  cv.addEventListener("touchmove", onMove, {passive:false});
+  window.addEventListener("touchend", onUp, {passive:false});
+
+  // ====================== 主循环 ======================
+  var lastT = 0;
+  var acc = 0;
+  var STEP = 1/120;
+  function frame(t){
+    if(!lastT) lastT=t;
+    var dt=(t-lastT)/1000; lastT=t; if(dt>0.05) dt=0.05;
+    if(state){
+      if(state.phase==="sim"){
+        acc += dt;
+        while(acc >= STEP){ integrate(STEP); acc-=STEP; }
+        if(!anyMoving()){ acc=0; resolveShot(); }
+      }
+      // 特效推进
+      for(var f=state.fx.length-1; f>=0; f--){
+        var e=state.fx[f]; e.age+=dt; e.x+=e.vx*dt; e.y+=e.vy*dt; e.vx*=0.92; e.vy*=0.92;
+        if(e.age>=e.life) state.fx.splice(f,1);
+      }
+      if(state.phase!=="menu") updateHUD();
+      render();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ====================== HUD ======================
+  function $(id){ return document.getElementById(id); }
+  function updateHUD(){
+    $("score").textContent = state.score;
+    $("best").textContent = save.best;
+    $("round").textContent = state.round;
+    $("balls").textContent = aliveBalls().length;
+    $("combo").textContent = state.combo;
+    $("skin").textContent = skinFelt().name;
+    $("career").textContent = save.career;
+  }
+
+  var toastTimer=null;
+  function toast(msg){
+    var el=$("toast"); el.textContent=msg; el.classList.add("show");
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer=setTimeout(function(){ el.classList.remove("show"); }, 1200);
+  }
+
+  // ====================== 解锁 ======================
+  function checkUnlock(){
+    var tier=Math.floor(save.career/100);
+    if(tier>=1 && !save._aurora){ save._aurora=true; toast("解锁皮肤 · 极光"); sndUnlock(); }
+    if(tier>=2 && !save._sunset){ save._sunset=true; toast("解锁皮肤 · 落日"); sndUnlock(); }
+  }
+
+  // ====================== 覆盖层 ======================
+  function hideOverlay(){ var o=$("overlay"); if(o) o.classList.add("hide"); }
+  function showOverlay(){ var o=$("overlay"); if(o) o.classList.remove("hide"); }
+  function showClear(){
+    var o=$("overlay");
+    o.innerHTML = '<h1>清台！</h1>'+
+      '<p class="stat">本局用时 <b>'+state.clearStats.tSec.toFixed(1)+'s</b> · 最高连击 <b>'+state.clearStats.maxCombo+'</b></p>'+
+      '<p class="stat">清台奖励 <b>+'+state.clearStats.bonus+'</b> · 总分 <b>'+state.score+'</b></p>'+
+      '<button class="btn" id="nextBtn">下一局 ('+(state.round+1)+')</button>';
+    o.classList.remove("hide");
+    $("nextBtn").onclick = function(){ state.round++; startRound(); };
+  }
+
+  function startRound(){
+    computeLayout();
+    rackBalls();
+    state.phase="aim"; state.shots=0; state.combo=0; state.maxComboRound=0;
+    state.roundStart=performance.now(); state.fx=[];
+    hideOverlay();
+    updateHUD();
+  }
+
+  function startGame(){
+    if(!actx) audio();
+    if(audio()) audio().resume().catch(function(){});
+    state = newState();
+    startRound();
+  }
+
+  // ====================== 入口 ======================
+  $("startBtn").onclick = startGame;
+  $("muteBtn").onclick = function(){
+    save.muted=!save.muted; persist();
+    $("muteBtn").textContent = save.muted? "🔇 静音" : "🔊 音效";
+  };
+  $("muteBtn").textContent = save.muted? "🔇 静音" : "🔊 音效";
+
+  // 触摸按钮
+  var touchWrap=$("touch");
+  if(touchWrap){
+    touchWrap.addEventListener("click", function(e){
+      var act=e.target.getAttribute("data-act");
+      if(act==="restart"){ state=newState(); startRound(); }
+      else if(act==="aim"){ if(state&&state.phase==="aim"){ /* 给一个默认轻推提示：不自动射击 */ toast("从白球向后拖动瞄准"); } }
+    });
+  }
+
+  function resize(){ computeLayout(); if(state && state.phase!=="menu"){ /* 保持球位置比例不需重排，仅重算布局避免越界 */ clampAll(); } }
+  function clampAll(){
+    var a=aliveBalls(); a.push(state.cue);
+    for(var i=0;i<a.length;i++){ var b=a[i];
+      b.x=Math.max(L.px0+b.r,Math.min(L.px1-b.r,b.x));
+      b.y=Math.max(L.py0+b.r,Math.min(L.py1-b.r,b.y));
+    }
+  }
+  window.addEventListener("resize", resize);
+
+  // 初始化布局 + 空状态（菜单时也要有画面）
+  state = newState();
+  computeLayout();
+  rackBalls();           // 菜单背景展示球堆
+  state.phase="menu";
+  updateHUD();
+  requestAnimationFrame(frame);
+
+  // 自动截图模式
+  if(location.search.indexOf("auto=1")>=0){
+    document.documentElement.classList.add("autoshot");
+    startGame();
+    // 摆好一杆瞄准线用于预览
+    state.aiming=true; state.aimX=state.cue.x - W*0.16; state.aimY=state.cue.y + H*0.02;
+  }
+
+  // ====================== 测试钩子 ======================
+  window.__POOL = {
+    get state(){ return state; },
+    start: function(){ startGame(); return {ok:true}; },
+    reset: function(){ state=newState(); computeLayout(); rackBalls(); state.phase="menu"; return {ok:true, balls:state.balls.length}; },
+    rack: function(round){ state.round=round||1; computeLayout(); rackBalls(); state.phase="aim"; return {ok:true, balls:state.balls.length, r:L.r}; },
+    setLayoutForTest: function(w,h){ // 测试时固定尺寸
+      W=w; H=h; cv.style.width=w+"px"; cv.style.height=h+"px";
+      cv.width=Math.round(w*DPR); cv.height=Math.round(h*DPR); ctx.setTransform(DPR,0,0,DPR,0,0);
+      computeLayout(); return {W:W,H:H};
+    },
+    shoot: function(ang, power){
+      if(state.phase!=="aim") return {ok:false, phase:state.phase};
+      var ux=Math.cos(ang), uy=Math.sin(ang);
+      var speed=380 + Math.max(0,Math.min(1,power))*(MAX_SPEED-380);
+      state.cue.vx=ux*speed; state.cue.vy=uy*speed;
+      state.shots++; state.potsThisShot=0; state.phase="sim";
+      return {ok:true, vx:state.cue.vx, vy:state.cue.vy};
+    },
+    // 直接把某球打到袋（测试用）
+    potOne: function(){
+      var a=aliveBalls(); if(!a.length) return {ok:false};
+      potBall(a[0], false); return {ok:true, score:state.score, career:save.career};
+    },
+    // 推进模拟若干毫秒（确定性，无渲染节流）
+    tick: function(ms){
+      var steps=Math.round(ms/1000/STEP);
+      for(var i=0;i<steps;i++){ if(anyMoving()) integrate(STEP); else break; }
+      if(!anyMoving() && state.phase==="sim") resolveShot();
+      return {phase:state.phase, moving:anyMoving()};
+    },
+    score: function(){ return state? state.score : 0; },
+    ballsLeft: function(){ return aliveBalls().length; },
+    layout: function(){ return L; },
+    save: function(){ return save; }
+  };
+})();
+</script>
+</body>
+</html>

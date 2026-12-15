@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '448-pin-bowl', 'index.html');
+const PAGE = 'file:///' + path.join(ROOT, 'games', '448-pin-bowl', 'index.html');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function findChrome() {
@@ -232,7 +232,7 @@ function ok(name, cond, detail) {
 
   /* 截图留证 */
   const shot = await S('Page.captureScreenshot', { format: 'png' });
-  fs.writeFileSync(path.join(ROOT, '448-pin-bowl', '_smoke.png'), Buffer.from(shot.data, 'base64'));
+  fs.writeFileSync(path.join(ROOT, 'games', '448-pin-bowl', '_smoke.png'), Buffer.from(shot.data, 'base64'));
 
   proc.kill();
   console.log(results.join('\n'));

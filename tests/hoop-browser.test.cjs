@@ -2,7 +2,7 @@
 // 用法: node tests/hoop-browser.test.cjs
 'use strict';
 const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
-const ROOT=path.resolve(__dirname,'..'),PAGE='file:///'+path.join(ROOT,'470-hoop-roll/index.html').replace(/\\/g,'/');
+const ROOT=path.resolve(__dirname,'..'),PAGE='file:///'+path.join(ROOT,'games', '470-hoop-roll/index.html').replace(/\\/g,'/');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function chrome(){const b=path.join(os.homedir(),'AppData/Local/ms-playwright');if(!fs.existsSync(b))return null;
   for(const d of fs.readdirSync(b).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse())

@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '385-suran', 'index.html').replace(/\\/g, '/') + '?auto=1';
+const PAGE = 'file:///' + path.join(ROOT, 'games', '385-suran', 'index.html').replace(/\\/g, '/') + '?auto=1';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function findChrome() {

@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '383-hoop-streak', 'index.html').replace(/\\/g, '/');
+const PAGE = 'file:///' + path.join(ROOT, 'games', '383-hoop-streak', 'index.html').replace(/\\/g, '/');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function findChrome() {
@@ -274,7 +274,7 @@ function ok(name, cond, detail) {
   // 那是「引擎没加载」，不是「设备没 WebGL」——两者混成一句话会把排查方向带偏。
   const fake = path.join(os.tmpdir(), 'hoop3d-nolib-' + port);
   fs.mkdirSync(path.join(fake, 'game'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, '383-hoop-streak', 'index.html'),
+  fs.copyFileSync(path.join(ROOT, 'games', '383-hoop-streak', 'index.html'),
     path.join(fake, 'game', 'index.html'));
   const { targetId: t2 } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s2 } = await cdp.send('Target.attachToTarget', { targetId: t2, flatten: true });

@@ -1,7 +1,7 @@
 // 471 研墨 · 无头内核测试（操作链 / 计分 / noop / 存档 / auto）
 'use strict';
 const fs=require('fs'),path=require('path'),vm=require('vm');
-const ROOT=path.resolve(__dirname,'..'),FILE=path.join(ROOT,'471-ink-mill','game.js');
+const ROOT=path.resolve(__dirname,'..'),FILE=path.join(ROOT,'games', '471-ink-mill','game.js');
 const code=fs.readFileSync(FILE,'utf8');
 let pass=0,fail=0;
 function T(n,c,e){if(c){pass++;console.log('  ✓ '+n+(e?'  '+e:''));}else{fail++;console.log('  ✗ '+n+(e?' → '+e:''));}}
@@ -17,7 +17,7 @@ function harness(search){
 }
 const H=harness(''),S=H.S;
 T('主脚本加载零异常',!!S);
-T('共享 BGM 引入',fs.readFileSync(path.join(ROOT,'471-ink-mill','index.html'),'utf8').includes('../_lib/bgm.js'));
+T('共享 BGM 引入',fs.readFileSync(path.join(ROOT,'games', '471-ink-mill','index.html'),'utf8').includes('../_lib/bgm.js'));
 T('五款墨谱',S.INKS.length===5);
 T('三条山字墨稿',S.GUIDES.length===3);
 T('解锁阈值递增',S.INKS.every((x,i)=>!i||x.need>S.INKS[i-1].need));

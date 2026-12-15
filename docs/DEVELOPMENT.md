@@ -47,10 +47,15 @@ daily-games/
 │   ├─ extract_texts.py    manifest + 源码 → 两张 CSV（幂等）
 │   ├─ build_i18n.py       三张 CSV → i18n-data.js
 │   └─ README.md           词表编辑说明
-├─ NNN-slug/
-│   └─ index.html          单个游戏（自包含）
-└─ _*.cjs / _*.png         ⚠ 历史调试产物，约 250 个，可批量清理
+├─ games/
+│   └─ NNN-slug/           单个游戏（自包含），494 个游戏目录统一收在这里
+│       └─ index.html
+└─ _archive/               历史归档（备份、实验页、早期调试产物）
 ```
+
+> **路径约定**：`manifest.json` 的 `file`（如 `394-slug/index.html`）是**逻辑 id**——
+> 分享链接 `#/game/<file>`、收藏 / 最近游玩的 localStorage key、i18n 词表 key 都基于它；
+> 物理文件在 `games/<file>`。首页只在 `gameSrc()` 一处拼 `games/` 前缀，其余各处一律不写物理前缀。
 
 ---
 
@@ -114,7 +119,7 @@ cd /path/to/wildcode-daily-games
 ```
 
 **① 写游戏**
-建 `NNN-slug/index.html`，NNN 接 manifest 最大 id + 1。**文件夹自包含**（可带 `_lib/` 与本地素材）、
+建 `games/NNN-slug/index.html`，NNN 接 manifest 最大 id + 1。**文件夹自包含**（可带 `_lib/` 与本地素材）、
 运行时不外链、双端可玩。渲染技术不限，素材规则见 `docs/ASSETS.md`。
 
 **② 追加 manifest**

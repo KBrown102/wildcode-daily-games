@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE = 'file:///' + path.join(ROOT, '459-domino-cascade', 'index.html').replace(/\\/g, '/');
+const PAGE = 'file:///' + path.join(ROOT, 'games', '459-domino-cascade', 'index.html').replace(/\\/g, '/');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function findChrome() {
@@ -183,7 +183,7 @@ function ok(name, cond, detail) {
   ok('移动端触摸能摆牌', tAfter === tBefore + 1, tBefore + '→' + tAfter);
 
   /* 8. auto 模式：遮罩隐藏且预摆连锁 */
-  const page2 = 'file:///' + path.join(ROOT, '459-domino-cascade', 'index.html').replace(/\\/g, '/') + '?auto=1';
+  const page2 = 'file:///' + path.join(ROOT, 'games', '459-domino-cascade', 'index.html').replace(/\\/g, '/') + '?auto=1';
   await S('Page.navigate', { url: page2 });
   await sleep(2000);
   ok('auto 模式 autoshot 类已加', await ev('document.documentElement.classList.contains("autoshot")'));
