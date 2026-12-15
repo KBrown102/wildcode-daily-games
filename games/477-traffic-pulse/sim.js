@@ -10,10 +10,11 @@
   const STOP_S = 320;
   const EXIT_S = 1020;
   const LANES = {
-    E: { axis: 'ew', y: 325, vertical: false, sign: 1 },
-    W: { axis: 'ew', y: 395, vertical: false, sign: -1 },
-    S: { axis: 'ns', x: 395, vertical: true, sign: 1 },
-    N: { axis: 'ns', x: 325, vertical: true, sign: -1 }
+    // 靠右行驶：面向行车方向时，右手侧就是本车道。
+    E: { axis: 'ew', y: 395, vertical: false, sign: 1, angle: 0 },
+    W: { axis: 'ew', y: 325, vertical: false, sign: -1, angle: Math.PI },
+    S: { axis: 'ns', x: 325, vertical: true, sign: 1, angle: Math.PI / 2 },
+    N: { axis: 'ns', x: 395, vertical: true, sign: -1, angle: -Math.PI / 2 }
   };
   const TYPES = {
     taxi: { len: 40, speed: 150, accel: 105, score: 100 },
@@ -60,8 +61,10 @@
   }
   function place(c) {
     const L = LANES[c.lane];
-    if (L.vertical) { c.x = L.x; c.y = c.s - 60; }
-    else { c.x = c.s - 60; c.y = L.y; }
+    // 车道键表示行进方向；s 始终是离入口的行驶距离，不能统一映射成屏幕 x/y 增大。
+    // E 西→东、W 东→西、S 北→南、N 南→北。
+    if (L.vertical) { c.x = L.x; c.y = L.sign > 0 ? c.s - 60 : 780 - c.s; }
+    else { c.x = L.sign > 0 ? c.s - 60 : 780 - c.s; c.y = L.y; }
   }
   function requestAxis(w, axis) {
     if (w.state !== 'playing' || (axis !== 'ew' && axis !== 'ns')) return false;

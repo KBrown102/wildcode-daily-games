@@ -6,10 +6,11 @@ const ok=(n,c,e)=>{if(c){pass++;console.log('  ✓ '+n);}else{fail++;console.log
 const stepN=(w,n)=>{for(let i=0;i<n;i++){S.step(w,S.STEP);w.events.length=0;}};
 const q=(w,a)=>w.cars.filter(c=>S.LANES[c.lane].axis===a).length;
 function bot(mode,seed){
-  const w=S.createWorld(seed);S.startRun(w,0);let n=0;
+  const w=S.createWorld(seed);S.startRun(w,0);let n=0,rs=(seed*2654435761)>>>0;
+  const rand=()=>{rs=(Math.imul(rs,1664525)+1013904223)>>>0;return rs/4294967296;};
   while(w.state==='playing'&&n++<120*100){
     if(mode==='strong'&&n%60===0&&!w.pending){const a=q(w,'ew'),b=q(w,'ns');if(Math.abs(a-b)>=2)S.requestAxis(w,a>b?'ew':'ns');}
-    if(mode==='random'&&n%60===0)S.requestAxis(w,Math.random()<.5?'ew':'ns');
+    if(mode==='random'&&n%60===0)S.requestAxis(w,rand()<.5?'ew':'ns');
     S.step(w,S.STEP);w.events.length=0;
   }return w;
 }
@@ -30,6 +31,11 @@ stepN(w,150);ok('清空后切到南北向',w.signal==='ns');
 w=S.createWorld(2);S.startRun(w);stepN(w,240);
 ok('车辆持续生成且位置有限',w.cars.length>0&&w.cars.every(c=>Number.isFinite(c.x)&&Number.isFinite(c.y)));
 ok('生成车辆类型来自三类',w.cars.every(c=>!!S.TYPES[c.type]));
+ok('四向入口均会生成车辆',(()=>{const x=S.createWorld(88);S.startRun(x);const seen=new Set();for(let i=0;i<120*40;i++){if(i%720===0)S.requestAxis(x,i%1440===0?'ew':'ns');S.step(x,S.STEP);x.cars.forEach(c=>seen.add(c.lane));x.events.length=0;}return ['E','W','S','N'].every(k=>seen.has(k));})());
+ok('四车道符合靠右行驶',S.LANES.E.y===395&&S.LANES.W.y===325&&S.LANES.S.x===325&&S.LANES.N.x===395);
+ok('南北向朝向与车道一致',S.LANES.S.angle===Math.PI/2&&S.LANES.N.angle===-Math.PI/2&&S.LANES.E.angle===0&&S.LANES.W.angle===Math.PI);
+ok('四向入口与实际运动方向一致',(()=>{const x=S.createWorld(91);S.startRun(x);const out={};for(const lane of ['E','W','S','N']){x.cars=[];S.spawnCar(x,lane,'taxi');const c=x.cars[0],x0=c.x,y0=c.y;for(let i=0;i<30;i++)S.step(x,S.STEP);out[lane]={dx:c.x-x0,dy:c.y-y0};x.events.length=0;}return out.E.dx>0&&out.W.dx<0&&out.S.dy>0&&out.N.dy<0;})());
+ok('四向车辆均从场景边缘外生成',(()=>{const x=S.createWorld(92);S.startRun(x);const out={};for(const lane of ['E','W','S','N']){x.cars=[];S.spawnCar(x,lane,'taxi');const c=x.cars[0];out[lane]=c.lane==='E'?c.x+c.len/2<0:c.lane==='W'?c.x-c.len/2>720:c.lane==='S'?c.y+c.len/2<0:c.y-c.len/2>720;}return Object.values(out).every(Boolean);})());
 const lane='E';w.cars=[];S.spawnCar(w,lane,'taxi');S.spawnCar(w,lane,'taxi');stepN(w,120);
 const lc=S.laneCars(w,lane);
 ok('同车道车辆保持前后间距',lc.length<2||lc[0].s-lc[1].s>45,JSON.stringify(lc.map(c=>c.s)));

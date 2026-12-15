@@ -20,9 +20,20 @@ let PASS=0,FAIL=0;const ok=(n,c,e)=>{if(c){PASS++;console.log('  ✓ '+n);}else{
  await S('Page.navigate',{url:PAGE});await sleep(1200);
  ok('钩子与内核就绪',await ev('!!window.__TRAFFIC && !!window.TrafficSim && window.__TRAFFIC.world.state==="ready"'));
  ok('BGM 引擎已加载',await ev('!!window.BGM'));
+ ok('独立运行显示语言切换',await ev('!!document.querySelector(".game-lang-select")'));
+ await ev('(()=>{const s=document.querySelector(".game-lang-select");s.value="zh";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+ ok('切中文后标题与界面纯中文',await ev('document.title==="绿灯调度" && !document.body.innerText.includes("Traffic Pulse") && document.getElementById("btnStart").textContent==="开始值班"'));
+ await ev('(()=>{const s=document.querySelector(".game-lang-select");s.value="en";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+ ok('切英文后界面无中文混排',await ev('(()=>{const c=document.body.cloneNode(true);c.querySelectorAll("select").forEach(n=>n.remove());return document.title==="Traffic Pulse" && !/[\\u4e00-\\u9fff]/.test(c.innerText);})()'));
  ok('开场遮罩可见',await ev('document.getElementById("ovStart").hidden===false'));
  ok('初始信号全红',await ev('window.__TRAFFIC.world.signal==="clear"'));
  ok('画布已绘制非空场景',await ev(`(()=>{const c=document.getElementById('cv'),d=c.getContext('2d').getImageData(0,0,720,720).data;let n=0;for(let i=0;i<d.length;i+=400)if(d[i]+d[i+1]+d[i+2]>80)n++;return n>1000})()`));
+ // 像素级朝向验收：隔离每种入口的车，量车身外接框，防止“逻辑对了但画横了”。
+ for(const [lane,expect] of [['E','wide'],['W','wide'],['S','tall'],['N','tall']]){
+   const box=await ev(`(async()=>{const A=window.__TRAFFIC,w=A.world;w.cars=[];A.sim.spawnCar(w,${JSON.stringify(lane)},'taxi');const L=A.sim.LANES[${JSON.stringify(lane)}],car=w.cars[0];car.s=500;car.x=L.vertical?L.x:440;car.y=L.vertical?440:L.y;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const c=w.cars[0],ctx=document.getElementById('cv').getContext('2d');const d=ctx.getImageData(c.x-46,c.y-46,92,92).data;let x0=999,y0=999,x1=-1,y1=-1;for(let y=0;y<92;y++)for(let x=0;x<92;x++){const i=(y*92+x)*4;if(d[i]>195&&d[i+1]>135&&d[i+1]<215&&d[i+2]<115){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}}return{w:x1-x0+1,h:y1-y0+1};})()`);
+   ok(lane+' 向车辆按行驶方向绘制（'+expect+'）',expect==='wide'?box.w>box.h*1.35:box.h>box.w*1.35,JSON.stringify(box));
+ }
+ await ev('window.__TRAFFIC.world.cars=[]');
  // 真实 DOM 点击开始
  let p=await center('btnStart');await click(p.x,p.y);await sleep(250);
  ok('真点开始后遮罩消失',await ev('document.getElementById("ovStart").hidden===true'));
@@ -50,7 +61,8 @@ let PASS=0,FAIL=0;const ok=(n,c,e)=>{if(c){PASS++;console.log('  ✓ '+n);}else{
  p=await center('btnBook');await click(p.x,p.y);await sleep(120);
  ok('图鉴打开且有三城区',await ev('document.getElementById("ovBook").hidden===false && document.querySelectorAll("#bookList .book-item").length===3'));
  p=await center('btnBookBack');await click(p.x,p.y);await sleep(100);ok('图鉴可关闭',await ev('document.getElementById("ovBook").hidden===true'));
- // 真实结算
+ // 真实结算：先让一辆已上路车驶出计分区，再验证成绩入档。
+ await ev('(()=>{const A=window.__TRAFFIC;if(A.world.cars[0])A.world.cars[0].s=A.sim.EXIT_S+1;A.step(1);})()');
  await ev('window.__TRAFFIC.finish()');await sleep(100);
  ok('结算遮罩可见且成绩写入',await ev('document.getElementById("ovResult").hidden===false && window.__TRAFFIC.save.total>0'));
  p=await center('btnAgain');await click(p.x,p.y);await sleep(150);
@@ -66,6 +78,13 @@ let PASS=0,FAIL=0;const ok=(n,c,e)=>{if(c){PASS++;console.log('  ✓ '+n);}else{
  ok('移动端点开始可进入',await ev('window.__TRAFFIC.world.state==="playing" && document.getElementById("ovStart").hidden===true'));
  p=await center('btnNS');await S('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:p.x,y:p.y}]});await S('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await sleep(100);
  ok('移动端按钮可切灯',await ev('window.__TRAFFIC.world.pending==="ns"'));
+ // 主页嵌入：隐藏游戏内语言入口，并接收主页语言。
+ await S('Emulation.setDeviceMetricsOverride',{width:640,height:960,deviceScaleFactor:1,mobile:false});
+ await S('Page.navigate',{url:PAGE+'?lang=zh&embedded=1'});await sleep(900);
+ ok('嵌入运行隐藏语言切换',await ev('!document.querySelector(".game-lang-select")'));
+ ok('嵌入运行跟随主页中文',await ev('document.documentElement.lang==="zh-CN" && document.getElementById("btnStart").textContent==="开始值班"'));
+ await S('Page.navigate',{url:'file:///'+path.join(ROOT,'index.html').replace(/\\/g,'/')+'#/game/477-traffic-pulse/index.html'});await sleep(1400);
+ ok('主页 iframe 传递语言与嵌入标记',await ev('(()=>{const f=document.getElementById("gameFrame");if(!f)return false;const u=new URL(f.src);return u.searchParams.get("lang")===(localStorage.getItem("dg:lang")||"en")&&u.searchParams.get("embedded")==="1";})()'));
  const errs=cdp.events.filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Log.entryAdded'&&e.params.entry.level==='error'));
  ok('全程零 JS 异常/控制台错误',errs.length===0,errs.length?JSON.stringify(errs.slice(0,2)).slice(0,400):'');
  console.log('\n=== traffic-browser: '+PASS+' passed, '+FAIL+' failed ===');try{ws.close();}catch(_){}proc.kill();process.exit(FAIL?1:0);
