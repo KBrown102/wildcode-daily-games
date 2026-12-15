@@ -318,6 +318,15 @@ function ok(name, cond, detail) {
   ok('手机：普通页顶栏可见',
     (await ev('getComputedStyle(document.getElementById("topbar")).display')) !== 'none');
   ok('手机：搜索图标可见', (await ev('getComputedStyle(document.getElementById("searchBtn")).display')) !== 'none');
+  ok('手机：顶栏语言/头像已收起',
+    (await ev('getComputedStyle(document.getElementById("langWrap")).display')) === 'none' &&
+    (await ev('getComputedStyle(document.getElementById("avatarBtn")).display')) === 'none');
+  ok('手机：顶栏主导航收起，导航交给底栏',
+    (await ev('getComputedStyle(document.getElementById("mainnav")).display')) === 'none' &&
+    (await ev('getComputedStyle(document.getElementById("tabbar")).display')) === 'flex');
+  ok('手机：顶栏 logo/搜索不溢出屏幕', await ev(`(()=>{const cw=document.documentElement.clientWidth;
+    return [...document.querySelectorAll('#logo,#searchBtn')].every(e=>{
+      const r=e.getBoundingClientRect(); return r.left>=-1 && r.right<=cw+1;});})()`));
   await ev('openSearch()'); await sleep(200);
   ok('手机：点搜索图标浮层展开', await ev('document.getElementById("searchSheet").classList.contains("open")'));
   await ev('document.getElementById("qs").value="枯山水"; onSheetSearch()'); await sleep(400);
