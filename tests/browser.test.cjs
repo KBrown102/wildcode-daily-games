@@ -121,15 +121,17 @@ function ok(name, cond, detail) {
     return location.hash.includes('mode=cat')&&location.hash.includes('cat=')&&location.hash.includes('sort=click');})()`));
   ok('进游戏 push 到 #/game/', await ev(`(()=>{
     goGame('001-karesansui/index.html'); return location.hash.indexOf('#/game/')===0;})()`));
-  ok('站内进入打标记', (await ev('sessionStorage.getItem("dg:inApp")')) === '1');
+  ok('进游戏计数只 +1（无双渲染）',
+    (await ev('JSON.parse(localStorage.getItem("dg:plays")||"{}")["001-karesansui/index.html"]')) === 1);
+  ok('进游戏 depth=1', (await ev('history.state && history.state.depth')) === 1);
   await ev('goBack()'); await sleep(500);
   const bx = JSON.parse(await ev('JSON.stringify({v:state.view,c:state.cat,s:state.sort,y:window.scrollY})'));
   ok('返回恢复浏览页', bx.v === 'browse', JSON.stringify(bx));
   ok('返回恢复分类', bx.c === '解谜', JSON.stringify(bx));
   ok('返回恢复排序', bx.s === 'click', JSON.stringify(bx));
   ok('返回恢复滚动位置', bx.y > 0, JSON.stringify(bx));
-  // 分享链接直达（用真实文件名，无站内标记）
-  await ev('sessionStorage.setItem("dg:inApp","0"); location.hash="#/game/002-riverlantern/index.html"');
+  // 分享链接直达（用真实文件名；replaceState 把 depth 归零，模拟新标签打开）
+  await ev('history.replaceState({dg:1,depth:0},"","#/game/002-riverlantern/index.html"); applyHash()');
   await sleep(500);
   ok('hash 直达进游戏', (await ev('state.view')) === 'game', await ev('state.view'));
   await ev('goBack()'); await sleep(500);
@@ -257,9 +259,17 @@ function ok(name, cond, detail) {
      切到 390×844 触屏视口，验证 iframe 铺满 / 悬浮按钮 / 抽屉 / 锁滚。 */
   await S('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await S('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  // 先验非沉浸式页面：735 行作用域修复后，手机普通页四条导航必须可见（曾经被裸选择器掐掉）
+  await S('Page.navigate', { url: PAGE + '#/' });
+  await sleep(900);
+  ok('手机：普通页底栏可见（735 作用域修复）',
+    (await ev('getComputedStyle(document.getElementById("tabbar")).display')) === 'flex');
+  ok('手机：普通页顶栏可见',
+    (await ev('getComputedStyle(document.getElementById("topbar")).display')) !== 'none');
   await S('Page.navigate', { url: PAGE + '#/game/001-karesansui/index.html' });
   await sleep(1600);
   ok('手机：body 进入 immersive', await ev('document.body.classList.contains("immersive")'));
+  ok('手机：沉浸态底栏隐藏', (await ev('getComputedStyle(document.getElementById("tabbar")).display')) === 'none');
   ok('手机：悬浮按钮可见', (await ev('getComputedStyle(document.getElementById("immerseFab")).display')) === 'flex');
   const ifr = JSON.parse(await ev('JSON.stringify((()=>{const e=document.getElementById("gameFrame"),s=getComputedStyle(e),r=e.getBoundingClientRect();return{p:s.position,w:Math.round(r.width),h:Math.round(r.height)};})())'));
   ok('手机：iframe fixed 铺满视口', ifr.p === 'fixed' && ifr.w >= 380 && ifr.h >= 800, JSON.stringify(ifr));

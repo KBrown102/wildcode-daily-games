@@ -732,7 +732,8 @@
   #immerseFab,#immerseSheet{display:none;}
   @media (max-width:900px),(pointer:coarse){
     body.immersive{overflow:hidden;overscroll-behavior:none;}
-    #topbar,#tabbar,#mainnav,#search{display:none!important;}
+    body.immersive #topbar,body.immersive #tabbar,
+    body.immersive #mainnav,body.immersive #search{display:none!important;}
     #view.game{padding:0;}
     #view.game .playbar,#view.game .frame-title,#view.game .ginfo,
     #view.game .right,#view.game .cmt,#view.game .fs-btn,#view.game .frame-hint{display:none!important;}
@@ -1058,12 +1059,14 @@ function refreshTab(){
     : (state.view==='browse' && state.filter==='fav') ? 'fav' : 'browse';
   bar.querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.tab===act));
 }
-/* ---- hash 路由：全部浏览状态进 URL，返回能恢复列表 ----
-   格式：#/  |  #/browse?mode=cat&cat=物理&filter=all&sort=date_desc&q=&layout=grid&tag=play:解谜,art:像素
-        |  #/fav  |  #/me  |  #/game/<file>（旧格式保留）
-   写 hash 一律 replace（切筛选不污染历史）；页面级跳转（进游戏）用 push。
+/* ---- 路由：URL 是唯一真源，写入用 pushState/replaceState ----
+   格式：#/  |  #/browse?...  |  #/fav  |  #/me  |  #/game/<file>（旧格式保留）
+   写入 URL 不触发 hashchange（消除双渲染）；前进/后退用 popstate 渲染；
+   hashchange 只处理手改地址栏，跳过自己刚写入的值。
+   history.state.depth 记录钻取深度，goBack 据此判断回退还是回首页。
    Node 桩测无 location：只同步设 state + 渲染，保持原断言行为。 */
 function hasLoc(){ return typeof location!=='undefined' && !!location; }
+var lastWrittenHash = null;   // 自写守卫：跳过自己刚写入的 hashchange
 function routeHash(){
   if(state.view==='game') return state.file ? '#/game/'+state.file : '#/';
   if(state.view==='profile') return '#/me';
@@ -1084,15 +1087,23 @@ function goHash(file, replace){
   if(!hasLoc()) return;   // Node 桩测环境
   var want = file || routeHash();
   if(location.hash === want) return;
+  var st; try{ st = (history.state && history.state.dg) ? history.state : {dg:1, depth:0}; }
+  catch(e){ st = {dg:1, depth:0}; }
+  var next = {dg:1, depth: replace ? st.depth : st.depth+1};
   try{
-    if(replace && history.replaceState) history.replaceState(null,'',want);
-    else location.hash = want;
-  }catch(e){ location.hash = want; }
+    if(replace && history.replaceState) history.replaceState(next,'',want);
+    else if(history.pushState) history.pushState(next,'',want);
+    else location.hash = want;   // 极老浏览器兜底：会触发 hashchange，但守卫已记 lastWrittenHash
+    lastWrittenHash = want;
+  }catch(e){ location.hash = want; lastWrittenHash = want; }
 }
 /* 从 hash 恢复完整浏览状态（含标签/排序/滚动位置） */
 function applyHash(){
   if(!hasLoc()) return false;
-  var h; try{ h=decodeURIComponent(location.hash||''); }catch(e){ h=location.hash||''; }
+  var raw=location.hash||'';
+  if(raw===lastWrittenHash) return false;   // 同一次变更只渲染一次（popstate + hashchange 会同帧触发）
+  lastWrittenHash=raw;
+  var h; try{ h=decodeURIComponent(raw); }catch(e){ h=raw; }
   var m=/^#\/game\/(.+)$/.exec(h);
   if(m && gameByFile(m[1])){ goGame(m[1], true); return true; }
   if(h==='#/me' || h==='#/profile'){ goProfile(true); return true; }
@@ -1109,7 +1120,13 @@ function applyHash(){
   }
   goHome(true); return true;
 }
-if(hasLoc()) window.addEventListener('hashchange', applyHash);
+if(hasLoc()){
+  /* 浏览器前进/后退 → popstate 统一渲染；手改地址栏 → hashchange 补位。
+     两者都由上面的 lastWrittenHash 守卫去重，pushState 自己不触发任何事件。 */
+  try{ if(history.scrollRestoration!==undefined) history.scrollRestoration='manual'; }catch(e){}
+  window.addEventListener('popstate', applyHash);
+  window.addEventListener('hashchange', applyHash);
+}
 /* 导航统一入口：先同步 state+渲染（桩测可用），再同步 URL */
 function setRoute(view, opts, fromHash){
   opts=opts||{};
@@ -1156,7 +1173,7 @@ function goHome(fromHash){ setRoute('home', {}, fromHash); }
 function goBrowse(mode, cat, fromHash, opts){ setRoute('browse', Object.assign({mode:mode, cat:cat}, opts||{}), fromHash); }
 /* 底栏「收藏」直达 */
 function goFavTab(){ setRoute('browse', {mode:'all', filter:'fav', sort:'fav'}); }
-function goGame(file, fromHash){ if(!gameByFile(file)) return; if(!fromHash) markInApp(); setRoute('game', {file:file}, fromHash); }
+function goGame(file, fromHash){ if(!gameByFile(file)) return; setRoute('game', {file:file}, fromHash); }
 function goProfile(fromHash){ setRoute('profile', {}, fromHash); }
 /* 列表滚动位置：按 hash 存，返回时恢复 */
 function scrollKey(){ return 'dg:scroll:'+routeHash(); }
@@ -1168,15 +1185,14 @@ function restoreScroll(){
   if(!hasLoc()) return;
   try{ var y=parseInt(sessionStorage.getItem(scrollKey())||'0',10); if(y>0) window.scrollTo(0,y); }catch(e){}
 }
-/* 返回：站内进来的走 history.back（自然恢复上一层），分享直达回首页 */
+/* 返回：有钻取深度就退一层（popstate 自动渲染）；分享直达（depth=0）回首页。
+   depth 写在 history.state 里，每条历史自带，替掉原来 sessionStorage 全局开关。 */
 function goBack(){
   if(!hasLoc()){ goHome(); return; }
-  var inApp=false; try{ inApp=sessionStorage.getItem('dg:inApp')==='1'; }catch(e){}
-  if(inApp && history.length>1){ try{ inApp=false; sessionStorage.setItem('dg:inApp','0'); }catch(e){} history.back(); }
-  else { try{ sessionStorage.setItem('dg:inApp','0'); }catch(e){} location.replace('#/'); applyHash(); }
+  var st=null; try{ st=history.state; }catch(e){}
+  if(st && st.dg && st.depth>0) history.back();
+  else goHome();   // replaceState 回首页，不新增历史
 }
-/* 站内跳转标记：首次进入游戏时打上，区分分享直达 */
-function markInApp(){ if(hasLoc()){ try{ sessionStorage.setItem('dg:inApp','1'); }catch(e){} } }
 
 /* ============================ 首页 ============================ */
 function playCount(file){
@@ -1663,7 +1679,7 @@ function renderHome(){
   initRails(v);
   heroStart();
 }
-function goFilterFav(){ state.view='browse'; state.mode='all'; state.filter='fav'; setNav(''); renderBrowse(); refreshTab(); }
+function goFilterFav(){ setRoute('browse', {mode:'all', filter:'fav', sort:'fav'}); }
 
 /* ---------------- 浏览页 ---------------- */
 function renderBrowse(){
@@ -1992,6 +2008,9 @@ function saveProfile(){
 /* ============================ 启动 ============================ */
 /* 深链：优先 #/game/<file>（可分享、返回键可用）；兼容旧 ?cat= / ?play= */
 function boot(){
+  if(hasLoc() && !(history.state && history.state.dg)){
+    try{ history.replaceState({dg:1, depth:0}, '', location.href); }catch(e){}
+  }
   applyI18n();       // 先应用语言：<title> / 顶栏 / placeholder / 语言菜单
   ensureGuest();     // 无登录入口：自动建立游客身份，顶栏头像/收藏/打卡开箱即用
   refreshAuthBar();  // 再刷游客昵称（用户数据，不能被语言覆盖）
