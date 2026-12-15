@@ -748,9 +748,9 @@
   .fclose{text-align:right;font-size:12px;color:var(--mut);padding:8px 2px 2px;cursor:pointer;}
   /* 22) 窄屏分类页：工具条吸顶、网格固定 2 列、筛选面板改底部抽屉（导航改造第 7 步） */
   @media(max-width:900px){
-    #view .bhead{position:sticky;top:56px;z-index:12;background:var(--bg);
-      padding:8px 0;margin:-8px 0 0;}
-    #view .bar{position:sticky;top:110px;z-index:11;background:var(--bg);
+    /* bhead 是整页标题容器、不是吸顶条，原来的 sticky 无效，删掉避免误导 */
+    /* --tbh = 顶栏实测高度（boot/resize 时写入），吸顶工具条紧贴在它下面 */
+    #view .bar{position:sticky;top:var(--tbh,56px);z-index:11;background:var(--bg);
       padding:6px 0;margin:6px 0 0;gap:8px;}
     #view .bar .chips{flex:1 1 100%;order:2;}
     #view .grid:not(.list){grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px;}
@@ -2123,6 +2123,14 @@ function saveProfile(){
   saveUser(u); refreshAuthBar(); toast(T('ui.prof.saved'));
 }
 
+/* 把顶栏实测高度写进 --tbh，供分类页吸顶工具条紧贴（收口 A）。
+   顶栏高度随宽度/字体变（320 是 48、414 是 52、768+ 是 56），不能写死。 */
+function syncTopbarHeight(){
+  if(typeof document==='undefined' || !document.documentElement) return;
+  const bar=document.getElementById('topbar'); if(!bar || !bar.getBoundingClientRect) return;
+  const h=Math.round(bar.getBoundingClientRect().height);
+  if(h>0 && document.documentElement.style) document.documentElement.style.setProperty('--tbh', h+'px');
+}
 /* 从 hash 推断所属一级入口，给深链/手改地址栏补 state.tab 用 */
 function tabFromHash(h){
   if(h==='#/fav') return 'fav';
@@ -2152,6 +2160,13 @@ function boot(){
     }catch(e){}
   }
   applyI18n();       // 先应用语言：<title> / 顶栏 / placeholder / 语言菜单
+  syncTopbarHeight(); // 量顶栏高度写 --tbh（分类页吸顶条用）
+  if(typeof ResizeObserver!=='undefined'){
+    const tb=document.getElementById('topbar');
+    if(tb) new ResizeObserver(syncTopbarHeight).observe(tb);
+  } else if(typeof window!=='undefined' && window.addEventListener){
+    window.addEventListener('resize', syncTopbarHeight);
+  }
   ensureGuest();     // 无登录入口：自动建立游客身份，顶栏头像/收藏/打卡开箱即用
   refreshAuthBar();  // 再刷游客昵称（用户数据，不能被语言覆盖）
   if(applyHash()) return;   // 首屏优先按 hash 还原（含 #/browse 完整状态）

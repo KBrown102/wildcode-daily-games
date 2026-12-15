@@ -377,6 +377,17 @@ function ok(name, cond, detail) {
   await ev('document.getElementById("filterMask").click()'); await sleep(350);
   ok('手机：点遮罩关闭抽屉并解锁', !(await ev('state.filterOpen')) && !(await ev('document.body.classList.contains("filter-open")')));
   ok('手机：点遮罩不跳到游戏', (await ev('location.hash')) === before);
+  /* 8.7 分类页吸顶工具条紧贴顶栏（收口 A） */
+  await ev('window.scrollTo(0,1500)'); await sleep(350);
+  const stick = JSON.parse(await ev(`JSON.stringify((()=>{
+    const bar=document.querySelector('#view .bar'), tb=document.getElementById('topbar');
+    if(!bar||!tb) return {ok:false};
+    const br=bar.getBoundingClientRect(), tr=tb.getBoundingClientRect();
+    return {ok:true, gap:Math.round(br.top-tr.bottom), tbh:getComputedStyle(document.documentElement).getPropertyValue('--tbh').trim(),
+      pos:getComputedStyle(bar).position};})())`));
+  ok('手机：滚动后吸顶条紧贴顶栏无缝（gap≈0）', stick.ok && stick.gap >= -1 && stick.gap <= 2, JSON.stringify(stick));
+  ok('手机：--tbh 已写入实测顶栏高', /\d+px/.test(stick.tbh), JSON.stringify(stick));
+  await ev('window.scrollTo(0,0)');
   await ev('goHome()'); await sleep(400);
   await S('Page.navigate', { url: PAGE + '#/game/001-karesansui/index.html' });
   await sleep(1600);
