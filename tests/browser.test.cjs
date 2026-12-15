@@ -123,7 +123,7 @@ function ok(name, cond, detail) {
     goGame('001-karesansui/index.html'); return location.hash.indexOf('#/game/')===0;})()`));
   ok('进游戏计数只 +1（无双渲染）',
     (await ev('JSON.parse(localStorage.getItem("dg:plays")||"{}")["001-karesansui/index.html"]')) === 1);
-  ok('进游戏 depth=1', (await ev('history.state && history.state.depth')) === 1);
+  ok('进游戏 depth>0（钻取压栈）', (await ev('history.state && history.state.depth')) > 0);
   await ev('goBack()'); await sleep(500);
   const bx = JSON.parse(await ev('JSON.stringify({v:state.view,c:state.cat,s:state.sort,y:window.scrollY})'));
   ok('返回恢复浏览页', bx.v === 'browse', JSON.stringify(bx));
@@ -137,6 +137,23 @@ function ok(name, cond, detail) {
   await ev('goBack()'); await sleep(500);
   ok('直达返回回首页', (await ev('state.view')) === 'home', await ev('state.view'));
   await ev('goHome()'); await sleep(600);   // 复位，供后续用例
+
+  /* ---------------- 0.5 tab 回起点 + 连退两级（2026-12-15 导航改造第 3 步） ---------------- */
+  await ev('goHome()'); await sleep(400);
+  await ev("goBrowse('all')"); await sleep(300);          // 发现 → 分类 tab（push）
+  await ev('goFavTab()'); await sleep(300);               // 分类 → 收藏 tab（平级 replace）
+  await ev('goProfile()'); await sleep(300);              // 收藏 → 我的 tab（平级 replace）
+  ok('tab 切换后 depth 只加一层', (await ev('history.state.depth')) === 1,
+    await ev('history.state && JSON.stringify(history.state)'));
+  await ev('goHome()'); await sleep(600);                 // 切回发现：一次退到栈底
+  ok('四个 tab 后切回发现一次到位', (await ev('state.view')) === 'home', await ev('state.view'));
+  await ev("goCat('解谜')"); await sleep(300);            // 钻取到某分类
+  await ev("goGame('001-karesansui/index.html')"); await sleep(500);
+  await ev('goBack()'); await sleep(500);
+  ok('连退一级落到分类', (await ev('state.view')) === 'browse' && (await ev('state.cat')) === '解谜');
+  await ev('goBack()'); await sleep(500);
+  ok('连退两级落到发现', (await ev('state.view')) === 'home', await ev('state.view'));
+  await ev('goHome()'); await sleep(400);                 // 复位
 
   /* ---------------- 1. 结构 ---------------- */
   const rails = await ev('document.querySelectorAll(".railwrap").length');

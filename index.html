@@ -1083,13 +1083,15 @@ function routeHash(){
   if(tags.length) p.push('tags='+encodeURIComponent(tags.join(',')));
   return '#/browse?'+p.join('&');
 }
-function goHash(file, replace){
+function goHash(file, replace, topTab){
   if(!hasLoc()) return;   // Node 桩测环境
   var want = file || routeHash();
   if(location.hash === want) return;
-  var st; try{ st = (history.state && history.state.dg) ? history.state : {dg:1, depth:0}; }
-  catch(e){ st = {dg:1, depth:0}; }
-  var next = {dg:1, depth: replace ? st.depth : st.depth+1};
+  var st; try{ st = (history.state && history.state.dg) ? history.state : {dg:1, depth:0, tab:'home'}; }
+  catch(e){ st = {dg:1, depth:0, tab:'home'}; }
+  /* tab = 当前所属一级入口；depth = 从「发现」钻取了几层，回退时一次退到底 */
+  var next = {dg:1, depth: replace ? st.depth : st.depth+1,
+              tab: topTab || st.tab || 'home'};
   try{
     if(replace && history.replaceState) history.replaceState(next,'',want);
     else if(history.pushState) history.pushState(next,'',want);
@@ -1127,9 +1129,33 @@ if(hasLoc()){
   window.addEventListener('popstate', applyHash);
   window.addEventListener('hashchange', applyHash);
 }
+/* 导航决策（AWS 定稿第二节 Q1 的表格）：
+   - drill（钻取：进分类/搜索结果/游戏）→ push，depth+1
+   - tab（一级切换：发现↔分类↔收藏↔我的）→ 发现↔其他 push；其他之间 replace；回发现 depth>0 时直接 back
+   - filter（同页筛选/排序/布局/搜索词）→ replace，不动 depth
+   返回规则：发现→分类(tab,push)→游戏(drill,push)→连退两次，依次落回分类、发现。 */
+function navDecision(view, opts){
+  var kind=(opts&&opts.kind)||'filter';
+  var curTab=(hasLoc() && history.state && history.state.dg) ? (history.state.tab||'home') : 'home';
+  var depth=(hasLoc() && history.state && history.state.dg) ? (history.state.depth||0) : 0;
+  var target=view==='home' ? 'home' : view==='profile' ? 'me'
+    : view==='browse' && opts && opts.filter==='fav' ? 'fav'
+    : view==='browse' ? 'browse' : curTab;
+  if(kind==='drill') return {replace:false, tab:target, goBack:0};
+  if(kind==='filter') return {replace:true, tab:curTab, goBack:0};
+  // tab：历史栈固定是 [发现(depth0), 当前tab, …钻取]；回发现一次退到底，避免四个 tab 各压一层
+  if(target==='home'){
+    if(depth>0) return {replace:false, tab:'home', goBack:depth};
+    return {replace:true, tab:'home', goBack:0};
+  }
+  // 发现 → 其他 tab：push；其他 tab 之间平级：replace
+  return {replace:(curTab==='home'?false:true), tab:target, goBack:0};
+}
 /* 导航统一入口：先同步 state+渲染（桩测可用），再同步 URL */
 function setRoute(view, opts, fromHash){
   opts=opts||{};
+  var dec=navDecision(view, opts);
+  if(dec.goBack && !fromHash && hasLoc()){ history.go(-dec.goBack); return; }  // 一次退到栈底「发现」，popstate 渲染
   if(view!=='game' && typeof document!=='undefined' && document.body) document.body.classList.remove('immersive');
   if(!fromHash) saveScroll();   // 离开前用「当前页」的 hash 存滚动位置（必须在改 state 之前）
   if(view==='home'){
@@ -1163,18 +1189,21 @@ function setRoute(view, opts, fromHash){
   refreshTab();
   if(!fromHash){
     window.scrollTo(0,0);
-    goHash(null, view!=='game');   // 进游戏 push，其余 replace
+    goHash(null, dec.replace, dec.tab);
   } else {
     restoreScroll();
   }
 }
-function goHome(fromHash){ setRoute('home', {}, fromHash); }
+function goHome(fromHash){ setRoute('home', {kind:'tab'}, fromHash); }
 /* 浏览页：mode = all | new | popular | cat（cat 需带分类名） */
-function goBrowse(mode, cat, fromHash, opts){ setRoute('browse', Object.assign({mode:mode, cat:cat}, opts||{}), fromHash); }
+/* goBrowse 默认 tab（一级入口）；分类卡/搜索结果这类钻取由调用方传 opts.kind='drill' */
+function goBrowse(mode, cat, fromHash, opts){ setRoute('browse', Object.assign({mode:mode, cat:cat, kind:'tab'}, opts||{}), fromHash); }
 /* 底栏「收藏」直达 */
-function goFavTab(){ setRoute('browse', {mode:'all', filter:'fav', sort:'fav'}); }
-function goGame(file, fromHash){ if(!gameByFile(file)) return; setRoute('game', {file:file}, fromHash); }
-function goProfile(fromHash){ setRoute('profile', {}, fromHash); }
+function goFavTab(){ setRoute('browse', {mode:'all', filter:'fav', sort:'fav', kind:'tab'}); }
+function goGame(file, fromHash){ if(!gameByFile(file)) return; setRoute('game', {file:file, kind:'drill'}, fromHash); }
+function goProfile(fromHash){ setRoute('profile', {kind:'tab'}, fromHash); }
+/* 首页分类墙点某个类目 = 钻取；分类页内切类目仍走 tab 语义由 goBrowse 默认处理 */
+function goCat(cat){ setRoute('browse', {mode:'cat', cat:cat, kind:'drill'}); }
 /* 列表滚动位置：按 hash 存，返回时恢复 */
 function scrollKey(){ return 'dg:scroll:'+routeHash(); }
 function saveScroll(){
@@ -1312,7 +1341,7 @@ function catGridHTML(){
     '<button class="more" onclick="goBrowse(\'all\')">'+esc(T('ui.more'))+'</button></div><div class="catgrid">';
   h+=cats.slice(0,6).map(o=>
     '<div class="catcard" role="button" tabindex="0" style="background-image:'+catBg(o.c)+
-      '" onclick="goBrowse(\'cat\',\''+o.c+'\')">'+
+      '" onclick="goCat(\''+o.c+'\')">'+
       '<span>'+esc(TX('play',o.c))+'</span><div class="cnum">'+o.n+'</div></div>').join('');
   h+='<div class="catcard all" role="button" tabindex="0" onclick="goBrowse(\'all\')">'+
       '<span>'+esc(L('全部 '+GAMES.length+' 款','All '+GAMES.length+' games'))+'</span></div>';
@@ -1679,7 +1708,7 @@ function renderHome(){
   initRails(v);
   heroStart();
 }
-function goFilterFav(){ setRoute('browse', {mode:'all', filter:'fav', sort:'fav'}); }
+function goFilterFav(){ setRoute('browse', {mode:'all', filter:'fav', sort:'fav', kind:'drill'}); }
 
 /* ---------------- 浏览页 ---------------- */
 function renderBrowse(){
@@ -1758,7 +1787,7 @@ function closeFilter(){ state.filterOpen=false; renderBrowse(); }
 function onSearch(){
   const q=document.getElementById('q'); state.q=q?q.value.trim():'';
   if(state.q && state.view!=='browse'){
-    setRoute('browse', {mode:'all', filter:'all', q:state.q});
+    setRoute('browse', {mode:'all', filter:'all', q:state.q, kind:'drill'});
     return;
   }
   refreshList(); goHash(null,true);
