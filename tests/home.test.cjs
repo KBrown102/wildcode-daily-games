@@ -70,7 +70,7 @@ function ok(name, cond, extra) {
 const view = () => els['view'].innerHTML;
 
 console.log('=== 数据与多语言基础 ===');
-ok('游戏条目 488', A.GAMES.length === 488, A.GAMES.length);
+ok('游戏条目 490', A.GAMES.length === 490, A.GAMES.length);
 ok('五语种', A.LANGS.join(',') === 'zh,en,es,pt,ja', A.LANGS.join(','));
 ok('默认中文', A.LANG_get() === 'zh', A.LANG_get());
 ok('四维标签', A.TAG_DIMS.map(d => d.key).join(',') === 'play,art,theme,mood');
@@ -163,7 +163,7 @@ A.setLayout('grid');
 console.log('\n=== 标签筛选（交集） ===');
 A.goBrowse('all');
 const total = A.filteredGames().length;
-ok('全部 = 488', total === 488, total);
+ok('全部 = 490', total === 490, total);
 A.setTag('art', '光影粒子');
 const n1 = A.filteredGames().length;
 ok('单维筛选生效', n1 > 0 && n1 < total, n1);
@@ -173,7 +173,7 @@ ok('跨维取交集（变少）', n2 > 0 && n2 <= n1, n2 + ' vs ' + n1);
 ok('结果同时满足两个维度', A.filteredGames().every(x =>
   (x.tags.art || []).includes('光影粒子') && (x.tags.theme || []).includes('自然山水')));
 A.clearAllTags();
-ok('清空恢复 488', A.filteredGames().length === 488);
+ok('清空恢复 490', A.filteredGames().length === 490);
 
 console.log('\n=== 搜索 ===');
 A.goHome();

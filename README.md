@@ -2,7 +2,7 @@
 <h1>每日小游戏 · 游戏实验场</h1>
 <p><b>用不同题材，试不同的玩法机制。</b></p>
 <p>
-<img src="https://img.shields.io/badge/games-488-blue?style=flat-square" alt="488 款游戏">
+<img src="https://img.shields.io/badge/games-490-blue?style=flat-square" alt="490 款游戏">
 <img src="https://img.shields.io/badge/i18n-5%20languages-blueviolet?style=flat-square" alt="五语索引">
 <img src="https://img.shields.io/badge/portrait-75%20adapted-orange?style=flat-square" alt="75 款竖屏适配">
 <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT">
@@ -14,7 +14,7 @@
 ![首页 · 每日小游戏](docs/screenshots/home.png)
 
 > 一个持续更新的网页小游戏合集。每款独立可玩，点开链接即进；不设输赢包袱，
-> 重在「**这个动词本身有没有意思**」。2026-07 → 2026-12，约 5 个月产出 488 款条目，日均 3 款左右。
+> 重在「**这个动词本身有没有意思**」。2026-07 → 2026-12，约 5 个月产出 490 款条目，日均 3 款左右。
 
 ---
 
@@ -59,7 +59,7 @@
 </tr>
 </table>
 
-488 款各有一张 `covers/<目录名>.webp` 封面，首页与分类页直接从这里取图：
+490 款各有一张 `covers/<目录名>.webp` 封面，首页与分类页直接从这里取图：
 
 <p align="center">
 <img src="covers/476-swarm-dive.webp" width="150" alt="蜂阵">
@@ -144,7 +144,7 @@ flowchart TB
 ```mermaid
 flowchart LR
   subgraph SRC["唯一真源 · 人工维护"]
-    M["manifest.json<br/>488 款元数据<br/>含 portrait / assets"]
+    M["manifest.json<br/>490 款元数据<br/>含 portrait / assets"]
     CSV["i18n/*.csv<br/>五语索引词表"]
     ART["covers/ · thumbs/<br/>封面与缩略图"]
     GAME["games/NNN-slug/<br/>自包含游戏目录"]
@@ -208,10 +208,12 @@ CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框�
 
 | # | 标题 | 核心机制 | 日期 |
 | --- | --- | --- | --- |
+| 479 | [铁壁 · Iron Bulwark](games/479-iron-bulwark/index.html) | 俯视坦克保卫战：守住中央信标，直线弹道 + 可破砖墙，敌军按波次自适应来袭（scout / gunner / heavy），开火与移动解耦、清波回基地耐久，连续击毁叠倍率；累计击杀解锁五款涂装 | 2026-12-16 |
+| 478 | [玉牌 · Jade Tiles](games/478-jade-tiles/index.html) | 麻将纸牌：点两张相同的「通透牌」（无压牌、左右至少一侧空）成对请走，清空牌阵过关；12 局从 28 张叠到 144 张整副，3 秒连击叠倍率、5 连击送锦囊（提示/重排），死局自动重排绝不卡死 | 2026-12-16 |
 | 477 | [绿灯调度 · Traffic Pulse](games/477-traffic-pulse/index.html) | 全红开局，按 Q / E 切换方向，先清空路口 1.15 秒再放行；四向车流真实跟车排队，连续通过叠倍率，90 秒一班、三城区随最佳分解锁 | 2026-12-15 |
 
 <details>
-<summary><b>精选十款</b>（展开看机制摘要，完整 488 款见 <a href="docs/CATALOG.md">docs/CATALOG.md</a>）</summary>
+<summary><b>精选十款</b>（展开看机制摘要，完整 490 款见 <a href="docs/CATALOG.md">docs/CATALOG.md</a>）</summary>
 
 | # | 标题 | 一句话机制 |
 | --- | --- | --- |
@@ -235,7 +237,7 @@ CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框�
 | `index.html` | 首页：日历 / 分类 / 收藏 / 最近游玩 |
 | `games/NNN-slug/` | 每款游戏一个目录，自包含、相对路径引用共享库 |
 | `_lib/` | 共享库（bgm / three.js / 控制组件，MIT 声明见 `_lib/THREE-LICENSE.txt`） |
-| `covers/` · `thumbs/` | 488 款封面与缩略图 |
+| `covers/` · `thumbs/` | 490 款封面与缩略图 |
 | `docs/` | 设计文档、开发手册、测试方法、[全量目录](docs/CATALOG.md) |
 | `i18n/` | 中 / 英 / 西 / 葡 / 日 五语索引数据 |
 | `tests/` · `tools/` | 验收与截图工具 |
