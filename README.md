@@ -87,9 +87,70 @@
 
 ## 工作流程图
 
-### ① 从数据到页面：单一真源的构建流水线
+**从神经元到游戏**：灵感不是拍脑袋来的，游戏也不是写完就收 —— 中间有一段反复的调试、真机点验与会审，
+做完的游戏还会反过来喂回神经元，让下一轮的权重随历史变化。
 
-新增一款游戏**只动 `manifest.json`**，产物由脚本生成，不手写、不漂移：
+```mermaid
+flowchart TB
+  subgraph N["① 神经元 · 灵感发生"]
+    N1["多源汇入<br/>热点 · 知识库 · 外站采集<br/>经典玩法 · 个人爽感 · 内置概念"]
+    N2["gen-data.cjs 合并<br/>gamedata.js<br/>神经元 / 突触 / 脑区"]
+    N3["3D 星图 + Hebbian 可塑性<br/>共激活强化 · 衰减断触"]
+    N4["run.cjs 仿真<br/>last-run.json + thinking-log.md<br/>灵感种子"]
+    N1 --> N2 --> N3 --> N4
+  end
+  subgraph D["② 选题与设计"]
+    D1["种子 + 约束<br/>无惩罚 / 留白 / 60fps / 双端 / 零外链"]
+    D2["查重与机制空白检查<br/>FC 设计图谱 1815 款 + 全库查重"]
+    D3["判渲染方式<br/>Canvas2D / DOM / Three.js / 伪 3D"]
+    D4["内容规则<br/>核心动词 · 四维标签 · 五语文本"]
+    D1 --> D2 --> D3 --> D4
+  end
+  subgraph I["③ 实现"]
+    I1["NNN-slug/ 自包含<br/>game.js 内核 + render.js 渲染<br/>_lib/ 共享库"]
+  end
+  subgraph T["④ 机器验收 · 三层测试"]
+    T1["内核桩测<br/>noop 恒 0 · 梯度 · save/restore"]
+    T2["L1 桩 DOM → L2 CDP 真浏览器<br/>单款专项 · 共享库回归"]
+    T3["L3 视觉截图 shot.cjs<br/>重叠 / 截断 / 对比度 · page errors 零容忍"]
+    T4["变异验证 · 回归 Checklist"]
+    T1 --> T2 --> T3 --> T4
+  end
+  subgraph H["⑤ 我的调试与会审"]
+    H1["真机截图反馈<br/>iPhone / 微信内置 / iPad 等七台"]
+    H2["定位根因 → 返工 → 补回归断言"]
+    H3["小纸条轮次制<br/>豆姐 / AWS Quick / DeepSeek 会审"]
+    H1 --> H2 --> H3
+  end
+  subgraph P["⑥ 收录与回喂"]
+    P1["manifest → build_index.py → games-data.js<br/>封面 · 缩略图 · 五语 i18n · Pages"]
+    P2["gen-data.cjs 读 manifest 重建概念图<br/>方法论沉淀回知识库 / 技能树"]
+    P1 --> P2
+  end
+  N4 --> D1
+  D4 --> I1
+  I1 --> T1
+  T4 --> H1
+  H3 -->|"通过"| P1
+  H2 -.->|"不通过 / 新症状"| T1
+  P2 -.->|"回喂 · 权重随历史变化"| N2
+```
+
+**一条能对上的实例**：某次神经元仿真给出的种子词是「过马路 / 车流 / 十字路口 / 交通 / 红绿灯」，
+最终长成 [477 绿灯调度](477-traffic-pulse/index.html)。而「竖屏设计稿在 PC 被压成一条窄带」
+「分类页网格被 flex 压成单列」「手机顶栏溢出」这类症状，都是第 ⑤ 段真机截图反馈后
+回到第 ④ 段补断言、再返工修掉的 —— 图里那条虚线回边就是这个过程。
+
+验收纪律：`noop 恒 0`、`strong/random ≥5×` 梯度、`save/restore`、Node 内核桩测、
+CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框、分类网格），完整口径见
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 与 [docs/TESTING.md](docs/TESTING.md)。
+
+<details>
+<summary><b>工程附录 · 构建流水线与 7 步发布流程</b>（展开看工程侧流程）</summary>
+
+游戏定稿之后，落到仓库与上线是另一套流程；这里是工程侧的记录，不是创作链路。
+
+**① 从数据到页面：单一真源的构建流水线** —— 新增一款游戏只动 `manifest.json`，产物由脚本生成，不手写、不漂移。
 
 ```mermaid
 flowchart LR
@@ -121,7 +182,7 @@ flowchart LR
 `NNN-slug/` 里是一款游戏的完整实现：单文件 Canvas 版，或 `game.js` 内核 + `render.js` 渲染层 + `index.html` 粘合，
 需要 3D 时相对路径引用共享库 `_lib/three.js`。
 
-### ② 从改动到上线：7 步发布流程
+**② 从改动到上线：7 步发布流程**
 
 ```mermaid
 flowchart TD
@@ -136,9 +197,9 @@ flowchart TD
 ```
 
 第 3、4 步不能跳；完整口径见 [docs/DEVELOPMENT.md §7](docs/DEVELOPMENT.md)。
-验收纪律写进 `tests/`：`noop 恒 0`、`strong/random ≥5×` 梯度、`save/restore`、Node 内核桩测、
-CDP 真浏览器（hash 路由、手机沉浸式、封面懒加载、竖屏框、分类网格）。
 当前常驻测试全绿：home **100/0**、browser **111/0**、bgm-attach **280/0**、traffic **37/0**、traffic-browser **31/0**。
+
+</details>
 
 ---
 
