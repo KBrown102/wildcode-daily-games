@@ -857,7 +857,8 @@
 <div id="searchSheet">
   <input id="qs" data-i18n-ph="ui.top.search" placeholder="搜索游戏名 / 编号…"
          oninput="onSheetInput()" enterkeyhint="search"
-         onkeydown="if(event.key==='Enter'){event.preventDefault();onSheetSearch()}" autocomplete="off">
+         oncompositionstart="imeStart()" oncompositionend="imeEnd()"
+         onkeydown="if(event.key==='Enter' && !imeComposingEcho(event)){event.preventDefault();onSheetSearch()}" autocomplete="off">
   <button onclick="closeSearch()" aria-label="Close">✕</button>
 </div>
 
@@ -1896,6 +1897,17 @@ function onSearch(){
   }
   refreshList(); goHash(null,true);
 }
+/* 中文输入法组合态兜底（AWS 第 13 轮）：Safari(iOS/macOS) 与部分安卓 IME 在
+   compositionend 之后还会补发一个 key==='Enter'、isComposing 已是 false 的 keydown。
+   直接当确认键的话，候选词还没上屏浮层就收起、搜到半截拼音。
+   用 keyCode!==229 + compositionend 后 50ms 窗口挡住，并在组合期间跳过逐字过滤，
+   上屏后补一次过滤；桌面顶栏 #q 目前没有回车逻辑，以后加也要照此处理。 */
+let _imeComposing = false, _imeEndAt = 0;
+function imeStart(){ _imeComposing = true; }
+function imeEnd(){ _imeComposing = false; _imeEndAt = Date.now(); setTimeout(onSheetInput, 0); }
+function imeComposingEcho(e){
+  return !!(e && (e.isComposing || e.keyCode === 229)) || _imeComposing || (Date.now() - _imeEndAt) < 50;
+}
 /* 手机搜索浮层：复用 onSearch 的过滤链路，只是输入点在 #qs */
 function openSearch(){ const s=document.getElementById('searchSheet'); if(!s) return;
   const qs=document.getElementById('qs'); qs.value=state.q||'';
@@ -1908,6 +1920,7 @@ function closeSearch(){ const s=document.getElementById('searchSheet'); if(s) s.
 function onSheetInput(){
   const qs=document.getElementById('qs'); state.q=qs.value.trim();
   const q=document.getElementById('q'); if(q) q.value=state.q;
+  if(_imeComposing) return;  /* 拼音组合途中不逐字重渲染，compositionend 后补一次 */
   if(state.view!=='browse') return;
   refreshList(); goHash(null,true);
 }

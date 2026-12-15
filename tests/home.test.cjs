@@ -56,7 +56,7 @@ const API = ['T','TX','titleOf','needOf','catOf','tagLineOf','dimLabel','renderH
   'goBrowse','goHome','goFilterFav','filteredGames','state','GAMES','TAG_DIMS','TAG_INDEX','LANGS',
   'gcardHTML','heroHTML','sectionHTML','catGridHTML','hashPicks','heroGames','hoverTags','thumbBg',
   'coverBg','coverImg','coverPath','gradOf','railStepPx','railGo','railGlide','railSync','initRails','RAILS',
-  'isFav','toggleFav','onSearch'];
+  'isFav','toggleFav','onSearch','onSheetInput','imeStart','imeEnd','imeComposingEcho'];
 const code = m[1] + '\n;globalThis.__api={' + API.join(',') + ',LANG_get:()=>LANG' +
   '};';
 new Function(code)();
@@ -184,6 +184,20 @@ ok('搜索有结果', A.filteredGames().length > 0, A.filteredGames().length);
 ok('标题显示关键词', view().includes('解谜'));
 els['q'].value = '';
 A.onSearch();
+
+console.log('\n=== 输入法回车 / 组合态兜底 ===');
+ok('isComposing 的 Enter 被挡', A.imeComposingEcho({ key:'Enter', isComposing:true }) === true);
+ok('keyCode===229 的 Enter 被挡', A.imeComposingEcho({ key:'Enter', keyCode:229 }) === true);
+A.imeStart();
+ok('组合中普通 Enter 被挡', A.imeComposingEcho({ key:'Enter' }) === true);
+const beforeImeView = view();
+global.document.getElementById('qs').value = 'fang'; A.onSheetInput();
+ok('组合途中不逐字重渲染（state.q 仍同步）', view() === beforeImeView && A.state.q === 'fang');
+A.imeEnd();
+ok('compositionend 后 50ms 内补发的 Enter 被挡', A.imeComposingEcho({ key:'Enter' }) === true);
+const realNow = Date.now; Date.now = () => realNow() + 100;
+ok('窗口过后正常 Enter 放行', A.imeComposingEcho({ key:'Enter' }) === false);
+Date.now = realNow;
 
 console.log('\n=== 收藏 ===');
 const target = A.GAMES[5];
