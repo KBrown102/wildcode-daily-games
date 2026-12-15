@@ -5,6 +5,25 @@
 
 ---
 
+## `game-i18n.js` — 小游戏统一语言层
+
+后续新游戏强制接入。主页嵌入时跟随主页语言并隐藏语言入口；单独打开时显示语言下拉，选择与主页共用 `localStorage['dg:lang']`。
+
+```html
+<script src="../../_lib/game-i18n.js"></script>
+<script src="game.js"></script>
+```
+
+```js
+const i18n = GameI18n.create(DICT); // DICT 含 zh/en/es/pt/ja 五套完整文案
+const t = i18n.t;
+i18n.mount(() => { updateHUD(); updateDynamicText(); });
+```
+
+静态文案用 `data-i18n`，标题提示用 `data-i18n-title`，无障碍标签用 `data-i18n-aria`。动态文案全部通过 `t('key')` 取值。详细约定见 `i18n/README.md`。
+
+---
+
 ## `three.global.js` — Three.js r160（654 KB，gzip 后 162 KB）
 
 ### 为什么是这个文件，不是官方的 `three.module.min.js`
